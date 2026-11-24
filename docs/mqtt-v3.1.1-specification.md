@@ -537,13 +537,13 @@ Unless stated otherwise all UTF-8 encoded strings can have any length in the ran
 
 Figure 1.1 Structure of UTF-8 encoded strings
 
-Bit                      7         6         5          4            3   2         1            0
+                       Bit                      7         6         5          4            3   2         1            0
 
-byte 1                                                              String length MSB
+      byte 1                                                              String length MSB
 
-byte 2                                                               String length LSB
+      byte 2                                                               String length LSB
 
-byte 3 ….                                            UTF-8 Encoded Character Data, if length > 0.
+      byte 3 ….                                            UTF-8 Encoded Character Data, if length > 0.
 
 <!-- PDF page 14 -->
 
@@ -568,41 +568,41 @@ A UTF-8 encoded sequence 0xEF 0xBB 0xBF is always to be interpreted to mean U+FE
 WIDTH NO-BREAK SPACE") wherever it appears in a string and MUST NOT be skipped over or stripped
 off by a packet receiver [MQTT-1.5.3-3].
 
-1.5.3.1 Non normative example
+##### 1.5.3.1 Non normative example
 For example, the string A� which is LATIN CAPITAL Letter A followed by the code point
 U+2A6D4 (which represents a CJK IDEOGRAPH EXTENSION B character) is encoded as
 follows:
 
 Figure 1.2 UTF-8 encoded string non normative example
 
-Bit                   7       6            5           4                3     2   1            0
+               Bit                   7       6            5           4                3     2   1            0
 
-byte 1                                                  String Length MSB (0x00)
+      byte 1                                                  String Length MSB (0x00)
 
-0       0            0           0                0     0   0            0
-byte 2                                                   String Length LSB (0x05)
+                                     0       0            0           0                0     0   0            0
+      byte 2                                                   String Length LSB (0x05)
 
-0       0            0           0                0     1   0            1
+                                     0       0            0           0                0     1   0            1
 
-byte 3                                                              ‘A’ (0x41)
-0       1            0           0                0     0   0            1
+      byte 3                                                              ‘A’ (0x41)
+                                     0       1            0           0                0     0   0            1
 
-byte 4                                                               (0xF0)
+      byte 4                                                               (0xF0)
 
-1       1            1           1                0     0   0            0
+                                     1       1            1           1                0     0   0            0
 
-byte 5                                                               (0xAA)
+      byte 5                                                               (0xAA)
 
-1       0            1           0                1     0   1            0
+                                     1       0            1           0                1     0   1            0
 
-byte 6                                                               (0x9B)
+      byte 6                                                               (0x9B)
 
-1       0            0           1                1     0   1            1
+                                     1       0            0           1                1     0   1            1
 
 <!-- PDF page 15 -->
-byte 7                                                              (0x94)
+      byte 7                                                              (0x94)
 
-1       0            0           1            0         1   0            0
+                                     1       0            0           1            0         1   0            0
 
 ### 1.6 Editing conventions
 Text highlighted in Yellow within this specification identifies conformance statements. Each conformance
@@ -618,11 +618,11 @@ Figure 2.1 - Structure of an MQTT Control Packet.
 
 Figure 2.1 – Structure of an MQTT Control Packet
 
-Fixed header, present in all MQTT Control Packets
+                                         Fixed header, present in all MQTT Control Packets
 
-Variable header, present in some MQTT Control Packets
+                                     Variable header, present in some MQTT Control Packets
 
-Payload, present in some MQTT Control Packets
+                                         Payload, present in some MQTT Control Packets
 
 ### 2.2 Fixed header
 Each MQTT Control Packet contains a fixed header. Figure 2.2 - Fixed header format illustrates the fixed
@@ -630,12 +630,12 @@ header format.
 
 Figure 2.2 - Fixed header format
 
-Bit            7              6           5            4             3           2          1            0
+               Bit            7              6           5            4             3           2          1            0
 
-byte 1                         MQTT Control Packet type                      Flags specific to each MQTT Control
-Packet type
+      byte 1                         MQTT Control Packet type                      Flags specific to each MQTT Control
+                                                                                                Packet type
 
-byte 2…                                                       Remaining Length
+      byte 2…                                                       Remaining Length
 
 #### 2.2.1 MQTT Control Packet type
 Position: byte 1, bits 7-4.
@@ -643,47 +643,47 @@ Represented as a 4-bit unsigned value, the values are listed in Table 2.1 - Cont
 
 Table 2.1 - Control packet types
 
-Name                 Value             Direction of                              Description
-flow
+           Name                 Value             Direction of                              Description
+                                                      flow
 
-Reserved                       0           Forbidden           Reserved
+      Reserved                       0           Forbidden           Reserved
 
-CONNECT                        1           Client to Server    Client request to connect to Server
+      CONNECT                        1           Client to Server    Client request to connect to Server
 
-CONNACK                        2           Server to Client    Connect acknowledgment
+      CONNACK                        2           Server to Client    Connect acknowledgment
 
-PUBLISH                        3           Client to Server    Publish message
-or
+      PUBLISH                        3           Client to Server    Publish message
+                                                       or
 
 <!-- PDF page 17 -->
-Server to Client
-PUBACK                         4         Client to Server     Publish acknowledgment
-or
-Server to Client
-PUBREC                         5         Client to Server     Publish received (assured delivery part 1)
-or
-Server to Client
-PUBREL                         6         Client to Server     Publish release (assured delivery part 2)
-or
-Server to Client
-PUBCOMP                        7         Client to Server     Publish complete (assured delivery part 3)
-or
-Server to Client
+                                               Server to Client
+      PUBACK                         4         Client to Server     Publish acknowledgment
+                                                      or
+                                               Server to Client
+      PUBREC                         5         Client to Server     Publish received (assured delivery part 1)
+                                                      or
+                                               Server to Client
+      PUBREL                         6         Client to Server     Publish release (assured delivery part 2)
+                                                      or
+                                               Server to Client
+      PUBCOMP                        7         Client to Server     Publish complete (assured delivery part 3)
+                                                      or
+                                               Server to Client
 
-SUBSCRIBE                      8         Client to Server     Client subscribe request
+      SUBSCRIBE                      8         Client to Server     Client subscribe request
 
-SUBACK                         9         Server to Client     Subscribe acknowledgment
+      SUBACK                         9         Server to Client     Subscribe acknowledgment
 
-UNSUBSCRIBE                    10        Client to Server     Unsubscribe request
+      UNSUBSCRIBE                    10        Client to Server     Unsubscribe request
 
-UNSUBACK                       11        Server to Client     Unsubscribe acknowledgment
+      UNSUBACK                       11        Server to Client     Unsubscribe acknowledgment
 
-PINGREQ                        12        Client to Server     PING request
+      PINGREQ                        12        Client to Server     PING request
 
-PINGRESP                       13        Server to Client     PING response
-DISCONNECT                     14        Client to Server     Client is disconnecting
+      PINGRESP                       13        Server to Client     PING response
+      DISCONNECT                     14        Client to Server     Client is disconnecting
 
-Reserved                       15        Forbidden            Reserved
+      Reserved                       15        Forbidden            Reserved
 
 #### 2.2.2 Flags
 The remaining bits [3-0] of byte 1 in the fixed header contain flags specific to each MQTT Control Packet
@@ -694,39 +694,39 @@ invalid flags are received, the receiver MUST close the Network Connection [MQTT
 
 Table 2.2 - Flag Bits
 
-Control Packet             Fixed header flags        Bit 3     Bit 2    Bit 1           Bit 0
+           Control Packet             Fixed header flags        Bit 3     Bit 2    Bit 1           Bit 0
 
-CONNECT                Reserved                       0        0         0           0
+          CONNECT                Reserved                       0        0         0           0
 
-CONNACK                Reserved                       0        0         0           0
-1        2         2                  3
-PUBLISH                Used in MQTT 3.1.1             DUP      QoS       QoS         RETAIN
+          CONNACK                Reserved                       0        0         0           0
+                                                                     1        2         2                  3
+          PUBLISH                Used in MQTT 3.1.1             DUP      QoS       QoS         RETAIN
 
-PUBACK                 Reserved                       0        0         0           0
+          PUBACK                 Reserved                       0        0         0           0
 
-PUBREC                 Reserved                       0        0         0           0
+          PUBREC                 Reserved                       0        0         0           0
 
 <!-- PDF page 18 -->
-PUBREL                  Reserved                   0        0         1           0
+          PUBREL                  Reserved                   0        0         1           0
 
-PUBCOMP                 Reserved                   0        0         0           0
-SUBSCRIBE               Reserved                   0        0         1           0
+          PUBCOMP                 Reserved                   0        0         0           0
+          SUBSCRIBE               Reserved                   0        0         1           0
 
-SUBACK                  Reserved                   0        0         0           0
+          SUBACK                  Reserved                   0        0         0           0
 
-UNSUBSCRIBE             Reserved                   0        0         1           0
-UNSUBACK                Reserved                   0        0         0           0
+          UNSUBSCRIBE             Reserved                   0        0         1           0
+          UNSUBACK                Reserved                   0        0         0           0
 
-PINGREQ                 Reserved                   0        0         0           0
+          PINGREQ                 Reserved                   0        0         0           0
 
-PINGRESP                Reserved                   0        0         0           0
-DISCONNECT              Reserved                   0        0         0           0
+          PINGRESP                Reserved                   0        0         0           0
+          DISCONNECT              Reserved                   0        0         0           0
 
-1
+            1
 DUP           = Duplicate delivery of a PUBLISH Control Packet
-2
+           2
 QoS           = PUBLISH Quality of Service
-3
+                3
 RETAIN = PUBLISH Retain flag
 See Section 3.3.1 for a description of the DUP, QoS, and RETAIN flags in the PUBLISH Control Packet.
 
@@ -756,15 +756,15 @@ Table 2.4 shows the Remaining Length values represented by increasing numbers of
 
 Table 2.4 Size of Remaining Length field
 
-Digits                         From                                           To
+      Digits                         From                                           To
 
 <!-- PDF page 19 -->
-1       0 (0x00)                                      127 (0x7F)
+         1       0 (0x00)                                      127 (0x7F)
 
-2       128 (0x80, 0x01)                              16 383 (0xFF, 0x7F)
-3       16 384 (0x80, 0x80, 0x01)                     2 097 151 (0xFF, 0xFF, 0x7F)
+         2       128 (0x80, 0x01)                              16 383 (0xFF, 0x7F)
+         3       16 384 (0x80, 0x80, 0x01)                     2 097 151 (0xFF, 0xFF, 0x7F)
 
-4       2 097 152 (0x80, 0x80, 0x80, 0x01)            268 435 455 (0xFF, 0xFF, 0xFF, 0x7F)
+         4       2 097 152 (0x80, 0x80, 0x80, 0x01)            268 435 455 (0xFF, 0xFF, 0xFF, 0x7F)
 
 Non normative comment
 The algorithm for encoding a non negative integer (X) into the variable length encoding scheme is
@@ -808,11 +808,11 @@ Packet Identifier field of variable header is common in several packet types.
 #### 2.3.1 Packet Identifier
 Figure 2.3 - Packet Identifier bytes
 
-Bit            7              6            5             4             3              2   1           0
+         Bit            7              6            5             4             3              2   1           0
 
-byte 1                                                 Packet Identifier MSB
+      byte 1                                                 Packet Identifier MSB
 
-byte 2                                                  Packet Identifier LSB
+      byte 2                                                  Packet Identifier LSB
 
 The variable header component of many of the Control Packet types includes a 2 byte Packet Identifier
 field. These Control Packets are PUBLISH (where QoS > 0), PUBACK, PUBREC, PUBREL, PUBCOMP,
@@ -840,34 +840,34 @@ Packet Identifier.
 
 Table 2.5 - Control Packets that contain a Packet Identifier
 
-Control Packet            Packet Identifier field
+            Control Packet            Packet Identifier field
 
-CONNECT                    NO
+          CONNECT                    NO
 
-CONNACK                    NO
+          CONNACK                    NO
 
-PUBLISH                    YES (If QoS > 0)
-PUBACK                     YES
+          PUBLISH                    YES (If QoS > 0)
+          PUBACK                     YES
 
-PUBREC                     YES
+          PUBREC                     YES
 
-PUBREL                     YES
+          PUBREL                     YES
 
-PUBCOMP                    YES
+          PUBCOMP                    YES
 
-SUBSCRIBE                  YES
+          SUBSCRIBE                  YES
 
-SUBACK                     YES
+          SUBACK                     YES
 
 <!-- PDF page 21 -->
-UNSUBSCRIBE                YES
+          UNSUBSCRIBE                YES
 
-UNSUBACK                   YES
-PINGREQ                    NO
+          UNSUBACK                   YES
+          PINGREQ                    NO
 
-PINGRESP                   NO
+          PINGRESP                   NO
 
-DISCONNECT                 NO
+          DISCONNECT                 NO
 
 The Client and Server assign Packet Identifiers independently of each other. As a result, Client Server
 pairs can participate in concurrent message exchanges using the same Packet Identifiers.
@@ -890,36 +890,36 @@ contain a Payload lists the Control Packets that require a Payload.
 
 Table 2.6 - Control Packets that contain a Payload
 
-Control Packet              Payload
+            Control Packet              Payload
 
-CONNECT                    Required
+          CONNECT                    Required
 
-CONNACK                    None
+          CONNACK                    None
 
-PUBLISH                    Optional
+          PUBLISH                    Optional
 
-PUBACK                     None
+          PUBACK                     None
 
-PUBREC                     None
+          PUBREC                     None
 
-PUBREL                     None
+          PUBREL                     None
 
-PUBCOMP                    None
+          PUBCOMP                    None
 
-SUBSCRIBE                  Required
+          SUBSCRIBE                  Required
 
-SUBACK                     Required
+          SUBACK                     Required
 
-UNSUBSCRIBE                Required
+          UNSUBSCRIBE                Required
 
-UNSUBACK                   None
+          UNSUBACK                   None
 
-PINGREQ                    None
+          PINGREQ                    None
 
 <!-- PDF page 22 -->
-PINGRESP                   None
+          PINGRESP                   None
 
-DISCONNECT                 None
+          DISCONNECT                 None
 
 <!-- PDF page 23 -->
 ## 3 MQTT Control Packets
@@ -938,13 +938,13 @@ presence is determined based on flags in the variable header.
 #### 3.1.1 Fixed header
 Figure 3.1 – CONNECT Packet fixed header
 
-Bit           7          6           5           4              3             2            1            0
+               Bit           7          6           5           4              3             2            1            0
 
-byte 1                     MQTT Control Packet type (1)                                    Reserved
+      byte 1                     MQTT Control Packet type (1)                                    Reserved
 
-0          0           0           1              0             0            0            0
+                             0          0           0           1              0             0            0            0
 
-byte 2…                                                    Remaining Length
+      byte 2…                                                    Remaining Length
 
 Remaining Length field
 Remaining Length is the length of the variable header (10 bytes) plus the length of the Payload. It is
@@ -954,24 +954,24 @@ encoded in the manner described in section 2.2.3.
 The variable header for the CONNECT Packet consists of four fields in the following order: Protocol
 Name, Protocol Level, Connect Flags, and Keep Alive.
 
-3.1.2.1 Protocol Name
+##### 3.1.2.1 Protocol Name
 Figure 3.2 - Protocol Name bytes
 
-Description                       7       6     5       4    3       2    1       0
+                                         Description                       7       6     5       4    3       2    1       0
 
-Protocol Name
+      Protocol Name
 
-byte 1              Length MSB (0)                                   0       0     0       0    0       0    0       0
+      byte 1              Length MSB (0)                                   0       0     0       0    0       0    0       0
 
-byte 2              Length LSB (4)                                   0       0     0       0    0       1    0       0
-byte 3                                  ‘M’                          0       1     0       0    1       1    0       1
+      byte 2              Length LSB (4)                                   0       0     0       0    0       1    0       0
+      byte 3                                  ‘M’                          0       1     0       0    1       1    0       1
 
-byte 4                                  ‘Q’                          0       1     0       1    0       0    0       1
+      byte 4                                  ‘Q’                          0       1     0       1    0       0    0       1
 
-byte 5                                  ‘T’                          0       1     0       1    0       1    0       0
+      byte 5                                  ‘T’                          0       1     0       1    0       1    0       0
 
 <!-- PDF page 24 -->
-byte 6                                 ‘T’                         0      1      0       1   0       1    0       0
+      byte 6                                 ‘T’                         0      1      0       1   0       1    0       0
 
 The Protocol Name is a UTF-8 encoded string that represents the protocol name “MQTT”, capitalized as
 shown. The string, its offset and length will not be changed by future versions of the MQTT specification.
@@ -983,37 +983,37 @@ continue to process the CONNECT packet in line with this specification [MQTT-3.1
 Non normative comment
 Packet inspectors, such as firewalls, could use the Protocol Name to identify MQTT traffic.
 
-3.1.2.2 Protocol Level
+##### 3.1.2.2 Protocol Level
 Figure 3.3 - Protocol Level byte
 
-Description                       7      6      5       4   3       2    1       0
+                                       Description                       7      6      5       4   3       2    1       0
 
-Protocol Level
+      Protocol Level
 
-byte 7              Level(4)                                       0      0      0       0   0       1    0       0
+      byte 7              Level(4)                                       0      0      0       0   0       1    0       0
 
 The 8 bit unsigned value that represents the revision level of the protocol used by the Client. The value of
 the Protocol Level field for the version 3.1.1 of the protocol is 4 (0x04). The Server MUST respond to the
 CONNECT Packet with a CONNACK return code 0x01 (unacceptable protocol level) and then disconnect
 the Client if the Protocol Level is not supported by the Server [MQTT-3.1.2-2].
 
-3.1.2.3 Connect Flags
+##### 3.1.2.3 Connect Flags
 The Connect Flags byte contains a number of parameters specifying the behavior of the MQTT
 connection. It also indicates the presence or absence of fields in the payload.
 
 Figure 3.4 - Connect Flag bits
 
-Bit              7              6              5            4         3           2           1            0
+         Bit              7              6              5            4         3           2           1            0
 
-User Name        Password      Will Retain        Will QoS        Will Flag     Clean      Reserved
-Flag            Flag                                                        Session
+                    User Name        Password      Will Retain        Will QoS        Will Flag     Clean      Reserved
+                       Flag            Flag                                                        Session
 
-byte 8              X             X               X            X         X           X           X            0
+      byte 8              X             X               X            X         X           X           X            0
 
 The Server MUST validate that the reserved flag in the CONNECT Control Packet is set to zero and
 disconnect the Client if it is not zero [MQTT-3.1.2-3].
 
-3.1.2.4 Clean Session
+##### 3.1.2.4 Clean Session
 Position: bit 1 of the Connect Flags byte.
 
 This bit specifies the handling of the Session state.
@@ -1079,7 +1079,7 @@ if they intend to reconnect to the Server at some later point in time. When a Cl
 that it has no further use for the session it should do a final connect with CleanSession set to 1
 and then disconnect.
 
-3.1.2.5 Will Flag
+##### 3.1.2.5 Will Flag
 Position: bit 2 of the Connect Flags.
 
 If the Will Flag is set to 1 this indicates that, if the Connect request is accepted, a Will Message MUST be
@@ -1105,7 +1105,7 @@ The Server SHOULD publish Will Messages promptly. In the case of a Server shutdo
 server MAY defer publication of Will Messages until a subsequent restart. If this happens there might be a
 delay between the time the server experienced failure and a Will Message being published.
 
-3.1.2.6 Will QoS
+##### 3.1.2.6 Will QoS
 Position: bits 4 and 3 of the Connect Flags.
 
 These two bits specify the QoS level to be used when publishing the Will Message.
@@ -1114,7 +1114,7 @@ If the Will Flag is set to 0, then the Will QoS MUST be set to 0 (0x00) [MQTT-3.
 If the Will Flag is set to 1, the value of Will QoS can be 0 (0x00), 1 (0x01), or 2 (0x02). It MUST NOT be 3
 (0x03) [MQTT-3.1.2-14].
 
-3.1.2.7 Will Retain
+##### 3.1.2.7 Will Retain
 Position: bit 5 of the Connect Flags.
 
 This bit specifies if the Will Message is to be Retained when it is published.
@@ -1128,27 +1128,27 @@ If Will Retain is set to 0, the Server MUST publish the Will Message as a non-re
 If Will Retain is set to 1, the Server MUST publish the Will Message as a retained message
 [MQTT-3.1.2-17].
 
-3.1.2.8 User Name Flag
+##### 3.1.2.8 User Name Flag
 Position: bit 7 of the Connect Flags.
 
 If the User Name Flag is set to 0, a user name MUST NOT be present in the payload [MQTT-3.1.2-18].
 If the User Name Flag is set to 1, a user name MUST be present in the payload [MQTT-3.1.2-19].
 
-3.1.2.9 Password Flag
+##### 3.1.2.9 Password Flag
 Position: bit 6 of the Connect Flags byte.
 
 If the Password Flag is set to 0, a password MUST NOT be present in the payload [MQTT-3.1.2-20].
 If the Password Flag is set to 1, a password MUST be present in the payload [MQTT-3.1.2-21].
 If the User Name Flag is set to 0, the Password Flag MUST be set to 0 [MQTT-3.1.2-22].
 
-3.1.2.10 Keep Alive
+##### 3.1.2.10 Keep Alive
 Figure 3.5 Keep Alive bytes
 
-Bit            7             6             5             4             3             2   1           0
+         Bit            7             6             5             4             3             2   1           0
 
-byte 9                                                   Keep Alive MSB
+      byte 9                                                   Keep Alive MSB
 
-byte 10                                                   Keep Alive LSB
+      byte 10                                                   Keep Alive LSB
 
 The Keep Alive is a time interval measured in seconds. Expressed as a 16-bit word, it is the maximum
 time interval that is permitted to elapse between the point at which the Client finishes transmitting one
@@ -1177,47 +1177,47 @@ Non normative comment
 The actual value of the Keep Alive is application specific; typically this is a few minutes. The
 maximum value is 18 hours 12 minutes and 15 seconds.
 
-3.1.2.11 Variable header non normative example
+##### 3.1.2.11 Variable header non normative example
 Figure 3.6 - Variable header non normative example
 
-Description                       7      6      5   4   3   2    1      0
+                                          Description                       7      6      5   4   3   2    1      0
 
-Protocol Name
+      Protocol Name
 
-byte 1              Length MSB (0)                                    0      0      0   0   0   0    0      0
+      byte 1              Length MSB (0)                                    0      0      0   0   0   0    0      0
 
-byte 2              Length LSB (4)                                    0      0      0   0   0   1    0      0
+      byte 2              Length LSB (4)                                    0      0      0   0   0   1    0      0
 
-byte 3                                   ‘M’                          0      1      0   0   1   1    0      1
-byte 4                                   ‘Q’                          0      1      0   1   0   0    0      1
+      byte 3                                   ‘M’                          0      1      0   0   1   1    0      1
+      byte 4                                   ‘Q’                          0      1      0   1   0   0    0      1
 
-byte 5                                   ‘T’                          0      1      0   1   0   1    0      0
+      byte 5                                   ‘T’                          0      1      0   1   0   1    0      0
 
-byte 6                                   ‘T’                          0      1      0   1   0   1    0      0
-Protocol Level
+      byte 6                                   ‘T’                          0      1      0   1   0   1    0      0
+      Protocol Level
 
-Description                       7      6      5   4   3   2    1      0
+                                          Description                       7      6      5   4   3   2    1      0
 
-byte 7              Level (4)                                         0      0      0   0   0   1    0      0
-Connect Flags
+      byte 7              Level (4)                                         0      0      0   0   0   1    0      0
+      Connect Flags
 
-User Name Flag (1)
+                          User Name Flag (1)
 
-Password Flag (1)
+                          Password Flag (1)
 
-Will Retain (0)
-byte 8              Will QoS (01)                                     1      1      0   0   1   1    1      0
+                          Will Retain (0)
+      byte 8              Will QoS (01)                                     1      1      0   0   1   1    1      0
 
-Will Flag (1)
+                          Will Flag (1)
 
-Clean Session (1)
+                          Clean Session (1)
 
-Reserved (0)
+                          Reserved (0)
 
-Keep Alive
-byte 9              Keep Alive MSB (0)                                0      0      0   0   0   0    0      0
+      Keep Alive
+      byte 9              Keep Alive MSB (0)                                0      0      0   0   0   0    0      0
 
-byte 10             Keep Alive LSB (10)                               0      0      0   0   1   0    1      0
+      byte 10             Keep Alive LSB (10)                               0      0      0   0   1   0    1      0
 
 <!-- PDF page 29 -->
 #### 3.1.3 Payload
@@ -1225,7 +1225,7 @@ The payload of the CONNECT Packet contains one or more length-prefixed fields, w
 determined by the flags in the variable header. These fields, if present, MUST appear in the order Client
 Identifier, Will Topic, Will Message, User Name, Password [MQTT-3.1.3-1].
 
-3.1.3.1 Client Identifier
+##### 3.1.3.1 Client Identifier
 The Client Identifier (ClientId) identifies the Client to the Server. Each Client connecting to the Server has
 a unique ClientId. The ClientId MUST be used by Clients and by Servers to identify state that they hold
 relating to this MQTT Session between the Client and the Server [MQTT-3.1.3-2].
@@ -1259,11 +1259,11 @@ Non normative comment
 A Client implementation could provide a convenience method to generate a random ClientId. Use
 of such a method should be actively discouraged when the CleanSession is set to 0.
 
-3.1.3.2 Will Topic
+##### 3.1.3.2 Will Topic
 If the Will Flag is set to 1, the Will Topic is the next field in the payload. The Will Topic MUST be a UTF-8
 encoded string as defined in Section 1.5.3 [MQTT-3.1.3-10].
 
-3.1.3.3 Will Message
+##### 3.1.3.3 Will Message
 If the Will Flag is set to 1 the Will Message is the next field in the payload. The Will Message defines the
 Application Message that is to be published to the Will Topic as described in Section 3.1.2.5. This field
 consists of a two byte length followed by the payload for the Will Message expressed as a sequence of
@@ -1274,25 +1274,25 @@ zero or more bytes. The length gives the number of bytes in the data that follow
 When the Will Message is published to the Will Topic its payload consists only of the data portion of this
 field, not the first two length bytes.
 
-3.1.3.4 User Name
+##### 3.1.3.4 User Name
 If the User Name Flag is set to 1, this is the next field in the payload. The User Name MUST be a UTF-8
 encoded string as defined in Section 1.5.3 [MQTT-3.1.3-11]. It can be used by the Server for
 authentication and authorization.
 
-3.1.3.5 Password
+##### 3.1.3.5 Password
 If the Password Flag is set to 1, this is the next field in the payload. The Password field contains 0 to
 65535 bytes of binary data prefixed with a two byte length field which indicates the number of bytes used
 by the binary data (it does not include the two bytes taken up by the length field itself).
 
 Figure 3.7 - Password bytes
 
-Bit                     7         6         5          4            3    2    1        0
+                       Bit                     7         6         5          4            3    2    1        0
 
-byte 1                                                              Data length MSB
+      byte 1                                                              Data length MSB
 
-byte 2                                                              Data length LSB
+      byte 2                                                              Data length LSB
 
-byte 3 ….                                                          Data, if length > 0.
+      byte 3 ….                                                          Data, if length > 0.
 
 #### 3.1.4 Response
 Note that a Server MAY support multiple protocols (including earlier versions of this protocol) on the same
@@ -1351,15 +1351,15 @@ The fixed header format is illustrated in Figure 3.8 – CONNACK Packet fixed he
 
 Figure 3.8 – CONNACK Packet fixed header
 
-Bit             7           6            5            4            3            2              1            0
+            Bit             7           6            5            4            3            2              1            0
 
-byte 1                    MQTT Control Packet Type (2)                                    Reserved
+      byte 1                    MQTT Control Packet Type (2)                                    Reserved
 
-0           0            1            0            0            0              0            0
+                            0           0            1            0            0            0              0            0
 
-byte 2                                                 Remaining Length (2)
+      byte 2                                                 Remaining Length (2)
 
-0           0            0            0            0            0              1            0
+                            0           0            0            0            0            0              1            0
 
 Remaining Length field
 This is the length of the variable header. For the CONNACK Packet this has the value 2.
@@ -1369,23 +1369,23 @@ The variable header format is illustrated in Figure 3.9 – CONNACK Packet varia
 
 Figure 3.9 – CONNACK Packet variable header
 
-Description                      7      6      5        4   3          2    1       0
-1
-Connect Acknowledge Flags                                         Reserved                                            SP
-byte 1                                                        0      0      0        0   0          0    0       X
+                                        Description                      7      6      5        4   3          2    1       0
+                                                                                                                                1
+      Connect Acknowledge Flags                                         Reserved                                            SP
+           byte 1                                                        0      0      0        0   0          0    0       X
 
 <!-- PDF page 32 -->
-Connect Return code
+      Connect Return code
 
-byte 2                                                        X      X      X     X     X      X    X     X
+            byte 2                                                        X      X      X     X     X      X    X     X
 
-3.2.2.1 Connect Acknowledge Flags
+##### 3.2.2.1 Connect Acknowledge Flags
 Byte 1 is the "Connect Acknowledge Flags". Bits 7-1 are reserved and MUST be set to 0.
 
-1
+                  1
 Bit 0 (SP ) is the Session Present Flag.
 
-3.2.2.2 Session Present
+##### 3.2.2.2 Session Present
 Position: bit 0 of the Connect Acknowledge Flags.
 
 If the Server accepts a connection with CleanSession set to 1, the Server MUST set Session Present to 0
@@ -1410,7 +1410,7 @@ connecting with Clean Session set to 1 and then disconnecting again.
 If a server sends a CONNACK packet containing a non-zero return code it MUST set Session Present to
 0 [MQTT-3.2.2-4].
 
-3.2.2.3 Connect Return code
+##### 3.2.2.3 Connect Return code
 Byte 2 in the Variable header.
 
 The values for the one byte unsigned Connect Return code field are listed in Table 3.1 – Connect Return
@@ -1421,24 +1421,24 @@ containing a non-zero return code it MUST then close the Network Connection [MQT
 
 Table 3.1 – Connect Return code values
 
-Value                 Return Code Response                                         Description
+          Value                 Return Code Response                                         Description
 
-0               0x00 Connection Accepted                           Connection accepted
+      0               0x00 Connection Accepted                           Connection accepted
 
-1               0x01 Connection Refused, unacceptable              The Server does not support the level of the
-protocol version                                   MQTT protocol requested by the Client
-2               0x02 Connection Refused, identifier rejected       The Client identifier is correct UTF-8 but not
+      1               0x01 Connection Refused, unacceptable              The Server does not support the level of the
+                      protocol version                                   MQTT protocol requested by the Client
+      2               0x02 Connection Refused, identifier rejected       The Client identifier is correct UTF-8 but not
 
 <!-- PDF page 33 -->
-allowed by the Server
-3             0x03 Connection Refused, Server unavailable            The Network Connection has been made but
-the MQTT service is unavailable
+                                                                           allowed by the Server
+      3             0x03 Connection Refused, Server unavailable            The Network Connection has been made but
+                                                                           the MQTT service is unavailable
 
-4             0x04 Connection Refused, bad user name or              The data in the user name or password is
-password                                               malformed
-5             0x05 Connection Refused, not authorized                The Client is not authorized to connect
+      4             0x04 Connection Refused, bad user name or              The data in the user name or password is
+                    password                                               malformed
+      5             0x05 Connection Refused, not authorized                The Client is not authorized to connect
 
-6-255                                                                Reserved for future use
+      6-255                                                                Reserved for future use
 
 If none of the return codes listed in Table 3.1 – Connect Return code values are deemed applicable, then
 the Server MUST close the Network Connection without sending a CONNACK [MQTT-3.2.2-6].
@@ -1455,15 +1455,15 @@ Figure 3.10 – PUBLISH Packet fixed header illustrates the fixed header format:
 
 Figure 3.10 – PUBLISH Packet fixed header
 
-Bit           7          6             5           4           3            2            1       0
+              Bit           7          6             5           4           3            2            1       0
 
-byte 1                    MQTT Control Packet type (3)             DUP flag              QoS level   RETAIN
+      byte 1                    MQTT Control Packet type (3)             DUP flag              QoS level   RETAIN
 
-0          0             1           1           X            X            X       X
+                            0          0             1           1           X            X            X       X
 
-byte 2                                                    Remaining Length
+      byte 2                                                    Remaining Length
 
-3.3.1.1 DUP
+##### 3.3.1.1 DUP
 Position: byte 1, bit 3.
 If the DUP flag is set to 0, it indicates that this is the first occasion that the Client or Server has attempted
 to send this MQTT PUBLISH Packet. If the DUP flag is set to 1, it indicates that this might be re-delivery
@@ -1490,26 +1490,26 @@ PUBLISH Packet with DUP flag set to 0 that contains a repetition of an Applicati
 it received earlier, but with a different Packet Identifier. Section 2.3.1 provides more information
 about Packet Identifiers.
 
-3.3.1.2 QoS
+##### 3.3.1.2 QoS
 Position: byte 1, bits 2-1.
 This field indicates the level of assurance for delivery of an Application Message. The QoS levels are
 listed in the Table 3.2 - QoS definitions, below.
 
 Table 3.2 - QoS definitions
 
-QoS value          Bit 2     bit 1                   Description
+        QoS value          Bit 2     bit 1                   Description
 
-0              0        0      At most once delivery
+              0              0        0      At most once delivery
 
-1              0        1      At least once delivery
-2              1        0      Exactly once delivery
+              1              0        1      At least once delivery
+              2              1        0      Exactly once delivery
 
--              1        1      Reserved – must not be used
+              -              1        1      Reserved – must not be used
 
 A PUBLISH Packet MUST NOT have both QoS bits set to 1. If a Server or Client receives a PUBLISH
 Packet which has both QoS bits set to 1 it MUST close the Network Connection [MQTT-3.3.1-4].
 
-3.3.1.3 RETAIN
+##### 3.3.1.3 RETAIN
 Position: byte 1, bit 0.
 
 If the RETAIN flag is set to 1, in a PUBLISH Packet sent by a Client to a Server, the Server MUST store
@@ -1548,7 +1548,7 @@ This is the length of variable header plus the length of the payload.
 #### 3.3.2 Variable header
 The variable header contains the following fields in the order: Topic Name, Packet Identifier.
 
-3.3.2.1 Topic Name
+##### 3.3.2.1 Topic Name
 The Topic Name identifies the information channel to which payload data is published.
 
 The Topic Name MUST be present as the first field in the PUBLISH Packet Variable header. It MUST be
@@ -1559,42 +1559,42 @@ Subscription’s Topic Filter according to the matching process defined in Secti
 However, since the Server is permitted to override the Topic Name, it might not be the same as the Topic
 Name in the original PUBLISH Packet.
 
-3.3.2.2 Packet Identifier
+##### 3.3.2.2 Packet Identifier
 The Packet Identifier field is only present in PUBLISH Packets where the QoS level is 1 or 2. Section
 2.3.1 provides more information about Packet Identifiers.
 
-3.3.2.3 Variable header non normative example
+##### 3.3.2.3 Variable header non normative example
 Figure 3.11 - Publish Packet variable header non normative example illustrates an example variable
 header for the PUBLISH Packet briefly described in Table 3.3 - Publish Packet non normative example.
 
 Table 3.3 - Publish Packet non normative example
 
-Field            Value
+             Field            Value
 
-Topic Name              a/b
+      Topic Name              a/b
 
-Packet Identifier       10
+      Packet Identifier       10
 
 Figure 3.11 - Publish Packet variable header non normative example
 
-Description                       7      6      5   4   3    2        1      0
+                                      Description                       7      6      5   4   3    2        1      0
 
-Topic Name
+                                                       Topic Name
 
 <!-- PDF page 36 -->
-byte 1              Length MSB (0)                                   0    0      0   0   0    0     0        0
+      byte 1              Length MSB (0)                                   0    0      0   0   0    0     0        0
 
-byte 2              Length LSB (3)                                   0    0      0   0   0    0     1        1
-byte 3              ‘a’ (0x61)                                       0    1      1   0   0    0     0        1
+      byte 2              Length LSB (3)                                   0    0      0   0   0    0     1        1
+      byte 3              ‘a’ (0x61)                                       0    1      1   0   0    0     0        1
 
-byte 4              ‘/’ (0x2F)                                       0    0      1   0   1    1     1        1
+      byte 4              ‘/’ (0x2F)                                       0    0      1   0   1    1     1        1
 
-byte 5              ‘b’ (0x62)                                       0    1      1   0   0    0     1        0
-Packet Identifier
+      byte 5              ‘b’ (0x62)                                       0    1      1   0   0    0     1        0
+                                                       Packet Identifier
 
-byte 6              Packet Identifier MSB (0)                        0    0      0   0   0    0     0        0
+      byte 6              Packet Identifier MSB (0)                        0    0      0   0   0    0     0        0
 
-byte 7              Packet Identifier LSB (10)                       0    0      0   0   1    0     1        0
+      byte 7              Packet Identifier LSB (10)                       0    0      0   0   1    0     1        0
 
 #### 3.3.3 Payload
 The Payload contains the Application Message that is being published. The content and format of the
@@ -1608,13 +1608,13 @@ response as determined by the QoS in the PUBLISH Packet [MQTT-3.3.4-1].
 
 Table 3.4 - Expected Publish Packet response
 
-QoS Level               Expected Response
+        QoS Level               Expected Response
 
-QoS 0              None
+      QoS 0              None
 
-QoS 1              PUBACK Packet
+      QoS 1              PUBACK Packet
 
-QoS 2              PUBREC Packet
+      QoS 2              PUBREC Packet
 
 #### 3.3.5 Actions
 The Client uses a PUBLISH Packet to send an Application Message to the Server, for distribution to
@@ -1644,15 +1644,15 @@ A PUBACK Packet is the response to a PUBLISH Packet with QoS level 1.
 #### 3.4.1 Fixed header
 Figure 3.12 - PUBACK Packet fixed header
 
-Bit              7           6           5             4            3           2              1            0
+            Bit              7           6           5             4            3           2              1            0
 
-byte 1                     MQTT Control Packet type (4)                                   Reserved
+      byte 1                     MQTT Control Packet type (4)                                   Reserved
 
-0           1           0             0            0           0              0            0
+                             0           1           0             0            0           0              0            0
 
-byte 2                                                 Remaining Length (2)
+      byte 2                                                 Remaining Length (2)
 
-0           0           0             0            0           0              1            0
+                             0           0           0             0            0           0              1            0
 
 Remaining Length field
 This is the length of the variable header. For the PUBACK Packet this has the value 2.
@@ -1662,11 +1662,11 @@ This contains the Packet Identifier from the PUBLISH Packet that is being acknow
 
 Figure 3.13 – PUBACK Packet variable header
 
-Bit                   7          6          5            4         3           2            1         0
+                   Bit                   7          6          5            4         3           2            1         0
 
-byte 1                                                           Packet Identifier MSB
+      byte 1                                                           Packet Identifier MSB
 
-byte 2                                                           Packet Identifier LSB
+      byte 2                                                           Packet Identifier LSB
 
 #### 3.4.3 Payload
 The PUBACK Packet has no payload.
@@ -1682,14 +1682,14 @@ A PUBREC Packet is the response to a PUBLISH Packet with QoS 2. It is the second
 #### 3.5.1 Fixed header
 Figure 3.14 – PUBREC Packet fixed header
 
-Bit               7           6              5          4            3           2              1               0
+            Bit               7           6              5          4            3           2              1               0
 
-byte 1                      MQTT Control Packet type (5)                                   Reserved
+      byte 1                      MQTT Control Packet type (5)                                   Reserved
 
-0           1              0          1            0           0              0               0
+                              0           1              0          1            0           0              0               0
 
-byte 2                                                   Remaining Length (2)
-0           0              0          0            0           0              1               0
+      byte 2                                                   Remaining Length (2)
+                              0           0              0          0            0           0              1               0
 
 Remaining Length field
 This is the length of the variable header. For the PUBREC Packet this has the value 2.
@@ -1699,11 +1699,11 @@ The variable header contains the Packet Identifier from the PUBLISH Packet that 
 
 Figure 3.15 – PUBREC Packet variable header
 
-Bit                  7          6          5            4         3             2             1         0
+                     Bit                  7          6          5            4         3             2             1         0
 
-byte 1                                                            Packet Identifier MSB
+      byte 1                                                            Packet Identifier MSB
 
-byte 2                                                            Packet Identifier LSB
+      byte 2                                                            Packet Identifier LSB
 
 #### 3.5.3 Payload
 The PUBREC Packet has no payload.
@@ -1718,15 +1718,15 @@ exchange.
 #### 3.6.1 Fixed header
 Figure 3.16 – PUBREL Packet fixed header
 
-Bit            7           6              5           4            3             2              1             0
+               Bit            7           6              5           4            3             2              1             0
 
-byte 1                      MQTT Control Packet type (6)                                      Reserved
+      byte 1                      MQTT Control Packet type (6)                                      Reserved
 
-0           1              1           0            0             0              1             0
+                              0           1              1           0            0             0              1             0
 
-byte 2                                                   Remaining Length (2)
+      byte 2                                                   Remaining Length (2)
 
-0           0              0           0            0             0              1             0
+                              0           0              0           0            0             0              1             0
 
 <!-- PDF page 39 -->
 Bits 3,2,1 and 0 of the fixed header in the PUBREL Control Packet are reserved and MUST be set to
@@ -1742,11 +1742,11 @@ acknowledged.
 
 Figure 3.17 – PUBREL Packet variable header
 
-Bit                   7          6          5            4         3           2            1         0
+                   Bit                   7          6          5            4         3           2            1         0
 
-byte 1                                                           Packet Identifier MSB
+      byte 1                                                           Packet Identifier MSB
 
-byte 2                                                           Packet Identifier LSB
+      byte 2                                                           Packet Identifier LSB
 
 #### 3.6.3 Payload
 The PUBREL Packet has no payload.
@@ -1762,14 +1762,14 @@ The PUBCOMP Packet is the response to a PUBREL Packet. It is the fourth and fina
 #### 3.7.1 Fixed header
 Figure 3.18 – PUBCOMP Packet fixed header
 
-Bit             7           6            5             4            3           2              1            0
+            Bit             7           6            5             4            3           2              1            0
 
-byte 1                    MQTT Control Packet type (7)                                    Reserved
+      byte 1                    MQTT Control Packet type (7)                                    Reserved
 
-0           1            1             1            0           0              0            0
+                            0           1            1             1            0           0              0            0
 
-byte 2                                                 Remaining Length (2)
-0           0            0             0            0           0              1            0
+      byte 2                                                 Remaining Length (2)
+                            0           0            0             0            0           0              1            0
 
 Remaining Length field
 This is the length of the variable header. For the PUBCOMP Packet this has the value 2.
@@ -1781,11 +1781,11 @@ acknowledged.
 
 Figure 3.19 – PUBCOMP Packet variable header
 
-Bit                 7          6          5           4          3             2             1         0
+                     Bit                 7          6          5           4          3             2             1         0
 
-byte 1                                                         Packet Identifier MSB
+      byte 1                                                         Packet Identifier MSB
 
-byte 2                                                           Packet Identifier LSB
+      byte 2                                                           Packet Identifier LSB
 
 #### 3.7.3 Payload
 The PUBCOMP Packet has no payload.
@@ -1803,13 +1803,13 @@ which the Server can send Application Messages to the Client.
 #### 3.8.1 Fixed header
 Figure 3.20 – SUBSCRIBE Packet fixed header
 
-Bit            7           6             5          4            3              2              1            0
+               Bit            7           6             5          4            3              2              1            0
 
-byte 1                      MQTT Control Packet type (8)                                     Reserved
+      byte 1                      MQTT Control Packet type (8)                                     Reserved
 
-1           0             0          0            0              0              1            0
+                              1           0             0          0            0              0              1            0
 
-byte 2                                                    Remaining Length
+      byte 2                                                    Remaining Length
 
 Bits 3,2,1 and 0 of the fixed header of the SUBSCRIBE Control Packet are reserved and MUST be set to
 0,0,1 and 0 respectively. The Server MUST treat any other value as malformed and close the Network
@@ -1823,18 +1823,18 @@ The variable header contains a Packet Identifier. Section 2.3.1 provides more in
 Identifiers.
 
 <!-- PDF page 41 -->
-3.8.2.1 Variable header non normative example
+##### 3.8.2.1 Variable header non normative example
 Figure 3.21 shows a variable header with Packet Identifier set to 10.
 
 Figure 3.21 - Variable header with a Packet Identifier of 10, Non normative example
 
-Description                    7       6       5        4       3   2       1        0
+                                     Description                    7       6       5        4       3   2       1        0
 
-Packet Identifier
+      Packet Identifier
 
-byte 1         Packet Identifier MSB (0)                      0       0       0        0       0   0       0        0
+      byte 1         Packet Identifier MSB (0)                      0       0       0        0       0   0       0        0
 
-byte 2         Packet Identifier LSB (10)                     0       0       0        0       1   0       1        0
+      byte 2         Packet Identifier LSB (10)                     0       0       0        0       1   0       1        0
 
 #### 3.8.3 Payload
 The payload of a SUBSCRIBE Packet contains a list of Topic Filters indicating the Topics to which the
@@ -1854,19 +1854,19 @@ these Topic Filter / QoS pairs are packed contiguously.
 
 Figure 3.22 – SUBSCRIBE Packet payload format
 
-Description                 7       6            5             4          3             2       1            0
+         Description                 7       6            5             4          3             2       1            0
 
-Topic Filter
+      Topic Filter
 
-byte 1                                                            Length MSB
-byte 2                                                            Length LSB
+      byte 1                                                            Length MSB
+      byte 2                                                            Length LSB
 
-bytes 3..N                                                        Topic Filter
+      bytes 3..N                                                        Topic Filter
 
-Requested QoS
-Reserved                                           QoS
+      Requested QoS
+                                                           Reserved                                           QoS
 
-byte N+1                       0       0            0             0          0             0       X            X
+      byte N+1                       0       0            0             0          0             0       X            X
 
 The upper 6 bits of the Requested QoS byte are not used in the current version of the protocol. They are
 reserved for future use. The Server MUST treat a SUBSCRIBE packet as malformed and close the
@@ -1874,50 +1874,50 @@ Network Connection if any of Reserved bits in the payload are non-zero, or QoS i
 8.3-4].
 
 <!-- PDF page 42 -->
-3.8.3.1 Payload non normative example
+##### 3.8.3.1 Payload non normative example
 Figure 3.23 - Payload byte format non normative example shows the payload for the SUBSCRIBE
 Packet briefly described in Table 3.5 - Payload non normative example.
 
 Table 3.5 - Payload non normative example
 
-Topic Name             “a/b”
-Requested QoS          0x01
+      Topic Name             “a/b”
+      Requested QoS          0x01
 
-Topic Name             “c/d”
+      Topic Name             “c/d”
 
-Requested QoS          0x02
+      Requested QoS          0x02
 
 Figure 3.23 - Payload byte format non normative example
 
-Description                  7       6       5        4   3   2       1      0
+                                       Description                  7       6       5        4   3   2       1      0
 
-Topic Filter
+      Topic Filter
 
-byte 1                          Length MSB (0)                0       0       0        0   0   0       0      0
+      byte 1                          Length MSB (0)                0       0       0        0   0   0       0      0
 
-byte 2                          Length LSB (3)                0       0       0        0   0   0       1      1
+      byte 2                          Length LSB (3)                0       0       0        0   0   0       1      1
 
-byte 3                             ‘a’ (0x61)                 0       1       1        0   0   0       0      1
+      byte 3                             ‘a’ (0x61)                 0       1       1        0   0   0       0      1
 
-byte 4                             ‘/’ (0x2F)                 0       0       1        0   1   1       1      1
-byte 5                             ‘b’ (0x62)                 0       1       1        0   0   0       1      0
+      byte 4                             ‘/’ (0x2F)                 0       0       1        0   1   1       1      1
+      byte 5                             ‘b’ (0x62)                 0       1       1        0   0   0       1      0
 
-Requested QoS
+      Requested QoS
 
-byte 6                         Requested QoS(1)               0       0       0        0   0   0       0      1
-Topic Filter
+      byte 6                         Requested QoS(1)               0       0       0        0   0   0       0      1
+      Topic Filter
 
-byte 7                          Length MSB (0)                0       0       0        0   0   0       0      0
+      byte 7                          Length MSB (0)                0       0       0        0   0   0       0      0
 
-byte 8                          Length LSB (3)                0       0       0        0   0   0       1      1
-byte 9                             ‘c’ (0x63)                 0       1       1        0   0   0       1      1
+      byte 8                          Length LSB (3)                0       0       0        0   0   0       1      1
+      byte 9                             ‘c’ (0x63)                 0       1       1        0   0   0       1      1
 
-byte 10                            ‘/’ (0x2F)                 0       0       1        0   1   1       1      1
+      byte 10                            ‘/’ (0x2F)                 0       0       1        0   1   1       1      1
 
-byte 11                            ‘d’ (0x64)                 0       1       1        0   0   1       0      0
-Requested QoS
+      byte 11                            ‘d’ (0x64)                 0       1       1        0   0   1       0      0
+      Requested QoS
 
-byte 12                        Requested QoS(2)               0       0       0        0   0   0       1      0
+      byte 12                        Requested QoS(2)               0       0       0        0   0   0       1      0
 
 #### 3.8.4 Response
 When the Server receives a SUBSCRIBE Packet from a Client, the Server MUST respond with a
@@ -1980,13 +1980,13 @@ in each Subscription that was requested by the SUBSCRIBE.
 #### 3.9.1 Fixed header
 Figure 3.24 – SUBACK Packet fixed header
 
-Bit               7           6              5           4            3           2              1            0
+             Bit               7           6              5           4            3           2              1            0
 
-byte 1                      MQTT Control Packet type (9)                                    Reserved
+       byte 1                      MQTT Control Packet type (9)                                    Reserved
 
-1           0              0           1            0           0              0            0
+                               1           0              0           1            0           0              0            0
 
-byte 2                                                     Remaining Length
+       byte 2                                                     Remaining Length
 
 Remaining Length field
 This is the length of variable header (2 bytes) plus the length of the payload.
@@ -1997,11 +1997,11 @@ acknowledged. Figure 3.25 - variable header format below illustrates the format 
 
 Figure 3.25 – SUBACK Packet variable header
 
-Bit                  7          6           5            4           3           2          1         0
+                      Bit                  7          6           5            4           3           2          1         0
 
-byte 1                                                             Packet Identifier MSB
+       byte 1                                                             Packet Identifier MSB
 
-byte 2                                                             Packet Identifier LSB
+       byte 2                                                             Packet Identifier LSB
 
 #### 3.9.3 Payload
 The payload contains a list of return codes. Each return code corresponds to a Topic Filter in the
@@ -2012,11 +2012,11 @@ Figure 3.26 - Payload format below illustrates the Return Code field encoded in 
 
 Figure 3.26 – SUBACK Packet payload format
 
-Bit                   7        6              5           4            3           2          1            0
+                Bit                   7        6              5           4            3           2          1            0
 
-Return Code
+                                                                          Return Code
 
-byte 1                         X        0              0           0            0           0          X            X
+       byte 1                         X        0              0           0            0           0          X            X
 
 Allowed return codes:
 0x00 - Success - Maximum QoS 0
@@ -2028,26 +2028,26 @@ SUBACK return codes other than 0x00, 0x01, 0x02 and 0x80 are reserved and MUST N
 used [MQTT-3.9.3-2].
 
 <!-- PDF page 45 -->
-3.9.3.1 Payload non normative example
+##### 3.9.3.1 Payload non normative example
 Figure 3.27 - Payload byte format non normative example shows the payload for the SUBACK
 Packet briefly described in Table 3.6 - Payload non normative example.
 
 Table 3.6 - Payload non normative example
 
-Success - Maximum QoS 0                     0
-Success - Maximum QoS 2                     2
+       Success - Maximum QoS 0                     0
+       Success - Maximum QoS 2                     2
 
-Failure                                     128
+       Failure                                     128
 
 Figure 3.27 - Payload byte format non normative example
 
-Description                 7        6       5         4        3         2       1         0
+                                      Description                 7        6       5         4        3         2       1         0
 
-byte 1          Success - Maximum QoS 0                    0        0       0         0        0         0       0         0
+       byte 1          Success - Maximum QoS 0                    0        0       0         0        0         0       0         0
 
-byte 2          Success - Maximum QoS 2                    0        0       0         0        0         0       1         0
+       byte 2          Success - Maximum QoS 2                    0        0       0         0        0         0       1         0
 
-byte 3          Failure                                    1        0       0         0        0         0       0         0
+       byte 3          Failure                                    1        0       0         0        0         0       0         0
 
 ### 3.10 UNSUBSCRIBE – Unsubscribe from topics
 An UNSUBSCRIBE Packet is sent by the Client to the Server, to unsubscribe from topics.
@@ -2055,13 +2055,13 @@ An UNSUBSCRIBE Packet is sent by the Client to the Server, to unsubscribe from t
 #### 3.10.1 Fixed header
 Figure 3.28 – UNSUBSCRIBE Packet Fixed header
 
-Bit              7             6             5            4            3             2              1            0
+            Bit              7             6             5            4            3             2              1            0
 
-byte 1                    MQTT Control Packet type (10)                                       Reserved
+       byte 1                    MQTT Control Packet type (10)                                       Reserved
 
-1             0             1            0            0             0              1            0
+                             1             0             1            0            0             0              1            0
 
-byte 2                                                    Remaining Length
+       byte 2                                                    Remaining Length
 
 Bits 3,2,1 and 0 of the fixed header of the UNSUBSCRIBE Control Packet are reserved and MUST be set
 to 0,0,1 and 0 respectively. The Server MUST treat any other value as malformed and close the Network
@@ -2076,12 +2076,12 @@ Identifiers.
 
 Figure 3.29 – UNSUBSCRIBE Packet variable header
 
-Bit                       7         6        5            4         3             2            1         0
+                     Bit                       7         6        5            4         3             2            1         0
 
 <!-- PDF page 46 -->
-byte 1                                                         Packet Identifier MSB
+       byte 1                                                         Packet Identifier MSB
 
-byte 2                                                           Packet Identifier LSB
+       byte 2                                                           Packet Identifier LSB
 
 #### 3.10.3 Payload
 The payload for the UNSUBSCRIBE Packet contains the list of Topic Filters that the Client wishes to
@@ -2091,41 +2091,41 @@ The Payload of an UNSUBSCRIBE packet MUST contain at least one Topic Filter. An 
 packet with no payload is a protocol violation [MQTT-3.10.3-2]. See section 4.8 for information about
 handling errors.
 
-3.10.3.1 Payload non normative example
+##### 3.10.3.1 Payload non normative example
 Figure 3.30 - Payload byte format non normative example show the payload for the
 UNSUBSCRIBE Packet briefly described in Table3.7 - Payload non normative example.
 
 Table3.7 - Payload non normative example
 
-Topic Filter      “a/b”
+       Topic Filter      “a/b”
 
-Topic Filter      “c/d”
+       Topic Filter      “c/d”
 
 Figure 3.30 - Payload byte format non normative example
 
-Description                  7        6      5        4   3   2       1      0
+                                       Description                  7        6      5        4   3   2       1      0
 
-Topic Filter
+       Topic Filter
 
-byte 1                         Length MSB (0)                0        0      0        0   0   0       0      0
+       byte 1                         Length MSB (0)                0        0      0        0   0   0       0      0
 
-byte 2                         Length LSB (3)                0        0      0        0   0   0       1      1
+       byte 2                         Length LSB (3)                0        0      0        0   0   0       1      1
 
-byte 3                           ‘a’ (0x61)                  0        1      1        0   0   0       0      1
+       byte 3                           ‘a’ (0x61)                  0        1      1        0   0   0       0      1
 
-byte 4                            ‘/’ (0x2F)                 0        0      1        0   1   1       1      1
+       byte 4                            ‘/’ (0x2F)                 0        0      1        0   1   1       1      1
 
-byte 5                           ‘b’ (0x62)                  0        1      1        0   0   0       1      0
-Topic Filter
+       byte 5                           ‘b’ (0x62)                  0        1      1        0   0   0       1      0
+       Topic Filter
 
-byte 6                         Length MSB (0)                0        0      0        0   0   0       0      0
+       byte 6                         Length MSB (0)                0        0      0        0   0   0       0      0
 
-byte 7                         Length LSB (3)                0        0      0        0   0   0       1      1
-byte 8                           ‘c’ (0x63)                  0        1      1        0   0   0       1      1
+       byte 7                         Length LSB (3)                0        0      0        0   0   0       1      1
+       byte 8                           ‘c’ (0x63)                  0        1      1        0   0   0       1      1
 
-byte 9                            ‘/’ (0x2F)                 0        0      1        0   1   1       1      1
+       byte 9                            ‘/’ (0x2F)                 0        0      1        0   1   1       1      1
 
-byte 10                          ‘d’ (0x64)                  0        1      1        0   0   1       0      0
+       byte 10                          ‘d’ (0x64)                  0        1      1        0   0   1       0      0
 
 #### 3.10.4 Response
 The Topic Filters (whether they contain wildcards or not) supplied in an UNSUBSCRIBE packet MUST be
@@ -2158,15 +2158,15 @@ Packet.
 #### 3.11.1 Fixed header
 Figure 3.31 – UNSUBACK Packet fixed header
 
-Bit             7          6               5           4             3          2          1         0
+             Bit             7          6               5           4             3          2          1         0
 
-byte 1                    MQTT Control Packet type (11)                               Reserved
+       byte 1                    MQTT Control Packet type (11)                               Reserved
 
-1          0               1           1             0          0          0         0
+                             1          0               1           1             0          0          0         0
 
-byte 2                                                Remaining Length (2)
+       byte 2                                                Remaining Length (2)
 
-0          0               0           0             0          0          1         0
+                             0          0               0           0             0          0          1         0
 Remaining Length field
 This is the length of the variable header. For the UNSUBACK Packet this has the value 2.
 
@@ -2176,11 +2176,11 @@ acknowledged.
 
 Figure 3.32 – UNSUBACK Packet variable header
 
-Bit                  7          6          5           4          3       2         1         0
+                    Bit                  7          6          5           4          3       2         1         0
 
-byte 1                                                        Packet Identifier MSB
+       byte 1                                                        Packet Identifier MSB
 
-byte 2                                                        Packet Identifier LSB
+       byte 2                                                        Packet Identifier LSB
 
 <!-- PDF page 48 -->
 #### 3.11.3 Payload
@@ -2198,14 +2198,14 @@ This Packet is used in Keep Alive processing, see Section 3.1.2.10 for more deta
 #### 3.12.1 Fixed header
 Figure 3.33 – PINGREQ Packet fixed header
 
-Bit             7            6            5            4             3           2              1            0
+             Bit             7            6            5            4             3           2              1            0
 
-byte 1                     MQTT Control Packet type (12)                                   Reserved
+       byte 1                     MQTT Control Packet type (12)                                   Reserved
 
-1            1            0            0             0           0              0            0
+                             1            1            0            0             0           0              0            0
 
-byte 2                                                  Remaining Length (0)
-0            0            0            0             0           0              0            0
+       byte 2                                                  Remaining Length (0)
+                             0            0            0            0             0           0              0            0
 
 #### 3.12.2 Variable header
 The PINGREQ Packet has no variable header.
@@ -2225,15 +2225,15 @@ This Packet is used in Keep Alive processing, see Section 3.1.2.10 for more deta
 #### 3.13.1 Fixed header
 Figure 3.34 – PINGRESP Packet fixed header
 
-Bit              7           6            5            4            3            2              1            0
+             Bit              7           6            5            4            3            2              1            0
 
 <!-- PDF page 49 -->
-byte 1                     MQTT Control Packet type (13)                                   Reserved
+       byte 1                     MQTT Control Packet type (13)                                   Reserved
 
-1           1            0            1            0            0              0            0
-byte 2                                                  Remaining Length (0)
+                              1           1            0            1            0            0              0            0
+       byte 2                                                  Remaining Length (0)
 
-0           0            0            0            0            0              0            0
+                              0           0            0            0            0            0              0            0
 
 #### 3.13.2 Variable header
 The PINGRESP Packet has no variable header.
@@ -2248,15 +2248,15 @@ the Client is disconnecting cleanly.
 #### 3.14.1 Fixed header
 Figure 3.35 – DISCONNECT Packet fixed header
 
-Bit             7           6            5             4             3           2              1            0
+             Bit             7           6            5             4             3           2              1            0
 
-byte 1                     MQTT Control Packet type (14)                                   Reserved
+       byte 1                     MQTT Control Packet type (14)                                   Reserved
 
-1           1            1             0             0           0              0            0
+                             1           1            1             0             0           0              0            0
 
-byte 2                                                  Remaining Length (0)
+       byte 2                                                  Remaining Length (0)
 
-0           0            0             0             0           0              0            0
+                             0           0            0             0             0           0              0            0
 
 The Server MUST validate that reserved bits are set to zero and disconnect the Client if they are not zero
 [MQTT-3.14.1-1].
@@ -2364,14 +2364,14 @@ Accepts ownership of the message when it receives the PUBLISH packet.
 
 Figure 4.1 – QoS 0 protocol flow diagram, non normative example
 
-Sender Action                     Control Packet                      Receiver Action
+                         Sender Action                     Control Packet                      Receiver Action
 
-PUBLISH QoS 0, DUP=0
+                   PUBLISH QoS 0, DUP=0
 
----------->
+                                                               ---------->
 
-Deliver Application Message to
-appropriate onward recipient(s)
+                                                                                        Deliver Application Message to
+                                                                                        appropriate onward recipient(s)
 
 <!-- PDF page 53 -->
 #### 4.3.2 QoS 1: At least once delivery
@@ -2402,21 +2402,21 @@ DUP flag.
 
 Figure 4.2 – QoS 1 protocol flow diagram, non normative example
 
-Sender Action                     Control Packet                       Receiver action
+                         Sender Action                     Control Packet                       Receiver action
 
-Store message
+                Store message
 
-Send PUBLISH QoS 1, DUP 0,                     ---------->
-<Packet Identifier>
-Initiate onward delivery of the
-1
-Application Message
+                Send PUBLISH QoS 1, DUP 0,                     ---------->
+                <Packet Identifier>
+                                                                                        Initiate onward delivery of the
+                                                                                                              1
+                                                                                        Application Message
 
-<----------                   Send PUBACK <Packet
-Identifier>
-Discard message
+                                                               <----------                   Send PUBACK <Packet
+                                                                                                   Identifier>
+                Discard message
 
-1
+                1
 The receiver is not required to complete delivery of the Application Message before sending the
 PUBACK. When its original sender receives the PUBACK packet, ownership of the Application
 Message is transferred to the receiver.
@@ -2461,51 +2461,51 @@ contains that Packet Identifier as being a new publication.
 
 Figure 4.3 – QoS 2 protocol flow diagram, non normative example
 
-Sender Action                     Control Packet                    Receiver Action
+                         Sender Action                     Control Packet                    Receiver Action
 
-Store message
+                Store message
 
-PUBLISH QoS 2, DUP 0
-<Packet Identifier>
+                PUBLISH QoS 2, DUP 0
+                <Packet Identifier>
 
----------->
+                                                               ---------->
 
 <!-- PDF page 55 -->
-Method A, Store message
-or
-Method B, Store <Packet
-Identifier> then Initiate onward
-delivery of the Application
-1
-Message
+                                                                                      Method A, Store message
+                                                                                                   or
+                                                                                      Method B, Store <Packet
+                                                                                      Identifier> then Initiate onward
+                                                                                      delivery of the Application
+                                                                                                1
+                                                                                      Message
 
-PUBREC <Packet Identifier>
+                                                                                      PUBREC <Packet Identifier>
 
-<----------
-Discard message, Store
-PUBREC received <Packet
-Identifier>
+                                                             <----------
+                Discard message, Store
+                PUBREC received <Packet
+                Identifier>
 
-PUBREL <Packet Identifier>
----------->
+                PUBREL <Packet Identifier>
+                                                             ---------->
 
-Method A, Initiate onward
-delivery of the Application
-1
-Message then discard
-message
-or
-Method B, Discard <Packet
-Identifier>
+                                                                                      Method A, Initiate onward
+                                                                                      delivery of the Application
+                                                                                                1
+                                                                                      Message then discard
+                                                                                      message
+                                                                                                  or
+                                                                                      Method B, Discard <Packet
+                                                                                      Identifier>
 
-Send PUBCOMP <Packet
-Identifier>
+                                                                                      Send PUBCOMP <Packet
+                                                                                      Identifier>
 
-<----------
+                                                             <----------
 
-Discard stored state
+                Discard stored state
 
-1
+                1
 The receiver is not required to complete delivery of the Application Message before sending the
 PUBREC or PUBCOMP. When its original sender receives the PUBREC packet, ownership of the
 Application Message is transferred to the receiver.
@@ -2581,14 +2581,14 @@ multiple topics at once.
 The wildcard characters can be used in Topic Filters, but MUST NOT be used within a Topic Name
 [MQTT-4.7.1-1].
 
-4.7.1.1 Topic level separator
+##### 4.7.1.1 Topic level separator
 The forward slash (‘/’ U+002F) is used to separate each level within a topic tree and provide a hierarchical
 structure to the Topic Names. The use of the topic level separator is significant when either of the two
 wildcard characters is encountered in Topic Filters specified by subscribing Clients. Topic level separators
 can appear anywhere in a Topic Filter or Topic Name. Adjacent Topic level separators indicate a zero
 length topic level.
 
-4.7.1.2 Multi-level wildcard
+##### 4.7.1.2 Multi-level wildcard
 The number sign (‘#’ U+0023) is a wildcard character that matches any number of levels within a topic.
 The multi-level wildcard represents the parent and any number of child levels. The multi-level wildcard
 character MUST be specified either on its own or following a topic level separator. In either case it MUST
@@ -2608,7 +2608,7 @@ Non normative comment
 “sport/tennis#” is not valid
 “sport/tennis/#/ranking” is not valid
 
-4.7.1.3 Single level wildcard
+##### 4.7.1.3 Single level wildcard
 The plus sign (‘+’ U+002B) is a wildcard character that matches only one topic level.
 
 The single-level wildcard can be used at any level in the Topic Filter, including first and last levels. Where
@@ -2887,22 +2887,22 @@ plain-text and so should avoid using the same credentials for connection to a MQ
 Implementers and solution designers might wish to consider security as a set of profiles which can be
 applied to the MQTT protocol. An example of a layered security hierarchy is presented below.
 
-5.4.11.1 Clear communication profile
+##### 5.4.11.1 Clear communication profile
 When using the clear communication profile, the MQTT protocol runs over an open network with no
 additional secure communication mechanisms in place.
 
-5.4.11.2 Secured network communication profile
+##### 5.4.11.2 Secured network communication profile
 When using the secured network communication profile, the MQTT protocol runs over a physical or virtual
 network which has security controls e.g., VPNs or physically secure network.
 
-5.4.11.3 Secured transport profile
+##### 5.4.11.3 Secured transport profile
 When using the secured transport profile, the MQTT protocol runs over a physical or virtual network and
 using TLS [RFC5246] which provides authentication, integrity and privacy.
 
 TLS [RFC5246] Client authentication can be used in addition to – or in place of – MQTT Client
 authentication as provided by the Username and Password fields.
 
-5.4.11.4 Industry specific security profiles
+##### 5.4.11.4 Industry specific security profiles
 It is anticipated that the MQTT protocol will be designed into industry specific application profiles, each
 defining a threat model and the specific security mechanisms to be used to address these threats.
 Recommendations for specific security mechanisms will often be taken from existing works including:
@@ -2932,11 +2932,11 @@ Subprotocol Name” registry with the following data:
 
 Figure 6.1 - IANA WebSocket Identifier
 
-Subprotocol Identifier             mqtt
+            Subprotocol Identifier             mqtt
 
-Subprotocol Common Name            mqtt
+            Subprotocol Common Name            mqtt
 
-Subprotocol Definition             http://docs.oasis-open.org/mqtt/mqtt/v3.1.1/mqtt-v3.1.1.html
+            Subprotocol Definition             http://docs.oasis-open.org/mqtt/mqtt/v3.1.1/mqtt-v3.1.1.html
 
 <!-- PDF page 66 -->
 ## 7 Conformance
@@ -3063,167 +3063,167 @@ normative)
 This Appendix is non-normative and is provided as a convenient summary of the numbered conformance
 statements found in the main body of this document. See Chapter 7 for a definitive list of conformance
 requirements.
-Normative                                             Normative Statement
-Statement Number
+            Normative                                             Normative Statement
+        Statement Number
 
-[MQTT-1.5.3-1]             The character data in a UTF-8 encoded string MUST be well-formed UTF-8 as
-defined by the Unicode specification [Unicode] and restated in RFC 3629
-[RFC3629]. In particular this data MUST NOT include encodings of code points
-between U+D800 and U+DFFF. If a Server or Client receives a Control Packet
-containing ill-formed UTF-8 it MUST close the Network Connection.
+       [MQTT-1.5.3-1]             The character data in a UTF-8 encoded string MUST be well-formed UTF-8 as
+                                  defined by the Unicode specification [Unicode] and restated in RFC 3629
+                                  [RFC3629]. In particular this data MUST NOT include encodings of code points
+                                  between U+D800 and U+DFFF. If a Server or Client receives a Control Packet
+                                  containing ill-formed UTF-8 it MUST close the Network Connection.
 
-[MQTT-1.5.3-2]             A UTF-8 encoded string MUST NOT include an encoding of the null character
-U+0000. If a receiver (Server or Client) receives a Control Packet containing
-U+0000 it MUST close the Network Connection.
+       [MQTT-1.5.3-2]             A UTF-8 encoded string MUST NOT include an encoding of the null character
+                                  U+0000. If a receiver (Server or Client) receives a Control Packet containing
+                                  U+0000 it MUST close the Network Connection.
 
-[MQTT-1.5.3-3]             A UTF-8 encoded sequence 0xEF 0xBB 0xBF is always to be interpreted to
-mean U+FEFF ("ZERO WIDTH NO-BREAK SPACE") wherever it appears in a
-string and MUST NOT be skipped over or stripped off by a packet receiver.
+       [MQTT-1.5.3-3]             A UTF-8 encoded sequence 0xEF 0xBB 0xBF is always to be interpreted to
+                                  mean U+FEFF ("ZERO WIDTH NO-BREAK SPACE") wherever it appears in a
+                                  string and MUST NOT be skipped over or stripped off by a packet receiver.
 
-[MQTT-2.2.2-1]             Where a flag bit is marked as “Reserved” in Table 2.2 - Flag Bits, it is reserved
-for future use and MUST be set to the value listed in that table.
+       [MQTT-2.2.2-1]             Where a flag bit is marked as “Reserved” in Table 2.2 - Flag Bits, it is reserved
+                                  for future use and MUST be set to the value listed in that table.
 
-[MQTT-2.2.2-2]             If invalid flags are received, the receiver MUST close the Network Connection.
+       [MQTT-2.2.2-2]             If invalid flags are received, the receiver MUST close the Network Connection.
 
-[MQTT-2.3.1-1]             SUBSCRIBE, UNSUBSCRIBE, and PUBLISH (in cases where QoS > 0) Control
-Packets MUST contain a non-zero 16-bit Packet Identifier.
+       [MQTT-2.3.1-1]             SUBSCRIBE, UNSUBSCRIBE, and PUBLISH (in cases where QoS > 0) Control
+                                  Packets MUST contain a non-zero 16-bit Packet Identifier.
 
-[MQTT-2.3.1-2]             Each time a Client sends a new packet of one of these types it MUST assign it a
-currently unused Packet Identifier.
+       [MQTT-2.3.1-2]             Each time a Client sends a new packet of one of these types it MUST assign it a
+                                  currently unused Packet Identifier.
 
-[MQTT-2.3.1-3]             If a Client re-sends a particular Control Packet, then it MUST use the same
-Packet Identifier in subsequent re-sends of that packet. The Packet Identifier
-becomes available for reuse after the Client has processed the corresponding
-acknowledgement packet. In the case of a QoS 1 PUBLISH this is the
-corresponding PUBACK; in the case of QO2 it is PUBCOMP. For SUBSCRIBE
-or UNSUBSCRIBE it is the corresponding SUBACK or UNSUBACK.
-[MQTT-2.3.1-4]             The same conditions [MQTT-2.3.1-3] apply to a Server when it sends a
-PUBLISH with QoS >0.
+       [MQTT-2.3.1-3]             If a Client re-sends a particular Control Packet, then it MUST use the same
+                                  Packet Identifier in subsequent re-sends of that packet. The Packet Identifier
+                                  becomes available for reuse after the Client has processed the corresponding
+                                  acknowledgement packet. In the case of a QoS 1 PUBLISH this is the
+                                  corresponding PUBACK; in the case of QO2 it is PUBCOMP. For SUBSCRIBE
+                                  or UNSUBSCRIBE it is the corresponding SUBACK or UNSUBACK.
+       [MQTT-2.3.1-4]             The same conditions [MQTT-2.3.1-3] apply to a Server when it sends a
+                                  PUBLISH with QoS >0.
 
-[MQTT-2.3.1-5]             A PUBLISH Packet MUST NOT contain a Packet Identifier if its QoS value is set
-to 0.
-[MQTT-2.3.1-6]             A PUBACK, PUBREC or PUBREL Packet MUST contain the same Packet
-Identifier as the PUBLISH Packet that was originally sent.
+       [MQTT-2.3.1-5]             A PUBLISH Packet MUST NOT contain a Packet Identifier if its QoS value is set
+                                  to 0.
+       [MQTT-2.3.1-6]             A PUBACK, PUBREC or PUBREL Packet MUST contain the same Packet
+                                  Identifier as the PUBLISH Packet that was originally sent.
 
-[MQTT-2.3.1-7]             Similarly to [MQTT-2.3.1-6], SUBACK and UNSUBACK MUST contain the
-Packet Identifier that was used in the corresponding SUBSCRIBE and
-UNSUBSCRIBE Packet respectively.
+       [MQTT-2.3.1-7]             Similarly to [MQTT-2.3.1-6], SUBACK and UNSUBACK MUST contain the
+                                  Packet Identifier that was used in the corresponding SUBSCRIBE and
+                                  UNSUBSCRIBE Packet respectively.
 
-[MQTT-3.1.0-1]             After a Network Connection is established by a Client to a Server, the first Packet
-sent from the Client to the Server MUST be a CONNECT Packet.
+       [MQTT-3.1.0-1]             After a Network Connection is established by a Client to a Server, the first Packet
+                                  sent from the Client to the Server MUST be a CONNECT Packet.
 
 <!-- PDF page 71 -->
 [MQTT-3.1.0-2]             The Server MUST process a second CONNECT Packet sent from a Client as a
-protocol violation and disconnect the Client.
+                           protocol violation and disconnect the Client.
 
 [MQTT-3.1.2-1]             If the protocol name is incorrect the Server MAY disconnect the Client, or it MAY
-continue processing the CONNECT packet in accordance with some other
-specification. In the latter case, the Server MUST NOT continue to process the
-CONNECT packet in line with this specification.
+                           continue processing the CONNECT packet in accordance with some other
+                           specification. In the latter case, the Server MUST NOT continue to process the
+                           CONNECT packet in line with this specification.
 
 [MQTT-3.1.2-2]             The Server MUST respond to the CONNECT Packet with a CONNACK return
-code 0x01 (unacceptable protocol level) and then disconnect the Client if the
-Protocol Level is not supported by the Server.
+                           code 0x01 (unacceptable protocol level) and then disconnect the Client if the
+                           Protocol Level is not supported by the Server.
 
 [MQTT-3.1.2-3]             The Server MUST validate that the reserved flag in the CONNECT Control
-Packet is set to zero and disconnect the Client if it is not zero.
+                           Packet is set to zero and disconnect the Client if it is not zero.
 
 [MQTT-3.1.2-4]             If CleanSession is set to 0, the Server MUST resume communications with the
-Client based on state from the current Session (as identified by the Client
-identifier). If there is no Session associated with the Client identifier the Server
-MUST create a new Session. The Client and Server MUST store the Session
-after the Client and Server are disconnected.
+                           Client based on state from the current Session (as identified by the Client
+                           identifier). If there is no Session associated with the Client identifier the Server
+                           MUST create a new Session. The Client and Server MUST store the Session
+                           after the Client and Server are disconnected.
 
 [MQTT-3.1.2-5]             After the disconnection of a Session that had CleanSession set to 0, the Server
-MUST store further QoS 1 and QoS 2 messages that match any subscriptions
-that the client had at the time of disconnection as part of the Session state.
+                           MUST store further QoS 1 and QoS 2 messages that match any subscriptions
+                           that the client had at the time of disconnection as part of the Session state.
 
 [MQTT-3.1.2-6]             If CleanSession is set to 1, the Client and Server MUST discard any previous
-Session and start a new one. This Session lasts as long as the Network
-Connection. State data associated with this Session MUST NOT be reused in
-any subsequent Session.
+                           Session and start a new one. This Session lasts as long as the Network
+                           Connection. State data associated with this Session MUST NOT be reused in
+                           any subsequent Session.
 
 [MQTT-3.1.2.7]             Retained messages do not form part of the Session state in the Server, they
-MUST NOT be deleted when the Session ends.
+                           MUST NOT be deleted when the Session ends.
 
 [MQTT-3.1.2-8]             If the Will Flag is set to 1 this indicates that, if the Connect request is accepted, a
-Will Message MUST be stored on the Server and associated with the Network
-Connection. The Will Message MUST be published when the Network
-Connection is subsequently closed unless the Will Message has been deleted by
-the Server on receipt of a DISCONNECT Packet.
+                           Will Message MUST be stored on the Server and associated with the Network
+                           Connection. The Will Message MUST be published when the Network
+                           Connection is subsequently closed unless the Will Message has been deleted by
+                           the Server on receipt of a DISCONNECT Packet.
 
 [MQTT-3.1.2-9]             If the Will Flag is set to 1, the Will QoS and Will Retain fields in the Connect
-Flags will be used by the Server, and the Will Topic and Will Message fields
-MUST be present in the payload.
+                           Flags will be used by the Server, and the Will Topic and Will Message fields
+                           MUST be present in the payload.
 
 [MQTT-3.1.2-10]            The Will Message MUST be removed from the stored Session state in the Server
-once it has been published or the Server has received a DISCONNECT packet
-from the Client.
+                           once it has been published or the Server has received a DISCONNECT packet
+                           from the Client.
 [MQTT-3.1.2-11]            If the Will Flag is set to 0 the Will QoS and Will Retain fields in the Connect Flags
-MUST be set to zero and the Will Topic and Will Message fields MUST NOT be
-present in the payload.
+                           MUST be set to zero and the Will Topic and Will Message fields MUST NOT be
+                           present in the payload.
 
 [MQTT-3.1.2-12]            If the Will Flag is set to 0, a Will Message MUST NOT be published when this
-Network Connection ends.
+                           Network Connection ends.
 [MQTT-3.1.2-13]            If the Will Flag is set to 0, then the Will QoS MUST be set to 0 (0x00).
 
 [MQTT-3.1.2-14]            If the Will Flag is set to 1, the value of Will QoS can be 0 (0x00), 1 (0x01), or 2
-(0x02). It MUST NOT be 3 (0x03).
+                           (0x02). It MUST NOT be 3 (0x03).
 [MQTT-3.1.2-15]            If the Will Flag is set to 0, then the Will Retain Flag MUST be set to 0.
 
 <!-- PDF page 72 -->
 [MQTT-3.1.2-16]            If the Will Flag is set to 1 and If Will Retain is set to 0, the Server MUST publish
-the Will Message as a non-retained message.
+                           the Will Message as a non-retained message.
 
 [MQTT-3.1.2-17]            If the Will Flag is set to 1 and If Will Retain is set to 1, the Server MUST publish
-the Will Message as a retained message.
+                           the Will Message as a retained message.
 [MQTT-3.1.2-18]            If the User Name Flag is set to 0, a user name MUST NOT be present in the
-payload.
+                           payload.
 
 [MQTT-3.1.2-19]            If the User Name Flag is set to 1, a user name MUST be present in the payload.
 [MQTT-3.1.2-20]            If the Password Flag is set to 0, a password MUST NOT be present in the
-payload.
+                           payload.
 
 [MQTT-3.1.2-21]            If the Password Flag is set to 1, a password MUST be present in the payload.
 [MQTT-3.1.2-22]            If the User Name Flag is set to 0, the Password Flag MUST be set to 0.
 
 [MQTT-3.1.2-23]            It is the responsibility of the Client to ensure that the interval between Control
-Packets being sent does not exceed the Keep Alive value. In the absence of
-sending any other Control Packets, the Client MUST send a PINGREQ Packet.
+                           Packets being sent does not exceed the Keep Alive value. In the absence of
+                           sending any other Control Packets, the Client MUST send a PINGREQ Packet.
 
 [MQTT-3.1.2-24]            If the Keep Alive value is non-zero and the Server does not receive a Control
-Packet from the Client within one and a half times the Keep Alive time period, it
-MUST disconnect the Network Connection to the Client as if the network had
-failed.
+                           Packet from the Client within one and a half times the Keep Alive time period, it
+                           MUST disconnect the Network Connection to the Client as if the network had
+                           failed.
 
 [MQTT-3.1.3-1]             These fields, if present, MUST appear in the order Client Identifier, Will Topic,
-Will Message, User Name, Password.
+                           Will Message, User Name, Password.
 
 [MQTT-3.1.3-2]             Each Client connecting to the Server has a unique ClientId. The ClientId MUST
-be used by Clients and by Servers to identify state that they hold relating to this
-MQTT Session between the Client and the Server.
+                           be used by Clients and by Servers to identify state that they hold relating to this
+                           MQTT Session between the Client and the Server.
 [MQTT-3.1.3-3]             The Client Identifier (ClientId) MUST be present and MUST be the first field in
-the CONNECT packet payload.
+                           the CONNECT packet payload.
 
 [MQTT-3.1.3-4]             The ClientId MUST be a UTF-8 encoded string as defined in Section 1.5.3.
 
 [MQTT-3.1.3-5]             The Server MUST allow ClientIds which are between 1 and 23 UTF-8 encoded
-bytes in length, and that contain only the characters
-"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY
-Z".
+                           bytes in length, and that contain only the characters
+                           "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY
+                           Z".
 [MQTT-3.1.3-6]             A Server MAY allow a Client to supply a ClientId that has a length of zero bytes.
-However if it does so the Server MUST treat this as a special case and assign a
-unique ClientId to that Client. It MUST then process the CONNECT packet as if
-the Client had provided that unique ClientId.
+                           However if it does so the Server MUST treat this as a special case and assign a
+                           unique ClientId to that Client. It MUST then process the CONNECT packet as if
+                           the Client had provided that unique ClientId.
 [MQTT-3.1.3-7]             If the Client supplies a zero-byte ClientId, the Client MUST also set
-CleanSession to 1.
+                           CleanSession to 1.
 
 [MQTT-3.1.3-8]             If the Client supplies a zero-byte ClientId with CleanSession set to 0, the Server
-MUST respond to the CONNECT Packet with a CONNACK return code 0x02
-(Identifier rejected) and then close the Network Connection.
+                           MUST respond to the CONNECT Packet with a CONNACK return code 0x02
+                           (Identifier rejected) and then close the Network Connection.
 [MQTT-3.1.3-9]             If the Server rejects the ClientId it MUST respond to the CONNECT Packet with
-a CONNACK return code 0x02 (Identifier rejected) and then close the Network
-Connection.
+                           a CONNACK return code 0x02 (Identifier rejected) and then close the Network
+                           Connection.
 
 <!-- PDF page 73 -->
 [MQTT-3.1.3-10]            The Will Topic MUST be a UTF-8 encoded string as defined in Section 1.5.3.
@@ -3231,450 +3231,450 @@ Connection.
 [MQTT-3.1.3-11]            The User Name MUST be a UTF-8 encoded string as defined in Section 1.5.3.
 
 [MQTT-3.1.4-1]             The Server MUST validate that the CONNECT Packet conforms to section 3.1
-and close the Network Connection without sending a CONNACK if it does not
-conform.
+                           and close the Network Connection without sending a CONNACK if it does not
+                           conform.
 
 [MQTT-3.1.4-2]             If the ClientId represents a Client already connected to the Server then the
-Server MUST disconnect the existing Client.
+                           Server MUST disconnect the existing Client.
 [MQTT-3.1.4-3]             If CONNECT validation is successful the Server MUST perform the processing of
-CleanSession that is described in section 3.1.2.4.
+                           CleanSession that is described in section 3.1.2.4.
 
 [MQTT-3.1.4-4]             If CONNECT validation is successful the Server MUST acknowledge the
-CONNECT Packet with a CONNACK Packet containing a zero return code.
+                           CONNECT Packet with a CONNACK Packet containing a zero return code.
 [MQTT-3.1.4-5]             If the Server rejects the CONNECT, it MUST NOT process any data sent by the
-Client after the CONNECT Packet.
+                           Client after the CONNECT Packet.
 
 [MQTT-3.2.0-1]             The first packet sent from the Server to the Client MUST be a CONNACK
-Packet.
+                           Packet.
 
 [MQTT-3.2.2-1]             If the Server accepts a connection with CleanSession set to 1, the Server MUST
-set Session Present to 0 in the CONNACK packet in addition to setting a zero
-return code in the CONNACK packet.
+                           set Session Present to 0 in the CONNACK packet in addition to setting a zero
+                           return code in the CONNACK packet.
 
 [MQTT-3.2.2-2]             If the Server accepts a connection with CleanSession set to 0, the value set in
-Session Present depends on whether the Server already has stored Session
-state for the supplied client ID. If the Server has stored Session state, it MUST
-set Session Present to 1 in the CONNACK packet.
+                           Session Present depends on whether the Server already has stored Session
+                           state for the supplied client ID. If the Server has stored Session state, it MUST
+                           set Session Present to 1 in the CONNACK packet.
 
 [MQTT-3.2.2-3]             If the Server does not have stored Session state, it MUST set Session Present to
-0 in the CONNACK packet. This is in addition to setting a zero return code in the
-CONNACK packet.
+                           0 in the CONNACK packet. This is in addition to setting a zero return code in the
+                           CONNACK packet.
 [MQTT-3.2.2-4]             If a server sends a CONNACK packet containing a non-zero return code it MUST
-set Session Present to 0.
+                           set Session Present to 0.
 
 [MQTT-3.2.2-5]             If a server sends a CONNACK packet containing a non-zero return code it MUST
-then close the Network Connection.
+                           then close the Network Connection.
 
 [MQTT-3.2.2-6]             If none of the return codes listed in Table 3.1 – Connect Return code values are
-deemed applicable, then the Server MUST close the Network Connection without
-sending a CONNACK.
+                           deemed applicable, then the Server MUST close the Network Connection without
+                           sending a CONNACK.
 [MQTT-3.3.1-1]             The DUP flag MUST be set to 1 by the Client or Server when it attempts to re-
-deliver a PUBLISH Packet.
+                           deliver a PUBLISH Packet.
 
 [MQTT-3.3.1-2]             The DUP flag MUST be set to 0 for all QoS 0 messages.
 
 [MQTT-3.3.1-3]             The value of the DUP flag from an incoming PUBLISH packet is not propagated
-when the PUBLISH Packet is sent to subscribers by the Server. The DUP flag in
-the outgoing PUBLISH packet is set independently to the incoming PUBLISH
-packet, its value MUST be determined solely by whether the outgoing PUBLISH
-packet is a retransmission.
+                           when the PUBLISH Packet is sent to subscribers by the Server. The DUP flag in
+                           the outgoing PUBLISH packet is set independently to the incoming PUBLISH
+                           packet, its value MUST be determined solely by whether the outgoing PUBLISH
+                           packet is a retransmission.
 
 [MQTT-3.3.1-4]             A PUBLISH Packet MUST NOT have both QoS bits set to 1. If a Server or Client
-receives a PUBLISH Packet which has both QoS bits set to 1 it MUST close the
-Network Connection.
+                           receives a PUBLISH Packet which has both QoS bits set to 1 it MUST close the
+                           Network Connection.
 
 <!-- PDF page 74 -->
 [MQTT-3.3.1-5]             If the RETAIN flag is set to 1, in a PUBLISH Packet sent by a Client to a Server,
-the Server MUST store the Application Message and its QoS, so that it can be
-delivered to future subscribers whose subscriptions match its topic name.
+                           the Server MUST store the Application Message and its QoS, so that it can be
+                           delivered to future subscribers whose subscriptions match its topic name.
 [MQTT-3.3.1-6]             When a new subscription is established, the last retained message, if any, on
-each matching topic name MUST be sent to the subscriber.
+                           each matching topic name MUST be sent to the subscriber.
 
 [MQTT-3.3.1-7]             If the Server receives a QoS 0 message with the RETAIN flag set to 1 it MUST
-discard any message previously retained for that topic. It SHOULD store the new
-QoS 0 message as the new retained message for that topic, but MAY choose to
-discard it at any time - if this happens there will be no retained message for that
-topic.
+                           discard any message previously retained for that topic. It SHOULD store the new
+                           QoS 0 message as the new retained message for that topic, but MAY choose to
+                           discard it at any time - if this happens there will be no retained message for that
+                           topic.
 
 [MQTT-3.3.1-8]             When sending a PUBLISH Packet to a Client the Server MUST set the RETAIN
-flag to 1 if a message is sent as a result of a new subscription being made by a
-Client.
+                           flag to 1 if a message is sent as a result of a new subscription being made by a
+                           Client.
 [MQTT-3.3.1-9]             It MUST set the RETAIN flag to 0 when a PUBLISH Packet is sent to a Client
-because it matches an established subscription regardless of how the flag was
-set in the message it received.
+                           because it matches an established subscription regardless of how the flag was
+                           set in the message it received.
 
 [MQTT-3.3.1-10]            A PUBLISH Packet with a RETAIN flag set to 1 and a payload containing zero
-bytes will be processed as normal by the Server and sent to Clients with a
-subscription matching the topic name. Additionally any existing retained
-message with the same topic name MUST be removed and any future
-subscribers for the topic will not receive a retained message.
+                           bytes will be processed as normal by the Server and sent to Clients with a
+                           subscription matching the topic name. Additionally any existing retained
+                           message with the same topic name MUST be removed and any future
+                           subscribers for the topic will not receive a retained message.
 
 [MQTT-3.3.1-11]            A zero byte retained message MUST NOT be stored as a retained message on
-the Server.
+                           the Server.
 
 [MQTT-3.3.1-12]            If the RETAIN flag is 0, in a PUBLISH Packet sent by a Client to a Server, the
-Server MUST NOT store the message and MUST NOT remove or replace any
-existing retained message.
+                           Server MUST NOT store the message and MUST NOT remove or replace any
+                           existing retained message.
 [MQTT-3.3.2-1]             The Topic Name MUST be present as the first field in the PUBLISH Packet
-Variable header. It MUST be a UTF-8 encoded string.
+                           Variable header. It MUST be a UTF-8 encoded string.
 
 [MQTT-3.3.2-2]             The Topic Name in the PUBLISH Packet MUST NOT contain wildcard
-characters.
+                           characters.
 
 [MQTT-3.3.2-3]             The Topic Name in a PUBLISH Packet sent by a Server to a subscribing Client
-MUST match the Subscription’s Topic Filter according to the matching process
-defined in Section 4.7.
+                           MUST match the Subscription’s Topic Filter according to the matching process
+                           defined in Section 4.7.
 
 [MQTT-3.3.4-1]             The receiver of a PUBLISH Packet MUST respond according to Table 3.4 -
-Expected Publish Packet response as determined by the QoS in the PUBLISH
-Packet.
+                           Expected Publish Packet response as determined by the QoS in the PUBLISH
+                           Packet.
 [MQTT-3.3.5-1]             The Server MUST deliver the message to the Client respecting the maximum
-QoS of all the matching subscriptions.
+                           QoS of all the matching subscriptions.
 
 [MQTT-3.3.5-2]             If a Server implementation does not authorize a PUBLISH to be performed by a
-Client; it has no way of informing that Client. It MUST either make a positive
-acknowledgement, according to the normal QoS rules, or close the Network
-Connection.
+                           Client; it has no way of informing that Client. It MUST either make a positive
+                           acknowledgement, according to the normal QoS rules, or close the Network
+                           Connection.
 
 [MQTT-3.6.1-1]             Bits 3,2,1 and 0 of the fixed header in the PUBREL Control Packet are reserved
-and MUST be set to 0,0,1 and 0 respectively. The Server MUST treat any other
-value as malformed and close the Network Connection.
+                           and MUST be set to 0,0,1 and 0 respectively. The Server MUST treat any other
+                           value as malformed and close the Network Connection.
 
 <!-- PDF page 75 -->
 [MQTT-3.8.1-1]             Bits 3,2,1 and 0 of the fixed header of the SUBSCRIBE Control Packet are
-reserved and MUST be set to 0,0,1 and 0 respectively. The Server MUST treat
-any other value as malformed and close the Network Connection.
+                           reserved and MUST be set to 0,0,1 and 0 respectively. The Server MUST treat
+                           any other value as malformed and close the Network Connection.
 [MQTT-3.8.3-1]             The Topic Filters in a SUBSCRIBE packet payload MUST be UTF-8 encoded
-strings as defined in Section 1.5.3.
+                           strings as defined in Section 1.5.3.
 
 [MQTT-3.8.3-2]             If the Server chooses not to support topic filters that contain wildcard characters
-it MUST reject any Subscription request whose filter contains them.
+                           it MUST reject any Subscription request whose filter contains them.
 [MQTT-3.8.3-3]             The payload of a SUBSCRIBE packet MUST contain at least one Topic Filter /
-QoS pair. A SUBSCRIBE packet with no payload is a protocol violation.
+                           QoS pair. A SUBSCRIBE packet with no payload is a protocol violation.
 
 [MQTT-3-8.3-4]             The Server MUST treat a SUBSCRIBE packet as malformed and close the
-Network Connection if any of Reserved bits in the payload are non-zero, or QoS
-is not 0,1 or 2.
+                           Network Connection if any of Reserved bits in the payload are non-zero, or QoS
+                           is not 0,1 or 2.
 [MQTT-3.8.4-1]             When the Server receives a SUBSCRIBE Packet from a Client, the Server
-MUST respond with a SUBACK Packet.
+                           MUST respond with a SUBACK Packet.
 
 [MQTT-3.8.4-2]             The SUBACK Packet MUST have the same Packet Identifier as the SUBSCRIBE
-Packet that it is acknowledging.
+                           Packet that it is acknowledging.
 [MQTT-3.8.4-3]             If a Server receives a SUBSCRIBE Packet containing a Topic Filter that is
-identical to an existing Subscription’s Topic Filter then it MUST completely
-replace that existing Subscription with a new Subscription. The Topic Filter in the
-new Subscription will be identical to that in the previous Subscription, although its
-maximum QoS value could be different. Any existing retained messages
-matching the Topic Filter MUST be re-sent, but the flow of publications MUST
-NOT be interrupted.
+                           identical to an existing Subscription’s Topic Filter then it MUST completely
+                           replace that existing Subscription with a new Subscription. The Topic Filter in the
+                           new Subscription will be identical to that in the previous Subscription, although its
+                           maximum QoS value could be different. Any existing retained messages
+                           matching the Topic Filter MUST be re-sent, but the flow of publications MUST
+                           NOT be interrupted.
 
 [MQTT-3.8.4-4]             If a Server receives a SUBSCRIBE packet that contains multiple Topic Filters it
-MUST handle that packet as if it had received a sequence of multiple
-SUBSCRIBE packets, except that it combines their responses into a single
-SUBACK response.
+                           MUST handle that packet as if it had received a sequence of multiple
+                           SUBSCRIBE packets, except that it combines their responses into a single
+                           SUBACK response.
 
 [MQTT-3.8.4-5]             The SUBACK Packet sent by the Server to the Client MUST contain a return
-code for each Topic Filter/QoS pair. This return code MUST either show the
-maximum QoS that was granted for that Subscription or indicate that the
-subscription failed.
+                           code for each Topic Filter/QoS pair. This return code MUST either show the
+                           maximum QoS that was granted for that Subscription or indicate that the
+                           subscription failed.
 
 [MQTT-3.8.4-6]             The Server might grant a lower maximum QoS than the subscriber requested.
-The QoS of Payload Messages sent in response to a Subscription MUST be the
-minimum of the QoS of the originally published message and the maximum QoS
-granted by the Server. The server is permitted to send duplicate copies of a
-message to a subscriber in the case where the original message was published
-with QoS 1 and the maximum QoS granted was QoS 0.
+                           The QoS of Payload Messages sent in response to a Subscription MUST be the
+                           minimum of the QoS of the originally published message and the maximum QoS
+                           granted by the Server. The server is permitted to send duplicate copies of a
+                           message to a subscriber in the case where the original message was published
+                           with QoS 1 and the maximum QoS granted was QoS 0.
 [MQTT-3.9.3-1]             The order of return codes in the SUBACK Packet MUST match the order of
-Topic Filters in the SUBSCRIBE Packet.
+                           Topic Filters in the SUBSCRIBE Packet.
 
 [MQTT-3.9.3-2]             SUBACK return codes other than 0x00, 0x01, 0x02 and 0x80 are reserved and
-MUST NOT be used.
+                           MUST NOT be used.
 [MQTT-3.10.1-1]            Bits 3,2,1 and 0 of the fixed header of the UNSUBSCRIBE Control Packet are
-reserved and MUST be set to 0,0,1 and 0 respectively. The Server MUST treat
-any other value as malformed and close the Network Connection.
+                           reserved and MUST be set to 0,0,1 and 0 respectively. The Server MUST treat
+                           any other value as malformed and close the Network Connection.
 [MQTT-3.10.3-1]            The Topic Filters in an UNSUBSCRIBE packet MUST be UTF-8 encoded strings
-as defined in Section 1.5.3, packed contiguously.
+                           as defined in Section 1.5.3, packed contiguously.
 
 <!-- PDF page 76 -->
 [MQTT-3.10.3-2]            The Payload of an UNSUBSCRIBE packet MUST contain at least one Topic
-Filter. An UNSUBSCRIBE packet with no payload is a protocol violation.
+                           Filter. An UNSUBSCRIBE packet with no payload is a protocol violation.
 
 [MQTT-3.10.4-1]            The Topic Filters (whether they contain wildcards or not) supplied in an
-UNSUBSCRIBE packet MUST be compared character-by-character with the
-current set of Topic Filters held by the Server for the Client. If any filter matches
-exactly then its owning Subscription is deleted, otherwise no additional
-processing occurs.
+                           UNSUBSCRIBE packet MUST be compared character-by-character with the
+                           current set of Topic Filters held by the Server for the Client. If any filter matches
+                           exactly then its owning Subscription is deleted, otherwise no additional
+                           processing occurs.
 
 [MQTT-3.10.4-2]            If a Server deletes a Subscription It MUST stop adding any new messages for
-delivery to the Client.
+                           delivery to the Client.
 
 [MQTT-3.10.4-3]            If a Server deletes a Subscription It MUST complete the delivery of any QoS 1 or
-QoS 2 messages which it has started to send to the Client.
+                           QoS 2 messages which it has started to send to the Client.
 
 [MQTT-3.10.4-4]            The Server MUST respond to an UNSUBSUBCRIBE request by sending an
-UNSUBACK packet. The UNSUBACK Packet MUST have the same Packet
-Identifier as the UNSUBSCRIBE Packet.
+                           UNSUBACK packet. The UNSUBACK Packet MUST have the same Packet
+                           Identifier as the UNSUBSCRIBE Packet.
 [MQTT-3.10.4-5]            Even where no Topic Subscriptions are deleted, the Server MUST respond with
-an UNSUBACK.
+                           an UNSUBACK.
 
 [MQTT-3.10.4-6]            If a Server receives an UNSUBSCRIBE packet that contains multiple Topic
-Filters it MUST handle that packet as if it had received a sequence of multiple
-UNSUBSCRIBE packets, except that it sends just one UNSUBACK response.
+                           Filters it MUST handle that packet as if it had received a sequence of multiple
+                           UNSUBSCRIBE packets, except that it sends just one UNSUBACK response.
 
 [MQTT-3.12.4-1]            The Server MUST send a PINGRESP Packet in response to a PINGREQ packet.
 [MQTT-3.14.1-1]            The Server MUST validate that reserved bits are set to zero and disconnect the
-Client if they are not zero.
+                           Client if they are not zero.
 
 [MQTT-3.14.4-1]            After sending a DISCONNECT Packet the Client MUST close the Network
-Connection.
+                           Connection.
 [MQTT-3.14.4-2]            After sending a DISCONNECT Packet the Client MUST NOT send any more
-Control Packets on that Network Connection.
+                           Control Packets on that Network Connection.
 
 [MQTT-3.14.4-3]            On receipt of DISCONNECT the Server MUST discard any Will Message
-associated with the current connection without publishing it, as described in
-Section 3.1.2.5.
+                           associated with the current connection without publishing it, as described in
+                           Section 3.1.2.5.
 
 [MQTT-4.1.0-1]             The Client and Server MUST store Session state for the entire duration of the
-Session.
+                           Session.
 
 [MQTT-4.1.0-2]             A Session MUST last at least as long it has an active Network Connection.
 [MQTT-4.3.1-1]             In the QoS 0 delivery protocol, the Sender
-MUST send a PUBLISH packet with QoS=0, DUP=0.
+                                    MUST send a PUBLISH packet with QoS=0, DUP=0.
 
 [MQTT-4.3.2-1]             In the QoS 1 delivery protocol, the Sender
-MUST assign an unused Packet Identifier each time it has a new
-Application Message to publish.
-MUST send a PUBLISH Packet containing this Packet Identifier with
-QoS=1, DUP=0.
-MUST treat the PUBLISH Packet as "unacknowledged" until it has
-received the corresponding PUBACK packet from the receiver. See
-Section 4.4 for a discussion of unacknowledged messages.
+                                    MUST assign an unused Packet Identifier each time it has a new
+                                    Application Message to publish.
+                                    MUST send a PUBLISH Packet containing this Packet Identifier with
+                                    QoS=1, DUP=0.
+                                    MUST treat the PUBLISH Packet as "unacknowledged" until it has
+                                    received the corresponding PUBACK packet from the receiver. See
+                                    Section 4.4 for a discussion of unacknowledged messages.
 [MQTT-4.3.2-2]             In the QoS 1 delivery protocol, the Receiver
 
 <!-- PDF page 77 -->
-MUST respond with a PUBACK Packet containing the Packet Identifier
-from the incoming PUBLISH Packet, having accepted ownership of the
-Application Message.
-After it has sent a PUBACK Packet the Receiver MUST treat any
-incoming PUBLISH packet that contains the same Packet Identifier as
-being a new publication, irrespective of the setting of its DUP flag.
+                                   MUST respond with a PUBACK Packet containing the Packet Identifier
+                                   from the incoming PUBLISH Packet, having accepted ownership of the
+                                   Application Message.
+                                   After it has sent a PUBACK Packet the Receiver MUST treat any
+                                   incoming PUBLISH packet that contains the same Packet Identifier as
+                                   being a new publication, irrespective of the setting of its DUP flag.
 
 [MQTT-4.3.3-1]             In the QoS 2 delivery protocol, the Sender
-MUST assign an unused Packet Identifier when it has a new Application
-Message to publish.
-MUST send a PUBLISH packet containing this Packet Identifier with
-QoS=2, DUP=0.
-MUST treat the PUBLISH packet as "unacknowledged" until it has
-received the corresponding PUBREC packet from the receiver. See
-Section 4.4 for a discussion of unacknowledged messages.
-MUST send a PUBREL packet when it receives a PUBREC packet from
-the receiver. This PUBREL packet MUST contain the same Packet
-Identifier as the original PUBLISH packet.
-MUST treat the PUBREL packet as "unacknowledged" until it has
-received the corresponding PUBCOMP packet from the receiver.
-MUST NOT re-send the PUBLISH once it has sent the corresponding
-PUBREL packet.
+                                   MUST assign an unused Packet Identifier when it has a new Application
+                                   Message to publish.
+                                   MUST send a PUBLISH packet containing this Packet Identifier with
+                                   QoS=2, DUP=0.
+                                   MUST treat the PUBLISH packet as "unacknowledged" until it has
+                                   received the corresponding PUBREC packet from the receiver. See
+                                   Section 4.4 for a discussion of unacknowledged messages.
+                                   MUST send a PUBREL packet when it receives a PUBREC packet from
+                                   the receiver. This PUBREL packet MUST contain the same Packet
+                                   Identifier as the original PUBLISH packet.
+                                   MUST treat the PUBREL packet as "unacknowledged" until it has
+                                   received the corresponding PUBCOMP packet from the receiver.
+                                   MUST NOT re-send the PUBLISH once it has sent the corresponding
+                                   PUBREL packet.
 
 [MQTT-4.3.3-2]             In the QoS 2 delivery protocol, the Receiver
-MUST respond with a PUBREC containing the Packet Identifier from the
-incoming PUBLISH Packet, having accepted ownership of the
-Application Message.
-Until it has received the corresponding PUBREL packet, the Receiver
-MUST acknowledge any subsequent PUBLISH packet with the same
-Packet Identifier by sending a PUBREC. It MUST NOT cause duplicate
-messages to be delivered to any onward recipients in this case.
-MUST respond to a PUBREL packet by sending a PUBCOMP packet
-containing the same Packet Identifier as the PUBREL.
-After it has sent a PUBCOMP, the receiver MUST treat any subsequent
-PUBLISH packet that contains that Packet Identifier as being a new
-publication.
+                                   MUST respond with a PUBREC containing the Packet Identifier from the
+                                   incoming PUBLISH Packet, having accepted ownership of the
+                                   Application Message.
+                                   Until it has received the corresponding PUBREL packet, the Receiver
+                                   MUST acknowledge any subsequent PUBLISH packet with the same
+                                   Packet Identifier by sending a PUBREC. It MUST NOT cause duplicate
+                                   messages to be delivered to any onward recipients in this case.
+                                   MUST respond to a PUBREL packet by sending a PUBCOMP packet
+                                   containing the same Packet Identifier as the PUBREL.
+                                   After it has sent a PUBCOMP, the receiver MUST treat any subsequent
+                                   PUBLISH packet that contains that Packet Identifier as being a new
+                                   publication.
 
 [MQTT-4.4.0-1]             When a Client reconnects with CleanSession set to 0, both the Client and Server
-MUST re-send any unacknowledged PUBLISH Packets (where QoS > 0) and
-PUBREL Packets using their original Packet Identifiers.
+                           MUST re-send any unacknowledged PUBLISH Packets (where QoS > 0) and
+                           PUBREL Packets using their original Packet Identifiers.
 
 [MQTT-4.5.0-1]             When a Server takes ownership of an incoming Application Message it MUST
-add it to the Session state of those clients that have matching Subscriptions.
-Matching rules are defined in Section 4.7.
+                           add it to the Session state of those clients that have matching Subscriptions.
+                           Matching rules are defined in Section 4.7.
 [MQTT-4.5.0-2]             The Client MUST acknowledge any Publish Packet it receives according to the
-applicable QoS rules regardless of whether it elects to process the Application
-Message that it contains.
+                           applicable QoS rules regardless of whether it elects to process the Application
+                           Message that it contains.
 
 [MQTT-4.6.0-1]             When it re-sends any PUBLISH packets, it MUST re-send them in the order in
-which the original PUBLISH packets were sent (this applies to QoS 1 and QoS 2
-messages).
+                           which the original PUBLISH packets were sent (this applies to QoS 1 and QoS 2
+                           messages).
 
 [MQTT-4.6.0-2]             Client MUST send PUBACK packets in the order in which the corresponding
 
 <!-- PDF page 78 -->
-PUBLISH packets were received (QoS 1 messages).
+                           PUBLISH packets were received (QoS 1 messages).
 [MQTT-4.6.0-3]             Client MUST send PUBREC packets in the order in which the corresponding
-PUBLISH packets were received (QoS 2 messages).
+                           PUBLISH packets were received (QoS 2 messages).
 
 [MQTT-4.6.0-4]             Client MUST send PUBREL packets in the order in which the corresponding
-PUBREC packets were received (QoS 2 messages).
+                           PUBREC packets were received (QoS 2 messages).
 [MQTT-4.6.0-5]             A Server MUST by default treat each Topic as an "Ordered Topic". It MAY
-provide an administrative or other mechanism to allow one or more Topics to be
-treated as an "Unordered Topic".
+                           provide an administrative or other mechanism to allow one or more Topics to be
+                           treated as an "Unordered Topic".
 
 [MQTT-4.6.0-6]             When a Server processes a message that has been published to an Ordered
-Topic, it MUST follow the rules listed above when delivering messages to each of
-its subscribers. In addition it MUST send PUBLISH packets to consumers (for the
-same Topic and QoS) in the order that they were received from any given Client.
+                           Topic, it MUST follow the rules listed above when delivering messages to each of
+                           its subscribers. In addition it MUST send PUBLISH packets to consumers (for the
+                           same Topic and QoS) in the order that they were received from any given Client.
 [MQTT-4.7.1-1]             The wildcard characters can be used in Topic Filters, but MUST NOT be used
-within a Topic Name.
+                           within a Topic Name.
 
 [MQTT-4.7.1-2]             The multi-level wildcard character MUST be specified either on its own or
-following a topic level separator. In either case it MUST be the last character
-specified in the Topic Filter.
+                           following a topic level separator. In either case it MUST be the last character
+                           specified in the Topic Filter.
 
 [MQTT-4.7.1-3]             The single-level wildcard can be used at any level in the Topic Filter, including
-first and last levels. Where it is used it MUST occupy an entire level of the filter.
+                           first and last levels. Where it is used it MUST occupy an entire level of the filter.
 
 [MQTT-4.7.2-1]             The Server MUST NOT match Topic Filters starting with a wildcard character (#
-or +) with Topic Names beginning with a $ character.
+                           or +) with Topic Names beginning with a $ character.
 
 [MQTT-4.7.3-1]             All Topic Names and Topic Filters MUST be at least one character long.
 [MQTT-4.7.3-2]             Topic Names and Topic Filters MUST NOT include the null character (Unicode
-U+0000).
+                           U+0000).
 
 [MQTT-4.7.3-3]             Topic Names and Topic Filters are UTF-8 encoded strings, they MUST NOT
-encode to more than 65535 bytes.
+                           encode to more than 65535 bytes.
 [MQTT-4.7.3-4]             When it performs subscription matching the Server MUST NOT perform any
-normalization of Topic Names or Topic Filters, or any modification or substitution
-of unrecognized characters.
+                           normalization of Topic Names or Topic Filters, or any modification or substitution
+                           of unrecognized characters.
 
 [MQTT-4.8.0-1]             Unless stated otherwise, if either the Server or Client encounters a protocol
-violation, it MUST close the Network Connection on which it received that Control
-Packet which caused the protocol violation.
+                           violation, it MUST close the Network Connection on which it received that Control
+                           Packet which caused the protocol violation.
 [MQTT-4.8.0-2]             If the Client or Server encounters a Transient Error while processing an inbound
-Control Packet it MUST close the Network Connection on which it received that
-Control Packet.
+                           Control Packet it MUST close the Network Connection on which it received that
+                           Control Packet.
 [MQTT-6.0.0-1]             MQTT Control Packets MUST be sent in WebSocket binary data frames. If any
-other type of data frame is received the recipient MUST close the Network
-Connection.
+                           other type of data frame is received the recipient MUST close the Network
+                           Connection.
 
 [MQTT-6.0.0-2]             A single WebSocket data frame can contain multiple or partial MQTT Control
-Packets. The receiver MUST NOT assume that MQTT Control Packets are
-aligned on WebSocket frame boundaries.
+                           Packets. The receiver MUST NOT assume that MQTT Control Packets are
+                           aligned on WebSocket frame boundaries.
 [MQTT-6.0.0-3]             The client MUST include “mqtt” in the list of WebSocket Sub Protocols it offers.
 
 [MQTT-6.0.0-4]             The WebSocket Sub Protocol name selected and returned by the server MUST
 
 <!-- PDF page 79 -->
-be “mqtt”.
-[MQTT-7.0.0-1]             A Server that both accepts inbound connections and establishes outbound
-connections to other Servers MUST conform as both an MQTT Client and MQTT
-Server.
+                                  be “mqtt”.
+       [MQTT-7.0.0-1]             A Server that both accepts inbound connections and establishes outbound
+                                  connections to other Servers MUST conform as both an MQTT Client and MQTT
+                                  Server.
 
-[MQTT-7.0.0-2]             Conformant implementations MUST NOT require the use of any extensions
-defined outside of this specification in order to interoperate with any other
-conformant implementation.
-[MQTT-7.1.1-1]             A conformant Server MUST support the use of one or more underlying transport
-protocols that provide an ordered, lossless, stream of bytes from the Client to
-Server and Server to Client.
+       [MQTT-7.0.0-2]             Conformant implementations MUST NOT require the use of any extensions
+                                  defined outside of this specification in order to interoperate with any other
+                                  conformant implementation.
+       [MQTT-7.1.1-1]             A conformant Server MUST support the use of one or more underlying transport
+                                  protocols that provide an ordered, lossless, stream of bytes from the Client to
+                                  Server and Server to Client.
 
-[MQTT-7.1.2-1]             A conformant Client MUST support the use of one or more underlying transport
-protocols that provide an ordered, lossless, stream of bytes from the Client to
-Server and Server to Client.
+       [MQTT-7.1.2-1]             A conformant Client MUST support the use of one or more underlying transport
+                                  protocols that provide an ordered, lossless, stream of bytes from the Client to
+                                  Server and Server to Client.
 
 <!-- PDF page 80 -->
 Appendix C. Revision history (non normative)
 
-Revision                Date                 Editor                             Changes Made
+       Revision                Date                 Editor                             Changes Made
 
-[02]         [29 April 2013]           [A Banks]              [Tighten up language for Connect packet]
-[03]         [09 May 2013]             [ A Banks]             [Tighten up language in Section 02 Command
-Message Format]
+       [02]         [29 April 2013]           [A Banks]              [Tighten up language for Connect packet]
+       [03]         [09 May 2013]             [ A Banks]             [Tighten up language in Section 02 Command
+                                                                     Message Format]
 
-[04]         [20 May 2013]             [Rahul Gupta]          Tighten up language for PUBLISH message
-[05]         [5th June 2013]           [ A Banks]             [ Issues -5,9,13 ]
-[Rahul Gupta]          [Formatting and language tighten up in
-PUBACK, PUBREC, PUBREL, PUBCOMP
-message]
-th
-[06]         [20 June 2013]            [Rahul Gupta]          [Issue – 17, 2, 28, 33]
-[Formatting and language tighten up in
-SUBSCRIBE, SUBACK, UNSUBSCRIBE,
-UNSUBACK, PINGREQ, PINGRESP,
-DISCONNECT Control Packets]
-Terms Command message change to Control
-Packet
-Term “message” is generically used, replaced
-this word accordingly with packet, publication,
-subscription.
+       [04]         [20 May 2013]             [Rahul Gupta]          Tighten up language for PUBLISH message
+       [05]         [5th June 2013]           [ A Banks]             [ Issues -5,9,13 ]
+                                              [Rahul Gupta]          [Formatting and language tighten up in
+                                                                     PUBACK, PUBREC, PUBREL, PUBCOMP
+                                                                     message]
+                       th
+       [06]         [20 June 2013]            [Rahul Gupta]          [Issue – 17, 2, 28, 33]
+                                                                     [Formatting and language tighten up in
+                                                                     SUBSCRIBE, SUBACK, UNSUBSCRIBE,
+                                                                     UNSUBACK, PINGREQ, PINGRESP,
+                                                                     DISCONNECT Control Packets]
+                                                                     Terms Command message change to Control
+                                                                     Packet
+                                                                     Term “message” is generically used, replaced
+                                                                     this word accordingly with packet, publication,
+                                                                     subscription.
 
-[06]         [21 June 2013]            [A Banks]              Resolved Issues – 12,20,15, 3, 35, 34, 23, 5,
-21
-[Rahul Gupta]          Resolved Issues – 32,39, 41
+       [06]         [21 June 2013]            [A Banks]              Resolved Issues – 12,20,15, 3, 35, 34, 23, 5,
+                                                                     21
+                                              [Rahul Gupta]          Resolved Issues – 32,39, 41
 
-[07]         [03 July 2013]            [A Banks]              Resolved Issues – 18,11,4
-[Rahul Gupta]          Resolved Issues – 26,31,36,37
+       [07]         [03 July 2013]            [A Banks]              Resolved Issues – 18,11,4
+                                              [Rahul Gupta]          Resolved Issues – 26,31,36,37
 
-[08]         [19 July 2013]            [A Banks]              Resolved Issues – 6, 29, 45
-[Rahul Gupta]          Resolved Issues – 36, 25, 24
-Added table for fixed header and payload
+       [08]         [19 July 2013]            [A Banks]              Resolved Issues – 6, 29, 45
+                                              [Rahul Gupta]          Resolved Issues – 36, 25, 24
+                                                                     Added table for fixed header and payload
 
-[09]         [01 August 2013]          [A Banks]              Resolved Issues – 49, 53, 46, 67, 29, 66, 62,
-45, 69, 40, 61, 30
-[10]         [10 August 2013]          [A Banks]              Resolved Issues – 19, 63, 57, 65, 72
-[Rahul Gupta]          Conformance section added
+       [09]         [01 August 2013]          [A Banks]              Resolved Issues – 49, 53, 46, 67, 29, 66, 62,
+                                                                     45, 69, 40, 61, 30
+       [10]         [10 August 2013]          [A Banks]              Resolved Issues – 19, 63, 57, 65, 72
+                                              [Rahul Gupta]          Conformance section added
 
-[11]         [10 September 2013]       [A Banks]              Resolved Issues – 56
-[N O'Leary &           Updated Conformance section
-Rahul Gupta]
+       [11]         [10 September 2013]       [A Banks]              Resolved Issues – 56
+                                              [N O'Leary &           Updated Conformance section
+                                              Rahul Gupta]
 
-[12]         [18 September 2013]       [Rahul Gupta]          Resolved Issues – 22, 42, 81, 84, 85, 7, 8, 14,
-16, Security section is added
-[A Banks]              Resolved Issue -1
+       [12]         [18 September 2013]       [Rahul Gupta]          Resolved Issues – 22, 42, 81, 84, 85, 7, 8, 14,
+                                                                     16, Security section is added
+                                              [A Banks]              Resolved Issue -1
 
 <!-- PDF page 81 -->
-[13]         [27 September 2013]         [A Banks]              Resolved Issues – 64, 68, 76, 86, 27, 60, 82,
-55, 78, 51, 83, 80
+       [13]         [27 September 2013]         [A Banks]              Resolved Issues – 64, 68, 76, 86, 27, 60, 82,
+                                                                       55, 78, 51, 83, 80
 
-[14]         [10 October 2013]           [A Banks]              Resolved Issues – 58, 59, 10, 89, 90, 88, 77
-[Rahul Gupta]          Resolved Issues – 94, 96, 93, 92, 95, 87, 74,
-71
-[15]         [24 October 2013]           [A Banks]              Resolved Issues – 52, 97, 98, 101
-[Rahul Gupta]          Resolved Issues – 100
-Added normative statement numbering and
-Appendix A
+       [14]         [10 October 2013]           [A Banks]              Resolved Issues – 58, 59, 10, 89, 90, 88, 77
+                                                [Rahul Gupta]          Resolved Issues – 94, 96, 93, 92, 95, 87, 74,
+                                                                       71
+       [15]         [24 October 2013]           [A Banks]              Resolved Issues – 52, 97, 98, 101
+                                                [Rahul Gupta]          Resolved Issues – 100
+                                                                       Added normative statement numbering and
+                                                                       Appendix A
 
-[16]         [21 November 2013]          [A Banks]              Resolved Issues -103, 104, 44
+       [16]         [21 November 2013]          [A Banks]              Resolved Issues -103, 104, 44
 
-[17]         [05 December 2013]          [A Banks]              Resolved Issues – 105, 70, 102, 106, 107, 108,
-[Rahul Gupta]          109, 110
-Updated normative statement numbering and
-Appendix A
-[CSD04]      [28 January 2014]           [Rahul Gupta]          Resolved Issues – 112, 114, 115, 120, 117,
-134, 132, 133, 130, 131, 129
+       [17]         [05 December 2013]          [A Banks]              Resolved Issues – 105, 70, 102, 106, 107, 108,
+                                                [Rahul Gupta]          109, 110
+                                                                       Updated normative statement numbering and
+                                                                       Appendix A
+       [CSD04]      [28 January 2014]           [Rahul Gupta]          Resolved Issues – 112, 114, 115, 120, 117,
+                                                                       134, 132, 133, 130, 131, 129
 
-[18]         [20 February 2014]          [A Banks]              Resolved Issues – 175, 139, 176, 166, 149,
-164, 140, 154, 178, 188, 181, 155, 170, 196,
-173, 157, 195, 191, 150, 179, 185, 174, 163
-Resolved Issues – 135, 136, 147, 161, 169,
-[Rahul Gupta]          180, 182, 184, 189, 187
+       [18]         [20 February 2014]          [A Banks]              Resolved Issues – 175, 139, 176, 166, 149,
+                                                                       164, 140, 154, 178, 188, 181, 155, 170, 196,
+                                                                       173, 157, 195, 191, 150, 179, 185, 174, 163
+                                                                       Resolved Issues – 135, 136, 147, 161, 169,
+                                                [Rahul Gupta]          180, 182, 184, 189, 187
 
-[19]         [28 February 2014]          [A Banks]              Resolved Issues – 167, 192, 141, 138, 137,
-198, 165
-[Rahul Gupta]          Resolved Issues – 199, 144, 159,
+       [19]         [28 February 2014]          [A Banks]              Resolved Issues – 167, 192, 141, 138, 137,
+                                                                       198, 165
+                                                [Rahul Gupta]          Resolved Issues – 199, 144, 159,
 
-[20]         [07 March 2014]             [A Banks]              Resolved Issues – 113, 162, 158, 146
-[Rahul Gupta]          Resolved Issues – 172, 190, 202, 201
+       [20]         [07 March 2014]             [A Banks]              Resolved Issues – 113, 162, 158, 146
+                                                [Rahul Gupta]          Resolved Issues – 172, 190, 202, 201
 
-[21]         [17 March 2014]             [A Banks]              Resolved Issues – 151, 194, 160, 168
-[Rahul Gupta]          Resolved Issues – 205,
+       [21]         [17 March 2014]             [A Banks]              Resolved Issues – 151, 194, 160, 168
+                                                [Rahul Gupta]          Resolved Issues – 205,
 
-[22]         [27 March 2014]             [Rahul Gupta]          Resolved Issues – 145, 186, 142
-[A Banks]              Resolved Issues – 152, 193
+       [22]         [27 March 2014]             [Rahul Gupta]          Resolved Issues – 145, 186, 142
+                                                [A Banks]              Resolved Issues – 152, 193
 
-[23]         [28 March 2014]             [A Banks]              Resolved Issues – 204, 148, 210, 208, 209,
-171, 183, 117, 212
-[24]         [7 April 2014]              [Rahul Gupta]          Added Table of figures
-[A Banks]              Corrected Issue 209
+       [23]         [28 March 2014]             [A Banks]              Resolved Issues – 204, 148, 210, 208, 209,
+                                                                       171, 183, 117, 212
+       [24]         [7 April 2014]              [Rahul Gupta]          Added Table of figures
+                                                [A Banks]              Corrected Issue 209
 
-[25]         [8 May 2014]                [Rahul Gupta]          Resolved Issues – 213, 214
+       [25]         [8 May 2014]                [Rahul Gupta]          Resolved Issues – 213, 214
 
-[25]         [3 September 2014]          [A Banks]              Resolved Issues – 240, 242, 246
+       [25]         [3 September 2014]          [A Banks]              Resolved Issues – 240, 242, 246
 
-[26]         [17 September 2014]         [Rahul Gupta]          Resolved Issues – 247
+       [26]         [17 September 2014]         [Rahul Gupta]          Resolved Issues – 247

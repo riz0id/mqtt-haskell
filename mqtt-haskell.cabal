@@ -36,6 +36,7 @@ library
 
   exposed-modules:
     Network.MQTT
+    Network.MQTT.Topic
 
 test-suite mqtt-haskell-test
   import:           shared
