@@ -32,6 +32,9 @@
           nativeBuildInputs = [
             (hsPkgsFor system).cabal-install
             (hsPkgsFor system).haskell-language-server
+            # Standalone tools, so they come from the top-level package set.
+            nixpkgs.legacyPackages.${system}.hlint
+            nixpkgs.legacyPackages.${system}.stylish-haskell
           ];
         };
       }) self.packages;
