@@ -1,0 +1,52 @@
+cabal-version: 3.0
+
+name:        mqtt-haskell
+version:     0.1.0.0
+synopsis:    A Haskell library for the MQTT 5.0 protocol
+description: A Haskell implementation of the MQTT 5.0 protocol.
+license:     BSD-3-Clause
+author:      riz0id
+category:    Network
+build-type:  Simple
+
+extra-doc-files:
+  CHANGELOG.md
+  README.md
+
+common shared
+  default-language: GHC2021
+
+  build-depends:
+    base >=4.18 && <5
+
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wmissing-deriving-strategies
+    -Wpartial-fields
+    -Wredundant-constraints
+    -Wunused-packages
+
+library
+  import:         shared
+  hs-source-dirs: src
+
+  exposed-modules:
+    Network.MQTT
+
+test-suite mqtt-haskell-test
+  import:           shared
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test
+  main-is:          Main.hs
+  build-depends:    mqtt-haskell
+
+benchmark mqtt-haskell-bench
+  import:           shared
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   bench
+  main-is:          Main.hs
+  build-depends:    mqtt-haskell
