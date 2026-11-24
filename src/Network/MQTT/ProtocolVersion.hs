@@ -1,4 +1,10 @@
-module Network.MQTT.ProtocolVersion where
+module Network.MQTT.ProtocolVersion
+  ( -- * ProtocolVersion
+    ProtocolVersion (..)
+  )
+where
+
+-- ProtocolVersion -------------------------------------------------------------
 
 -- | Protocol version, chosen when connecting.
 data ProtocolVersion

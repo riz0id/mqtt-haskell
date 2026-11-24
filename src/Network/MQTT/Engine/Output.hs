@@ -1,4 +1,10 @@
-module Network.MQTT.Engine.Output where
+module Network.MQTT.Engine.Output
+  ( -- * Output
+    Output (..),
+    -- * CloseReason
+    CloseReason (..)
+  )
+where
 
 import Data.Text (Text)
 
@@ -9,6 +15,8 @@ import Network.MQTT.Packet (Packet)
 import Network.MQTT.Packet.ConnAckResult (ConnAckResult)
 import Network.MQTT.PacketId (PacketId)
 import Network.MQTT.ReasonCode (ReasonCode)
+
+-- Output ----------------------------------------------------------------------
 
 -- | Everything the engine asks the runtime to do.
 data Output
@@ -21,6 +29,8 @@ data Output
   | Close CloseReason
     -- ^ close the connection
   deriving stock (Eq, Show)
+
+-- CloseReason -----------------------------------------------------------------
 
 -- | Why the connection closed.
 data CloseReason

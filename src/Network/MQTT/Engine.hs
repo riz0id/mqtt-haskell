@@ -1,5 +1,17 @@
 -- | The sans-IO protocol engine's state. The step function comes later.
-module Network.MQTT.Engine where
+module Network.MQTT.Engine
+  ( -- * Engine
+    Engine (..),
+    -- * ConnState
+    ConnState (..),
+    -- * InFlight
+    InFlight (..),
+    -- * Negotiated
+    Negotiated (..),
+    -- * PendingAck
+    PendingAck (..)
+  )
+where
 
 import Data.Map.Strict (Map)
 import Data.Sequence (Seq)
@@ -14,6 +26,8 @@ import Network.MQTT.PacketId (PacketId)
 import Network.MQTT.ProtocolVersion (ProtocolVersion)
 import Network.MQTT.QoS (QoS)
 import Network.MQTT.TopicName (TopicName)
+
+-- Engine ----------------------------------------------------------------------
 
 -- | The protocol state of one connection.
 data Engine = Engine
@@ -46,6 +60,8 @@ data Engine = Engine
   }
   deriving stock (Eq, Show)
 
+-- ConnState -------------------------------------------------------------------
+
 -- | Connection lifecycle.
 data ConnState
   = Idle
@@ -54,12 +70,16 @@ data ConnState
   | Disconnecting
   deriving stock (Eq, Show)
 
+-- InFlight --------------------------------------------------------------------
+
 -- | An outbound QoS 1 or 2 message that has not finished. Kept in send order.
 data InFlight
   = AwaitingPuback RequestId PacketId Publish -- ^ QoS 1: PUBLISH sent, PUBACK pending
   | AwaitingPubrec RequestId PacketId Publish -- ^ QoS 2: PUBLISH sent, PUBREC pending
   | AwaitingPubcomp RequestId PacketId -- ^ QoS 2: PUBREL sent, PUBCOMP pending
   deriving stock (Eq, Show)
+
+-- Negotiated ------------------------------------------------------------------
 
 -- | Limits and timers agreed during CONNECT and CONNACK.
 data Negotiated = Negotiated
@@ -75,6 +95,8 @@ data Negotiated = Negotiated
     -- ^ our Topic Alias Maximum
   }
   deriving stock (Eq, Show)
+
+-- PendingAck ------------------------------------------------------------------
 
 -- | An inbound QoS 1 or 2 message that has arrived but not been enqueued yet.
 -- The acknowledgement goes out after enqueueing, in receive order.

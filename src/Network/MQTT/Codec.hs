@@ -1,9 +1,19 @@
-module Network.MQTT.Codec where
+module Network.MQTT.Codec
+  ( -- * ErrorClass
+    ErrorClass (..),
+    -- * DecodeError
+    DecodeError (..),
+    -- * DecodeResult
+    DecodeResult (..)
+  )
+where
 
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 
 import Network.MQTT.Packet (Packet)
+
+-- ErrorClass ------------------------------------------------------------------
 
 -- | The two error classes the specification defines for bad input
 -- (v5 §4.13.1). The engine maps them to reason codes 0x81 and 0x82.
@@ -14,6 +24,8 @@ data ErrorClass
     -- ^ reason code 0x82
   deriving stock (Bounded, Enum, Eq, Ord, Show)
 
+-- DecodeError -----------------------------------------------------------------
+
 -- | Why a byte sequence could not be decoded.
 data DecodeError = DecodeError
   { decodeErrorClass :: ErrorClass
@@ -22,6 +34,8 @@ data DecodeError = DecodeError
     -- ^ human-readable description
   }
   deriving stock (Eq, Show)
+
+-- DecodeResult ----------------------------------------------------------------
 
 -- | Result of decoding one packet from the front of a buffer.
 data DecodeResult

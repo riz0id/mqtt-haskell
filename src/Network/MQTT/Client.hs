@@ -1,5 +1,13 @@
 -- | The client connection handle. The connect, publish and subscribe functions come later.
-module Network.MQTT.Client where
+module Network.MQTT.Client
+  ( -- * Client
+    Client (..),
+    -- * Command
+    Command (..),
+    -- * Input
+    Input (..)
+  )
+where
 
 import Control.Concurrent.STM (TBQueue, TMVar, TQueue, TVar)
 import Data.List.NonEmpty (NonEmpty)
@@ -19,6 +27,8 @@ import Network.MQTT.Property (Properties)
 import Network.MQTT.Subscription (Subscription)
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
 
+-- Client ----------------------------------------------------------------------
+
 -- | A connection handle, shared between the application and the runtime threads.
 data Client = Client
   { clientEvents :: TQueue Input
@@ -31,6 +41,8 @@ data Client = Client
     -- ^ inbound messages waiting for the application
   }
 
+-- Command ---------------------------------------------------------------------
+
 -- | Requests from the application.
 data Command
   = CmdConnect RequestId Connect
@@ -39,6 +51,8 @@ data Command
   | CmdUnsubscribe RequestId (NonEmpty SubscriptionFilter) Properties
   | CmdDisconnect RequestId Disconnect
   deriving stock (Eq, Show)
+
+-- Input -----------------------------------------------------------------------
 
 -- | Everything the engine reacts to.
 data Input

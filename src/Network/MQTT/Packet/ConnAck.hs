@@ -1,7 +1,13 @@
-module Network.MQTT.Packet.ConnAck where
+module Network.MQTT.Packet.ConnAck
+  ( -- * ConnAck
+    ConnAck (..)
+  )
+where
 
 import Network.MQTT.Packet.ConnAckResult (ConnAckResult)
 import Network.MQTT.Property (Properties)
+
+-- ConnAck ---------------------------------------------------------------------
 
 -- | CONNACK (v3 §3.2; v5 §3.2).
 data ConnAck = ConnAck

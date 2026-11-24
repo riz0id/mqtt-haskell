@@ -1,7 +1,14 @@
-module Network.MQTT.Engine.MonoTime where
+module Network.MQTT.Engine.MonoTime
+  ( -- * MonoTime
+    MonoTime (..)
+  )
+where
 
 import Data.Word (Word64)
 
+-- MonoTime --------------------------------------------------------------------
+
 -- | Monotonic clock reading in nanoseconds.
-newtype MonoTime = MonoTime { getMonoTime :: Word64 }
+newtype MonoTime = MonoTime
+  { getMonoTime :: Word64 }
   deriving stock (Eq, Ord, Show)

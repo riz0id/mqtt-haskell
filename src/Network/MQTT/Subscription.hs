@@ -1,7 +1,17 @@
-module Network.MQTT.Subscription where
+module Network.MQTT.Subscription
+  ( -- * Subscription
+    Subscription (..),
+    -- * SubscribeOptions
+    SubscribeOptions (..),
+    -- * RetainHandling
+    RetainHandling (..)
+  )
+where
 
 import Network.MQTT.QoS (QoS)
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
+
+-- Subscription ----------------------------------------------------------------
 
 -- | One filter with its options, as sent in SUBSCRIBE.
 data Subscription = Subscription
@@ -11,6 +21,8 @@ data Subscription = Subscription
     -- ^ options for this filter
   }
   deriving stock (Eq, Show)
+
+-- SubscribeOptions ------------------------------------------------------------
 
 -- | Per-filter subscription options. MQTT 3.1.1 uses only 'subOptMaxQoS'.
 data SubscribeOptions = SubscribeOptions
@@ -24,6 +36,8 @@ data SubscribeOptions = SubscribeOptions
     -- ^ when retained messages are sent (MQTT 5.0)
   }
   deriving stock (Eq, Show)
+
+-- RetainHandling --------------------------------------------------------------
 
 -- | Retain Handling option (v5 §3.8.3.1). MQTT 3.1.1 always uses
 -- 'SendRetainedOnSubscribe'.

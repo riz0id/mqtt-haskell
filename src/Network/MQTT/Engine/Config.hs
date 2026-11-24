@@ -1,6 +1,12 @@
-module Network.MQTT.Engine.Config where
+module Network.MQTT.Engine.Config
+  ( -- * Config
+    Config (..)
+  )
+where
 
 import Data.Word (Word64)
+
+-- Config ----------------------------------------------------------------------
 
 -- | Engine settings that do not change during a connection.
 data Config = Config

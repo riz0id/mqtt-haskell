@@ -1,4 +1,10 @@
-module Network.MQTT.Message where
+module Network.MQTT.Message
+  ( -- * Payload
+    Payload (..),
+    -- * Message
+    Message (..)
+  )
+where
 
 import Data.ByteString (ByteString)
 
@@ -6,10 +12,14 @@ import Network.MQTT.Property (Properties)
 import Network.MQTT.QoS (QoS)
 import Network.MQTT.TopicName (TopicName)
 
+-- Payload ---------------------------------------------------------------------
+
 -- | Application message body. May be empty.
 newtype Payload = Payload
   { getPayload :: ByteString }
   deriving stock (Eq, Show)
+
+-- Message ---------------------------------------------------------------------
 
 -- | An application message. Also used for the Will message in CONNECT.
 data Message = Message

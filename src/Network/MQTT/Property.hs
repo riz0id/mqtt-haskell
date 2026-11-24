@@ -2,11 +2,17 @@
 --
 -- Properties that may appear once are 'Maybe'. Properties that may repeat are
 -- lists. MQTT 3.1.1 has no properties, so every field stays empty for it.
-module Network.MQTT.Property where
+module Network.MQTT.Property
+  ( -- * Properties
+    Properties (..)
+  )
+where
 
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 import Data.Word (Word16, Word32, Word8)
+
+-- Properties ------------------------------------------------------------------
 
 data Properties = Properties
   { propPayloadFormatIndicator :: Maybe Word8

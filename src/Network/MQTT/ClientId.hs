@@ -1,6 +1,12 @@
-module Network.MQTT.ClientId where
+module Network.MQTT.ClientId
+  ( -- * ClientId
+    ClientId (..)
+  )
+where
 
 import Data.Text (Text)
+
+-- ClientId --------------------------------------------------------------------
 
 -- | Client identifier. Empty is allowed in MQTT 5.0, where the server may
 -- assign one.

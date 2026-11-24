@@ -1,7 +1,13 @@
-module Network.MQTT.Packet.Auth where
+module Network.MQTT.Packet.Auth
+  ( -- * Auth
+    Auth (..)
+  )
+where
 
 import Network.MQTT.Property (Properties)
 import Network.MQTT.ReasonCode (ReasonCode)
+
+-- Auth ------------------------------------------------------------------------
 
 -- | AUTH (v5 §3.15). MQTT 5.0 only.
 data Auth = Auth

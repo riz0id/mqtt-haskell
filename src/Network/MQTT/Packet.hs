@@ -3,7 +3,21 @@
 -- Fields that exist only in MQTT 5.0 are empty (or zero) when the packet is
 -- used with MQTT 3.1.1. The codec enforces that, and the version it encodes
 -- for decides which result type a packet carries.
-module Network.MQTT.Packet where
+module Network.MQTT.Packet
+  ( -- * Ack
+    Ack (..),
+    -- * SubAck
+    SubAck (..),
+    -- * Subscribe
+    Subscribe (..),
+    -- * UnsubAck
+    UnsubAck (..),
+    -- * Unsubscribe
+    Unsubscribe (..),
+    -- * Packet
+    Packet (..)
+  )
+where
 
 import Data.List.NonEmpty (NonEmpty)
 
@@ -18,6 +32,8 @@ import Network.MQTT.ReasonCode (ReasonCode)
 import Network.MQTT.Subscription (Subscription)
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
 
+-- Ack -------------------------------------------------------------------------
+
 -- | Body shared by PUBACK, PUBREC, PUBREL and PUBCOMP.
 data Ack = Ack
   { ackPacketId :: PacketId
@@ -28,6 +44,8 @@ data Ack = Ack
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
   }
   deriving stock (Eq, Show)
+
+-- SubAck ----------------------------------------------------------------------
 
 -- | SUBACK (v3 §3.9; v5 §3.9).
 data SubAck = SubAck
@@ -40,6 +58,8 @@ data SubAck = SubAck
   }
   deriving stock (Eq, Show)
 
+-- Subscribe -------------------------------------------------------------------
+
 -- | SUBSCRIBE (v3 §3.8; v5 §3.8).
 data Subscribe = Subscribe
   { subscribePacketId :: PacketId
@@ -50,6 +70,8 @@ data Subscribe = Subscribe
     -- ^ at least one filter with its options
   }
   deriving stock (Eq, Show)
+
+-- UnsubAck --------------------------------------------------------------------
 
 -- | UNSUBACK (v3 §3.11; v5 §3.11). MQTT 3.1.1 has no reason codes, so the list is empty.
 data UnsubAck = UnsubAck
@@ -62,6 +84,8 @@ data UnsubAck = UnsubAck
   }
   deriving stock (Eq, Show)
 
+-- Unsubscribe -----------------------------------------------------------------
+
 -- | UNSUBSCRIBE (v3 §3.10; v5 §3.10).
 data Unsubscribe = Unsubscribe
   { unsubscribePacketId :: PacketId
@@ -72,6 +96,8 @@ data Unsubscribe = Unsubscribe
     -- ^ at least one filter to remove
   }
   deriving stock (Eq, Show)
+
+-- Packet ----------------------------------------------------------------------
 
 -- | Every control packet. Constructors carry a @Packet@ suffix because the
 -- record types above share their names.

@@ -1,4 +1,8 @@
-module Network.MQTT.Packet.Connect where
+module Network.MQTT.Packet.Connect
+  ( -- * Connect
+    Connect (..)
+  )
+where
 
 import Data.ByteString (ByteString)
 import Data.Text (Text)
@@ -8,6 +12,8 @@ import Network.MQTT.ClientId (ClientId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (Properties)
 import Network.MQTT.ProtocolVersion (ProtocolVersion)
+
+-- Connect ---------------------------------------------------------------------
 
 -- | CONNECT (v3 §3.1; v5 §3.1).
 data Connect = Connect

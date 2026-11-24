@@ -1,7 +1,15 @@
-module Network.MQTT.Engine.Outcome where
+module Network.MQTT.Engine.Outcome
+  ( -- * Outcome
+    Outcome (..),
+    -- * LocalError
+    LocalError (..)
+  )
+where
 
 import Network.MQTT.Packet.ConnAck (ConnAck)
 import Network.MQTT.ReasonCode (ReasonCode)
+
+-- Outcome ---------------------------------------------------------------------
 
 -- | The result of an application request.
 data Outcome
@@ -17,6 +25,8 @@ data Outcome
   | DisconnectDone
   | LocalFailure LocalError
   deriving stock (Eq, Show)
+
+-- LocalError ------------------------------------------------------------------
 
 -- | Reasons an application request fails before reaching the server.
 data LocalError

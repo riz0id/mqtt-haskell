@@ -1,7 +1,13 @@
-module Network.MQTT.Packet.Disconnect where
+module Network.MQTT.Packet.Disconnect
+  ( -- * Disconnect
+    Disconnect (..)
+  )
+where
 
 import Network.MQTT.Property (Properties)
 import Network.MQTT.ReasonCode (ReasonCode)
+
+-- Disconnect ------------------------------------------------------------------
 
 -- | DISCONNECT (v3 §3.14; v5 §3.14). MQTT 3.1.1 has no body, so the reason is 0x00.
 data Disconnect = Disconnect

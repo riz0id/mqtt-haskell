@@ -1,4 +1,14 @@
-module Network.MQTT.Client.ConnectOptions where
+module Network.MQTT.Client.ConnectOptions
+  ( -- * SessionPolicy
+    SessionPolicy (..),
+    -- * AuthHandler
+    AuthHandler,
+    -- * Transport
+    Transport (..),
+    -- * ConnectOptions
+    ConnectOptions (..)
+  )
+where
 
 import Data.ByteString (ByteString)
 import Data.Text (Text)
@@ -10,6 +20,8 @@ import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Property (Properties)
 import Network.MQTT.ProtocolVersion (ProtocolVersion)
 
+-- SessionPolicy ---------------------------------------------------------------
+
 -- | How session state is kept across connections.
 data SessionPolicy
   = CleanSession
@@ -18,8 +30,12 @@ data SessionPolicy
     -- ^ keep session state for this many seconds; MQTT 3.1.1 uses 0xFFFFFFFF
   deriving stock (Eq, Show)
 
+-- AuthHandler -----------------------------------------------------------------
+
 -- | Answers an AUTH challenge from the server with the client's response (v5 §4.12).
 type AuthHandler = Auth -> IO Auth
+
+-- Transport -------------------------------------------------------------------
 
 -- | The byte stream the client runs over. TCP and TLS both fit this shape.
 data Transport = Transport
@@ -30,6 +46,8 @@ data Transport = Transport
   , transportClose :: IO ()
     -- ^ close the stream; safe to call more than once
   }
+
+-- ConnectOptions --------------------------------------------------------------
 
 -- | Everything needed to open a connection.
 data ConnectOptions = ConnectOptions

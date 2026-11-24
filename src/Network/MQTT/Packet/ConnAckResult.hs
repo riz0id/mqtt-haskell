@@ -1,14 +1,24 @@
-module Network.MQTT.Packet.ConnAckResult where
+module Network.MQTT.Packet.ConnAckResult
+  ( -- * ConnAckResult
+    ConnAckResult (..),
+    -- * ConnectReturnCode
+    ConnectReturnCode (..)
+  )
+where
 
 import Data.Word (Word8)
 
 import Network.MQTT.ReasonCode (ReasonCode)
+
+-- ConnAckResult ---------------------------------------------------------------
 
 -- | The result code in CONNACK. The constructor follows the protocol version.
 data ConnAckResult
   = ConnAckV311 ConnectReturnCode
   | ConnAckV50 ReasonCode
   deriving stock (Eq, Show)
+
+-- ConnectReturnCode -----------------------------------------------------------
 
 -- | MQTT 3.1.1 CONNACK return code (v3 §3.2.2.3, Table 3.1).
 data ConnectReturnCode
