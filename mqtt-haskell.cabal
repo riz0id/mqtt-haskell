@@ -16,6 +16,9 @@ extra-doc-files:
 common shared
   default-language: GHC2021
 
+  default-extensions:
+    DerivingStrategies
+
   build-depends:
     base >=4.18 && <5
 
@@ -34,9 +37,41 @@ library
   import:         shared
   hs-source-dirs: src
 
+  build-depends:
+    bytestring,
+    containers,
+    stm,
+    text
+
   exposed-modules:
     Network.MQTT
+    Network.MQTT.Client
+    Network.MQTT.Client.ConnectOptions
+    Network.MQTT.ClientId
+    Network.MQTT.Codec
+    Network.MQTT.Engine
+    Network.MQTT.Engine.Config
+    Network.MQTT.Engine.MonoTime
+    Network.MQTT.Engine.Outcome
+    Network.MQTT.Engine.Output
+    Network.MQTT.Engine.RequestId
+    Network.MQTT.Message
+    Network.MQTT.Packet
+    Network.MQTT.Packet.Auth
+    Network.MQTT.Packet.ConnAck
+    Network.MQTT.Packet.ConnAckResult
+    Network.MQTT.Packet.Connect
+    Network.MQTT.Packet.Disconnect
+    Network.MQTT.Packet.Publish
+    Network.MQTT.PacketId
+    Network.MQTT.Property
+    Network.MQTT.ProtocolVersion
+    Network.MQTT.QoS
+    Network.MQTT.ReasonCode
+    Network.MQTT.Subscription
+    Network.MQTT.SubscriptionFilter
     Network.MQTT.Topic
+    Network.MQTT.TopicName
 
 test-suite mqtt-haskell-test
   import:           shared

@@ -30,17 +30,32 @@ Defaults are proposed. Phase 0 cannot close until they are accepted or changed.
 Modules, top down. Only `Client` and `Transport` do IO.
 
 ```
-Network.MQTT                    public re-exports
-Network.MQTT.Client             runtime: threads, command queue, connection lifecycle
-  Network.MQTT.Transport        Transport record; TCP; TLS behind a flag
-Network.MQTT.Engine             pure, sans-IO protocol state machine, both versions
-Network.MQTT.Codec              packet encode/decode; incremental framing
-  Network.MQTT.Packet           packet ADT (14 types, plus AUTH for 5.0)
-  Network.MQTT.Property         property identifiers, value types, codecs
-  Network.MQTT.ReasonCode       5.0 reason codes; 3.1.1 CONNACK return codes
-Network.MQTT.Topic              name and filter validation, matching, $share parsing
-Network.MQTT.Types              QoS, ProtocolVersion, Message, PacketId, validated newtypes
-Network.MQTT.Internal.*         internal modules, exposed for tests only
+Network.MQTT                        public re-exports
+Network.MQTT.Client                 runtime: threads, command queue, connection lifecycle;
+                                    also defines Command and Input
+  Network.MQTT.Client.ConnectOptions  ConnectOptions, SessionPolicy, AuthHandler, Transport record
+Network.MQTT.Engine                 pure, sans-IO protocol state machine, both versions;
+                                    also ConnState, InFlight, Negotiated, PendingAck
+  Network.MQTT.Engine.Config        engine configuration
+  Network.MQTT.Engine.MonoTime      monotonic clock reading
+  Network.MQTT.Engine.Outcome       request results; LocalError
+  Network.MQTT.Engine.Output        effects for the runtime; CloseReason
+  Network.MQTT.Engine.RequestId     application request identifier
+Network.MQTT.Codec                  decode result and error types; encoding and framing come later
+  Network.MQTT.Packet               packet ADT; also Ack, SubAck, Subscribe, UnsubAck, Unsubscribe
+  Network.MQTT.Packet.Auth
+  Network.MQTT.Packet.ConnAck
+  Network.MQTT.Packet.ConnAckResult CONNACK result; also ConnectReturnCode (3.1.1)
+  Network.MQTT.Packet.Connect
+  Network.MQTT.Packet.Disconnect
+  Network.MQTT.Packet.Publish
+  Network.MQTT.Property             properties (5.0); identifier codecs come later
+  Network.MQTT.ReasonCode           5.0 reason codes
+Network.MQTT.Topic                  name and filter validation, matching, $share parsing
+Network.MQTT.<Type>                 value types: QoS, ProtocolVersion, PacketId, TopicName,
+                                    ClientId, Message (with Payload), Subscription (with
+                                    SubscribeOptions, RetainHandling), SubscriptionFilter
+                                    (with TopicFilter, SharedFilter)
 ```
 
 Engine shape (illustrative, not final):
