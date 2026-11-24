@@ -47,16 +47,15 @@ instance Enum ConnectReturnCode where
   fromEnum ReturnNotAuthorized = 5
   fromEnum (ReturnReserved w) = fromIntegral w
 
-  toEnum n = case n of
-    0 -> ReturnAccepted
-    1 -> ReturnUnacceptableProtocolLevel
-    2 -> ReturnIdentifierRejected
-    3 -> ReturnServerUnavailable
-    4 -> ReturnBadUserNameOrPassword
-    5 -> ReturnNotAuthorized
-    _
-      | n >= 6 && n <= 255 -> ReturnReserved (fromIntegral n)
-      | otherwise -> error ("toEnum: " ++ show n ++ " is not a CONNACK return code")
+  toEnum 0 = ReturnAccepted
+  toEnum 1 = ReturnUnacceptableProtocolLevel
+  toEnum 2 = ReturnIdentifierRejected
+  toEnum 3 = ReturnServerUnavailable
+  toEnum 4 = ReturnBadUserNameOrPassword
+  toEnum 5 = ReturnNotAuthorized
+  toEnum n
+      | n >= 6 && n <= 255 = ReturnReserved (fromIntegral n)
+      | otherwise = error ("toEnum: " ++ show n ++ " is not a CONNACK return code")
 
   enumFrom x = enumFromTo x maxBound
 
