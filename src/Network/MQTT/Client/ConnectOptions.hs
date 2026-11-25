@@ -19,6 +19,7 @@ import Network.MQTT.Message (Message)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Property (Properties)
 import Network.MQTT.ProtocolVersion (ProtocolVersion)
+import Network.MQTT.Session (SessionStore (..))
 
 -- SessionPolicy ---------------------------------------------------------------
 
@@ -70,11 +71,25 @@ data ConnectOptions = ConnectOptions
   , optionsDeliveryCapacity :: Int
     -- ^ size of the inbound delivery queue; advertised as Receive Maximum
   , optionsPingTimeout :: Word64
-    -- ^ nanoseconds to wait for PINGRESP
+    -- ^ nanoseconds to wait for PINGRESP after a PINGREQ before closing the
+    -- connection (plan §8: undefined timeouts are configurable). The value 0
+    -- selects the default of 30 seconds (30,000,000,000 ns).
+  , optionsConnectTimeout :: Maybe Word64
+    -- ^ nanoseconds to wait for CONNACK after sending CONNECT; when none
+    -- arrives in time, 'Network.MQTT.Client.connect' fails with
+    -- 'Network.MQTT.Client.ConnectTimeout' (plan §8: undefined timeouts are
+    -- configurable). 'Nothing' selects the default of 30 seconds
+    -- (30,000,000,000 ns).
   , optionsPayloadFormatCheck :: Bool
     -- ^ validate payloads flagged as UTF-8
   , optionsAuth :: Maybe AuthHandler
     -- ^ answers AUTH challenges (MQTT 5.0)
   , optionsTransport :: Transport
     -- ^ the byte stream to run over
+  , optionsSessionStore :: Maybe SessionStore
+    -- ^ where a session is kept between connections and processes. With a
+    -- store, a session that outlives its connection is written when the
+    -- connection ends, and a 'PersistentSession' connect with a ClientId
+    -- resumes the stored one. 'Nothing' keeps sessions in memory only (see
+    -- "Network.MQTT.Session")
   }

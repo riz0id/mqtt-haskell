@@ -2,8 +2,8 @@ cabal-version: 3.0
 
 name:        mqtt-haskell
 version:     0.1.0.0
-synopsis:    A Haskell library for the MQTT 5.0 protocol
-description: A Haskell implementation of the MQTT 5.0 protocol.
+synopsis:    A Haskell library for the MQTT 3.1.1 and 5.0 protocols
+description: A Haskell implementation of the MQTT 3.1.1 and 5.0 protocols.
 license:     BSD-3-Clause
 author:      riz0id
 category:    Network
@@ -17,7 +17,7 @@ common shared
   default-language: GHC2021
 
   default-extensions:
-    DerivingStrategies
+    DerivingStrategies ImportQualifiedPost
 
   build-depends:
     base >=4.18 && <5
@@ -38,10 +38,14 @@ library
   hs-source-dirs: src
 
   build-depends:
+    attoparsec >=0.14.4 && <0.15,
     bytestring,
     containers,
+    network,
     stm,
-    text
+    text,
+    time,
+    transformers
 
   exposed-modules:
     Network.MQTT
@@ -49,8 +53,13 @@ library
     Network.MQTT.Client.ConnectOptions
     Network.MQTT.ClientId
     Network.MQTT.Codec
+    Network.MQTT.Codec.Error
+    Network.MQTT.Codec.Packet
+    Network.MQTT.Codec.Primitive
+    Network.MQTT.Codec.Property
     Network.MQTT.Engine
     Network.MQTT.Engine.Config
+    Network.MQTT.Engine.Input
     Network.MQTT.Engine.MonoTime
     Network.MQTT.Engine.Outcome
     Network.MQTT.Engine.Output
@@ -68,6 +77,7 @@ library
     Network.MQTT.ProtocolVersion
     Network.MQTT.QoS
     Network.MQTT.ReasonCode
+    Network.MQTT.Session
     Network.MQTT.Subscription
     Network.MQTT.SubscriptionFilter
     Network.MQTT.Topic
@@ -78,11 +88,40 @@ test-suite mqtt-haskell-test
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test
   main-is:          Main.hs
-  build-depends:    mqtt-haskell
+  other-modules:
+    Codec.Gen
+    Codec.Golden
+    Codec.Malformed
+    Codec.Reject
+    Codec.RoundTrip
+    Codec.VarInt
+    Engine.Cases
+    Engine.Invariants
+    Engine.Scenario
+    Integration.Broker
+    Integration.Runtime
+    Integration.Suite
+    Topic.Match
+    Topic.Parse
+    Topic.Reference
+
+  build-depends:
+    attoparsec,
+    bytestring,
+    directory,
+    mqtt-haskell,
+    process,
+    QuickCheck,
+    stm,
+    tasty,
+    tasty-quickcheck,
+    text
 
 benchmark mqtt-haskell-bench
   import:           shared
   type:             exitcode-stdio-1.0
   hs-source-dirs:   bench
   main-is:          Main.hs
-  build-depends:    mqtt-haskell
+
+  build-depends:
+    mqtt-haskell

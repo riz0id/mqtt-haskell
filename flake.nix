@@ -1,5 +1,5 @@
 {
-  description = "mqtt-haskell: a Haskell library for the MQTT 5.0 protocol";
+  description = "mqtt-haskell: a Haskell library for the MQTT 3.1.1 and 5.0 protocols";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 

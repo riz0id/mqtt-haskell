@@ -1,10 +1,16 @@
 module Network.MQTT.TopicName
   ( -- * TopicName
-    TopicName (..)
+    TopicName (..),
+    mkTopicName,
+    -- * TopicNameError
+    TopicNameError (..)
   )
 where
 
+import Data.ByteString qualified as ByteString
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 
 -- TopicName -------------------------------------------------------------------
 
@@ -12,3 +18,30 @@ import Data.Text (Text)
 newtype TopicName = TopicName
   { getTopicName :: Text }
   deriving stock (Eq, Ord, Show)
+
+-- | Validate a topic name. It must be non-empty, contain no U+0000 and no
+-- wildcard character, and encode to at most 65,535 bytes of UTF-8 (v3 §4.7.3;
+-- v5 MQTT-4.7.3-1 to MQTT-4.7.3-3, MQTT-3.3.2-2).
+mkTopicName :: Text -> Either TopicNameError TopicName
+mkTopicName txt
+  | Text.null txt = Left TopicNameEmpty
+  | Text.any (== '\0') txt = Left TopicNameContainsNull
+  | n > 65535 = Left (TopicNameTooLong n)
+  | Text.any (\c -> c == '+' || c == '#') txt = Left TopicNameContainsWildcard
+  | otherwise = Right (TopicName txt)
+  where
+    n = ByteString.length (Text.encodeUtf8 txt)
+
+-- TopicNameError --------------------------------------------------------------
+
+-- | The reason a 'Text' is not a valid topic name.
+data TopicNameError
+  = TopicNameEmpty
+    -- ^ the name has no characters
+  | TopicNameContainsNull
+    -- ^ the name contains U+0000
+  | TopicNameTooLong Int
+    -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
+  | TopicNameContainsWildcard
+    -- ^ the name contains @+@ or @#@
+  deriving stock (Eq, Show)

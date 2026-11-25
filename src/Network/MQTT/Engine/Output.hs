@@ -12,7 +12,9 @@ import Network.MQTT.Engine.Outcome (Outcome)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet (Packet)
-import Network.MQTT.Packet.ConnAckResult (ConnAckResult)
+import Network.MQTT.Packet.Auth (Auth)
+import Network.MQTT.Packet.ConnAck (ConnAck)
+import Network.MQTT.Packet.Disconnect (Disconnect)
 import Network.MQTT.PacketId (PacketId)
 import Network.MQTT.ReasonCode (ReasonCode)
 
@@ -28,6 +30,9 @@ data Output
     -- ^ answer an application request
   | Close CloseReason
     -- ^ close the connection
+  | AuthChallenge Auth
+    -- ^ run the authentication handler on this server AUTH; the answer comes
+    -- back as an 'Network.MQTT.Engine.Input.Input'
   deriving stock (Eq, Show)
 
 -- CloseReason -----------------------------------------------------------------
@@ -35,12 +40,17 @@ data Output
 -- | Why the connection closed.
 data CloseReason
   = ClosedByUser
-  | ClosedByServer ReasonCode
+  | ClosedByServer Disconnect
     -- ^ DISCONNECT from the server
-  | ClosedRefused ConnAckResult
+  | ClosedRefused ConnAck
     -- ^ CONNACK carried a refusal
   | ClosedProtocolError ReasonCode Text
     -- ^ the client detected a violation; sent as DISCONNECT
+  | ClosedAuthFailed Text
+    -- ^ the authentication handler failed or refused
   | ClosedPingTimeout
+  | ClosedConnectSilence
+    -- ^ the Keep Alive ran out before CONNACK, with an Authentication Method
+    -- in the CONNECT, so no PINGREQ could be sent (v5 [MQTT-3.1.2-30])
   | ClosedTransport IOError
   deriving stock (Eq, Show)

@@ -1,6 +1,6 @@
 # mqtt-haskell work plan
 
-Companion to `docs/implementation-plan.md`. It splits the remaining work into work packages (WPs), gives each one owned files, and orders them into waves for subagents. Nothing here has started. Each wave starts after gate G0 and the decisions in §3.
+Companion to `docs/implementation-plan.md`. It splits the remaining work into work packages (WPs), gives each one owned files, and orders them into waves for subagents. The decisions in §3 were settled on 2026-11-24, and Wave 0 is starting. Where this file and `implementation-plan.md` disagree, this file wins until the §2 fixes are applied to that plan.
 
 Repo state checked 2026-11-24: 28 library modules, all with explicit export lists. The modules hold types only. `cabal build all` passes. `Network.MQTT`, `Network.MQTT.Topic`, `test/Main.hs` and `bench/Main.hs` are placeholders.
 
@@ -8,7 +8,7 @@ Repo state checked 2026-11-24: 28 library modules, all with explicit export list
 
 | Phase | State | What is left |
 |---|---|---|
-| 0 Hygiene | Not started | Cabal and flake descriptions still say "MQTT 5.0 only". `.stylish-haskell.yaml` header and `columns` comment are stale. `CHANGELOG.md` is empty. Gate G0 |
+| 0 Hygiene | In progress (Wave 0) | Cabal and flake descriptions still say "MQTT 5.0 only". `.stylish-haskell.yaml` header and `columns` comment are stale. `CHANGELOG.md` is empty. The §2 fixes are not yet applied to `implementation-plan.md` |
 | 1 Types | Mostly done | Smart constructors returning `Either` for TopicName, TopicFilter, SharedFilter, ClientId, PacketId. The Payload decision. Named reason-code values if `ReasonCode.hs` has none |
 | 2 Codec | Not started | `Codec.hs` holds only `ErrorClass`, `DecodeError` and `DecodeResult`. No encoding or decoding |
 | 3 Topics | Not started | `Topic.hs` is empty |
@@ -23,9 +23,9 @@ Repo state checked 2026-11-24: 28 library modules, all with explicit export list
 These need fixing in the plan. I have not edited it.
 
 1. **Import cycle (§3, lines 34–35).** The plan puts `Command` and `Input` in `Client`. `step` takes `Input` (§3, line 76), so `Engine` must import `Client`. The runtime calls `step`, so `Client` must import `Engine`. Fix: move both types to `Network.MQTT.Engine.Input` (D1).
-2. **No Transport module (§3, line 30).** The text says "Only `Client` and `Transport` do IO". No `Transport` module exists. The record lives in `Client.ConnectOptions` (D2).
+2. **No Transport module (§3, line 30).** The text says "Only `Client` and `Transport` do IO". No `Transport` module exists. The record lives in `Client.ConnectOptions`. Resolved by D2: `Client` is the only module that does IO. It uses `network` and `tls` for the socket and TLS work.
 3. **Status line (line 3) is stale.** It says the repo "still contains the skeleton".
-4. **Constructors are not hidden (§6 Phase 1, line 174).** Phase 1 asks for smart constructors. `TopicName`, `ClientId` and `PacketId` export their constructors with `(..)`, so any caller can build an invalid value (D3).
+4. **Constructors are exported (§6 Phase 1, line 174).** Phase 1 asks for smart constructors. `TopicName`, `ClientId` and `PacketId` export their constructors with `(..)`. D3 keeps it that way, because hiding constructors is an anti-pattern. The smart constructors are the validated path. The encoder also rejects invalid values, so a caller who builds one directly cannot put it on the wire.
 5. **Payload is listed as validated (§6 Phase 1, line 174).** The spec sets no content rule for payloads. Only the Remaining Length cap applies, and the codec enforces it (D4).
 6. **Where validation lives (§3, line 54, against §6 Phase 3).** §3 gives "name and filter validation" to `Topic`. Smart constructors need the constructor in the same module as the type. D3 resolves this: validation goes with the types, and `Topic` keeps matching and `$share` parsing.
 7. **Phase 2 has no module layout and no error type for encoding.** §5 below fixes the signatures. D5 decides the layout.
@@ -33,7 +33,7 @@ These need fixing in the plan. I have not edited it.
 9. **No public API.** No signatures are given for connect, publish, subscribe, unsubscribe, receive or disconnect. Phase 5 integration tests need them. §5 proposes them (D6).
 10. **Topic matching has no caller in the client.** The client does not route messages. Matching is used only by tests unless it is exported as a public helper. Default: export it. A public re-export also counts as an importer for the one-importer rule.
 11. **§9, first bullet on the 3.1.1 spec working copy may be stale.** Git status was clean at session start. Check, then delete the bullet if it is resolved.
-12. **One-importer rule needs rechecking.** Right now `Client.ConnectOptions`, `Engine.Config`, `Engine.Output` and `Topic` have zero importers. `Codec` has one (`Client`), which you exempted. Recheck after Phase 4 and after the `Network.MQTT` re-exports land.
+12. **One-importer rule: withdrawn (D5).** The rule was an earlier refactor instruction, not a rule for this work. Nothing in this plan depends on it.
 
 ## 3. Decisions
 
@@ -41,14 +41,14 @@ Each one has a default, and the plan uses that default if you do not answer. "Bl
 
 | ID | Question | Default in this plan | Blocks |
 |---|---|---|---|
-| G0 | Accept or change §2 of the implementation plan. Phase 0 cannot close until this is done. | Accept the proposed defaults | All waves |
-| D1 | Move `Command` and `Input` from `Client.hs` to a new `Engine/Input.hs`. This removes the cycle. | Move | WP-07, before WP-08 |
-| D2 | Transport: a separate module, or part of `Client`? | No Transport module. `Client` is the only IO module, and TCP and TLS code live in `Client.hs`. Correct §3 to say so | WP-12, WP-21 |
-| D3 | Hide the constructors of TopicName, TopicFilter (and SharedFilter), ClientId and PacketId, so that smart constructors are the only way to build them. This changes the export lists of `TopicName.hs` and `SubscriptionFilter.hs`, which you wrote. | Yes. Validation lives in each type's module. `Topic.hs` holds matching and `$share` parsing | WP-01 |
-| D4 | Payload: no validation. | Plain newtype. Remove it from the Phase 1 validated list | WP-01 |
-| D5 | Codec layout. Strict reading of your rule: no new module unless it has two importers. Then `Codec.hs` and `Engine.hs` each have one owner at a time, and Phases 2 and 4 run in order. Alternative: count test suites as importers. Then `Codec/Primitive.hs` and `Codec/Property.hs` can be written in parallel. | Strict. One codec file and one engine file, each with one owner | WP-02 to WP-04 |
-| D6 | Public API in §5. | Use the sketch in §5 | WP-12, WP-13 |
-| D7 | WebSocket (v3 §6, v5 §6): in v1 or later? §1 says "not in v1". | Later. WP-23 is not scheduled | WP-23 |
+| G0 | Accept or change §2 of the implementation plan. Phase 0 cannot close until this is done. | Accepted, with D2, D3 and D5 changed. The §2 fixes still need to be applied to `implementation-plan.md` | All waves |
+| D1 | Move `Command` and `Input` from `Client.hs` to a new `Engine/Input.hs`. This removes the cycle. | Move (confirmed) | WP-07, before WP-08 |
+| D2 | Transport: a separate module, or part of `Client`? Your answer: reuse mature libraries for TCP and TLS, and keep `Client.hs` otherwise. | Decided. No Transport module. TCP uses `network`. TLS uses `tls`, with `x509-system` for the default trust store. `Client.hs` holds the glue and is the only IO module. Correct §3 to say so | WP-12, WP-21 |
+| D3 | Hide the constructors of TopicName, TopicFilter (and SharedFilter), ClientId and PacketId, so that smart constructors are the only way to build them. | Decided: no. Your answer is "never hide constructors. Hiding constructors is an anti-pattern." Constructors stay exported, and smart constructors sit beside them. Validation lives in each type's module, and `Topic.hs` holds matching and `$share` parsing. WP-01 adds smart constructors to `TopicName.hs` and `SubscriptionFilter.hs`, which you wrote. The integrator shows you that diff before it lands | WP-01 |
+| D4 | Payload: no validation. | Plain newtype. Remove it from the Phase 1 validated list. Not answered, so the default applies | WP-01 |
+| D5 | Codec layout. Your answer: the one-importer rule was a refactor command, not a strict rule, and no longer applies. | Withdrawn. Split `Codec` by layer: `Codec/Error.hs`, `Codec/Primitive.hs`, `Codec/Property.hs`, `Codec/Packet.hs`, with `Codec.hs` as the façade (§8). Each file has one owner at a time | WP-02 to WP-04 |
+| D6 | Public API in §5. | Use the sketch in §5. Not answered, so the default applies | WP-12, WP-13 |
+| D7 | WebSocket (v3 §6, v5 §6): in v1 or later? §1 says "not in v1". | Confirmed: later. WP-23 is not scheduled | WP-23 |
 
 ## 4. Rules for every subagent
 
@@ -63,6 +63,7 @@ Copy this section into every brief.
   - Body: before each type, a `-- TYPE ----` separator running to exactly column 80.
   - Haddock: `-- ^` on the line below each field or constructor. The record constructor has the type's name. Newtypes use a record projection (`getX`).
   - No `Types.hs`. Define a type in the module it belongs to.
+  - Constructors stay exported. Never hide a constructor to force use of a smart constructor (D3).
 - **Quality.** `nix develop --command cabal build all` and `nix develop --command cabal test` with no warnings. `stylish-haskell` and `hlint` clean on the files you touch. Dependencies go into the cabal file only through the integrator.
 - **Report (250 words or fewer).** Files changed. Commands run, with exact results. Spec tags covered. Deviations from §5. Open questions. Anything that did not run, and why.
 
@@ -71,7 +72,8 @@ Copy this section into every brief.
 Frozen before Wave 1. A change after freezing goes through the integrator.
 
 ```haskell
--- WP-01: value types. Constructors are hidden (D3).
+-- WP-01: value types. Constructors stay exported (D3). The smart constructors
+-- are the validated path.
 mkTopicName    :: Text -> Either TopicNameError TopicName
 mkTopicFilter  :: Text -> Either TopicFilterError TopicFilter
 mkSharedFilter :: Text -> TopicFilter -> Either SharedFilterError SharedFilter
@@ -82,7 +84,8 @@ mkPacketId     :: Word16 -> Either PacketIdError PacketId
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString
 decodePacket :: ProtocolVersion -> ByteString -> DecodeResult
 -- EncodeError covers: properties in a 3.1.1 packet; a string or binary field
--- over 65,535 bytes; Remaining Length over 268,435,455.
+-- over 65,535 bytes; Remaining Length over 268,435,455; a topic name, filter or
+-- client identifier that breaks its WP-01 rule; a packet identifier of 0.
 -- decodePacket returns NeedMore for an incomplete packet. Decoded carries the
 -- bytes after the packet, so the runtime keeps the rest of the buffer.
 
@@ -107,7 +110,7 @@ disconnect  :: Client -> IO ()
 -- Output, CloseReason, Config.
 ```
 
-WP-07 adds a stub for every function above (`error "not implemented"`, unused arguments as `_`). That lets the test-first suites compile before the code exists.
+WP-07 adds a stub for every function above, in the module that owns it (`error "not implemented"`, unused arguments as `_`). Any error or result type a stub needs is defined in the same module as a placeholder. The owning WP replaces the stub. That lets the test-first suites compile before the code exists.
 
 ## 6. Work packages
 
@@ -115,19 +118,19 @@ Model is a suggestion. Use the cheaper model for mechanical WPs, and the stronge
 
 | WP | Scope | Depends on | Owns | Model |
 |---|---|---|---|---|
-| WP-00 | Hygiene and toolchain. Cabal and flake descriptions; `.stylish-haskell.yaml`; `CHANGELOG.md`. Confirm `mosquitto`, `tasty` and `tasty-quickcheck` are available in the dev shell. Add the test harness (`test/Main.hs` runs a tasty tree) | G0 | `mqtt-haskell.cabal`, `flake.nix`, `.stylish-haskell.yaml`, `CHANGELOG.md`, `test/Main.hs` | haiku |
+| WP-00 | Hygiene and toolchain. Cabal and flake descriptions; `.stylish-haskell.yaml`; `CHANGELOG.md`. Confirm `mosquitto`, `tasty`, `tasty-quickcheck`, `network`, `tls` and `x509-system` are available in the dev shell. Add the test harness (`test/Main.hs` runs a tasty tree) | G0 | `mqtt-haskell.cabal`, `flake.nix`, `.stylish-haskell.yaml`, `CHANGELOG.md`, `test/Main.hs` | haiku |
 | WP-01 | Smart constructors for TopicName, TopicFilter, SharedFilter, ClientId, PacketId. Named reason-code values if missing | G0, D3, D4 | `TopicName.hs`, `SubscriptionFilter.hs`, `ClientId.hs`, `PacketId.hs`, `ReasonCode.hs` | sonnet |
-| WP-02 | Codec primitives: Variable Byte Integer, UTF-8 strings, binary data, string pairs, Remaining Length | G0 | `Codec.hs` | sonnet |
-| WP-03 | Property codec from the v5 §2.2.2.2 list. Duplicates are a Protocol Error except User Property and Subscription Identifier. Per-packet allowed sets | WP-02 | `Codec.hs` | sonnet |
-| WP-04 | Packet codecs, both versions, all 14 types. Encodes full forms and decodes short forms. Fixed-header flag checks. `encodePacket`, `decodePacket`, `EncodeError` | WP-01, WP-03 | `Codec.hs` | opus |
+| WP-02 | Codec error types (moved from `Codec.hs`) and primitives: Variable Byte Integer, UTF-8 strings, binary data, string pairs, Remaining Length | G0 | `Codec/Error.hs`, `Codec/Primitive.hs` (new) | sonnet |
+| WP-03 | Property codec from the v5 §2.2.2.2 list. Duplicates are a Protocol Error except User Property and Subscription Identifier. Per-packet allowed sets | WP-02 | `Codec/Property.hs` (new) | sonnet |
+| WP-04 | Packet codecs, both versions, all 14 types. Encodes full forms and decodes short forms. Fixed-header flag checks. `encodePacket`, `decodePacket`, `EncodeError` | WP-01, WP-03 | `Codec/Error.hs` (EncodeError), `Codec/Packet.hs` (new), `Codec.hs` (façade) | opus |
 | WP-05 | Codec tests, written first. Golden vectors from spec examples, round trips, one-byte-at-a-time equivalence, malformed cases classed as Malformed or Protocol Error | §5 frozen | `test/Codec/*` | sonnet |
 | WP-06 | Topic matching, `$share` parsing, and a naive reference matcher for property tests | WP-01 | `Topic.hs`, `test/Topic/*` | sonnet |
-| WP-07 | Move `Command` and `Input` to `Engine/Input.hs`. Add the §5 stubs. Integrator adds the new module to cabal | G0, D1 | `Client.hs`, `Engine/Input.hs` (new) | haiku |
+| WP-07 | Move `Command` and `Input` to `Engine/Input.hs`. Add the §5 stubs in each owning module. Integrator adds the new module to cabal | G0, D1 | `Client.hs`, `Engine/Input.hs` (new). Stub edits only in `Codec.hs`, `Topic.hs`, `TopicName.hs`, `SubscriptionFilter.hs`, `ClientId.hs`, `PacketId.hs`, `Engine.hs` | haiku |
 | WP-08 | Engine core 3.1.1: lifecycle, CONNECT and CONNACK, Session Present rules, keep-alive, PINGREQ and PINGRESP, ping timeout | WP-04, WP-07 | `Engine.hs` | opus |
 | WP-09 | Engine publish 3.1.1: QoS 0, 1 and 2 in both directions, packet ID allocation, DUP rules, acknowledgement order, `Enqueued` | WP-08 | `Engine.hs` | opus |
 | WP-10 | Engine subscribe and unsubscribe 3.1.1, and session resume | WP-09 | `Engine.hs` | opus |
 | WP-11 | Model tests, written first. Random event sequences through `step`, checking the invariants in §6 Phase 4 | §5 frozen | `test/Engine/*` | opus |
-| WP-12 | Runtime and public API. TCP transport, reader, writer, engine thread, delivery queue, the §5 functions | WP-10, D6 | `Client.hs` | opus |
+| WP-12 | Runtime and public API. TCP transport through `network`, reader, writer, engine thread, delivery queue, the §5 functions | WP-10, D6 | `Client.hs` | opus |
 | WP-13 | Integration suite 3.1.1 against Mosquitto, gated by an environment variable. Written first from the §5 API, run after WP-12 | §5 frozen | `test/Integration/*`; integrator adds the stanza | sonnet |
 | WP-14 | Conformance review of WP-04 and WP-08 to WP-10. Read-only, fresh agent, given the diff and the tag list, not our conclusions | WP-10 | none (report only) | opus |
 | WP-15 | 5.0 CONNECT and CONNACK: properties, reason codes, Clean Start and Session Expiry mapping, Request Response Information, server 0x8E close, Assigned Client Identifier | Phase 5 done | `Engine.hs`, `Client/ConnectOptions.hs` | opus |
@@ -136,7 +139,7 @@ Model is a suggestion. Use the cheaper model for mechanical WPs, and the stronge
 | WP-18 | 5.0 subscriptions: Subscription Identifiers, shared subscriptions, No Local, Retain Handling, SUBACK reason codes, 0x8F passed through | WP-15 | `Engine.hs` | opus |
 | WP-19 | 5.0 Message Expiry; AUTH through `AuthHandler`, including AUTH before CONNACK; server redirection surfaced without following | WP-15 | `Engine.hs`, `Client.hs` | opus |
 | WP-20 | 5.0 tests: model tests for quota, aliases and reconnect; integration suite in 5.0 mode | WP-19 | `test/*` | sonnet |
-| WP-21 | TLS transport behind the `tls` cabal flag, with hostname checking | WP-12 | `Client.hs` (TLS part), flag via integrator | opus |
+| WP-21 | TLS transport through the `tls` package, behind a cabal flag, with hostname checking. The trust store comes from `x509-system` | WP-12 | `Client.hs` (TLS part), flag via integrator | opus |
 | WP-22 | TLS integration test with a generated certificate | WP-21 | `test/Integration/*` | sonnet |
 | WP-23 | WebSocket transport. Only if D7 says so | WP-21, D7 | TBD | opus |
 | WP-24 | Traceability: extract Appendix B tags from both specs, normalise the spellings (§7), draft `docs/conformance.md`. Written as a `runghc` script so no new toolchain is needed | G0 | `scripts/traceability.hs`, `docs/conformance.md` | sonnet |
@@ -147,7 +150,7 @@ Notes on specific WPs:
 - **WP-00.** Confirm each dependency builds in the dev shell before anything depends on it. If `mosquitto` is missing from nixpkgs, WP-13 and WP-20 wait. Everything else continues.
 - **WP-01.** Rules from §5.6: topic names and filters are non-empty, have no U+0000, are at most 65,535 bytes, and have valid wildcard placement. SharedFilter's group is non-empty, with no `/`, `+` or `#`. PacketId is 1 to 65,535. ClientId accepts any UTF-8 up to 65,535 bytes. The 23-byte rule in v3 §3.1.3.1 is a server requirement, so the client type stays permissive and the haddock says so.
 - **WP-02.** Reject non-minimal Variable Byte Integers as Malformed (§8). Reject U+0000 in UTF-8 strings. Tolerate control characters (§8). Remaining Length is 1 to 4 bytes, at most 268,435,455.
-- **WP-04.** The fixed-header flags are fixed per packet type, and PUBLISH flags carry DUP, QoS and RETAIN. QoS bits 0b11 are malformed. SUBSCRIBE options: reserved bits must be 0 and Retain Handling 3 is invalid (§5.3). In 3.1.1, a packet with properties is an `EncodeError`. Short forms (§8) are decoded only. This is the critical path.
+- **WP-04.** The fixed-header flags are fixed per packet type, and PUBLISH flags carry DUP, QoS and RETAIN. QoS bits 0b11 are malformed. SUBSCRIBE options: reserved bits must be 0 and Retain Handling 3 is invalid (§5.3). In 3.1.1, a packet with properties is an `EncodeError`. The encoder also rejects a topic name, filter, client identifier or packet identifier that breaks its WP-01 rule. Short forms (§8) are decoded only. This is the critical path.
 - **WP-05.** Take golden vectors from the spec examples. If a packet has no example, hand-build the vector from the bit layout and say so in the report. The one-byte-at-a-time test asserts `NeedMore` at every prefix, then `Decoded` at the full length.
 - **WP-06.** `sport/#` matches `sport`. `sport/+` does not. Wildcards do not match `$`-topics at the first level (v3 §4.7.1–4.7.2; v5 §4.7.1–4.7.2). Follow the literal reading for `$share` (§8).
 - **WP-08 to WP-10.** Work in the order of §5.1, §5.2 and §5.3. The Session Present rules and the resend rule come from §5.1. Retransmit only what §5.1 names, and never resend a PUBLISH after PUBREL (§5.2).
@@ -158,7 +161,7 @@ Notes on specific WPs:
 ## 7. Waves
 
 ```
-G0 ── Wave 0   WP-00, WP-07, WP-24          no shared files
+G0 ── Wave 0   WP-00, WP-07, WP-24          no shared files, except the cabal file, which the integrator edits
       Wave 1   WP-01, WP-02                 WP-05 and WP-11 start here, test-first
       Wave 2   WP-03, WP-06                 WP-03 after WP-02; WP-06 after WP-01
                WP-13 test-first             after §5 is frozen
@@ -181,10 +184,12 @@ At most three agents run at once. Each builds the project, so more would contend
 | `mqtt-haskell.cabal`, `flake.nix`, `.stylish-haskell.yaml` | Integrator, after WP-00 | Every dependency and stanza goes through the integrator |
 | `CHANGELOG.md`, `README.md` | WP-00 (start), WP-25 | |
 | `src/Network/MQTT.hs` | Integrator | Re-exports each public module as it lands (D6) |
-| `TopicName.hs`, `SubscriptionFilter.hs` | WP-01 | Your files. Changes need your approval first (D3) |
+| `TopicName.hs`, `SubscriptionFilter.hs` | WP-01 | Your files. WP-01 adds smart constructors only. The integrator shows you the diff before it lands (D3) |
 | `ClientId.hs`, `PacketId.hs`, `ReasonCode.hs` | WP-01 | |
 | `Topic.hs` | WP-06 | |
-| `Codec.hs` | WP-02, WP-03, WP-04, in that order | One owner at a time (D5) |
+| `Codec/Error.hs`, `Codec/Primitive.hs` | WP-02 | New. Error types move here from `Codec.hs`. WP-04 adds `EncodeError` to `Error.hs` |
+| `Codec/Property.hs` | WP-03 | New |
+| `Codec/Packet.hs`, `Codec.hs` | WP-04 | `Codec.hs` is the façade. It exports `encodePacket`, `decodePacket` and the error types. One owner at a time (D5) |
 | `Packet*.hs`, `Property.hs`, `Message.hs`, `Subscription.hs`, `Engine/*` types | Frozen | Changes go through the integrator |
 | `Engine/Input.hs` | WP-07 | New |
 | `Engine.hs` | WP-08, WP-09, WP-10, then WP-15 to WP-19 | One owner at a time |
@@ -215,8 +220,8 @@ Gates per phase, from the plan's exit checks:
 ## 10. Risks
 
 - **Engine.hs is serial.** Test-first WPs and the frozen §5 contracts keep the other agents busy. The critical path stays long.
-- **Single-file codec and engine.** These will be large. D5 chooses between strict and relaxed. Relaxing the rule speeds up Phase 2.
+- **Codec layers.** The split by layer (D5) lets WP-02 and WP-03 touch different files. They still depend on each other's API, so their order stays.
 - **Spec ambiguity.** §8 decides behaviour. An agent that meets a case not in §8 reports it. It does not decide it.
 - **Style drift.** The §4 block is in every brief. The integrator reads each diff before applying it.
-- **Your files.** WP-01 changes `TopicName.hs` and `SubscriptionFilter.hs`, and waits for approval under D3.
+- **Your files.** WP-01 adds smart constructors to `TopicName.hs` and `SubscriptionFilter.hs`. The integrator shows you the diff before it lands.
 - **Mosquitto availability.** Checked in WP-00. If it is missing, Phase 5 and Phase 6 integration testing waits. The unit and model tests do not.
