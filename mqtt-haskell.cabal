@@ -67,11 +67,14 @@ library
     Network.MQTT.Engine.RequestId
     Network.MQTT.Message
     Network.MQTT.Packet
+    Network.MQTT.Packet.Ack
     Network.MQTT.Packet.Auth
     Network.MQTT.Packet.ConnAck
     Network.MQTT.Packet.Connect
     Network.MQTT.Packet.Disconnect
     Network.MQTT.Packet.Publish
+    Network.MQTT.Packet.Subscribe
+    Network.MQTT.Packet.Unsubscribe
     Network.MQTT.PacketId
     Network.MQTT.Property
     Network.MQTT.ProtocolVersion

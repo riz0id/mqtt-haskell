@@ -12,28 +12,36 @@ module Network.MQTT.Property
     KeepAlive (KeepAliveDisabled, ..),
     -- * MessageExpiryInterval
     MessageExpiryInterval (NoMessageExpiryInterval, ..),
+    -- ** Basic Operations
+    integralToMessageExpiryInterval,
     -- * TopicAlias
     TopicAlias (NoTopicAlias, ..),
     -- * ReceiveMaximum
     ReceiveMaximum (..),
+    -- ** Basic Operations
     mkReceiveMaximum,
+    integralToReceiveMaximum,
     -- * SubscriptionIdentifier
     SubscriptionIdentifier (..),
+    -- ** Basic Operations
     mkSubscriptionIdentifier,
+    integralToSubscriptionIdentifier,
   )
 where
 
 import Control.Applicative (Alternative (..))
 
+import Data.Bits (Bits, toIntegralSized)
 import Data.Coerce (coerce)
 import Data.Default (Default (..))
+import Data.Maybe (fromMaybe)
 import Data.Word (Word16, Word32)
 
 -- PacketSize ------------------------------------------------------------------
 
 newtype PacketSize = PacketSize
   { getPacketSize :: Word32 }
-  deriving newtype (Bounded, Eq)
+  deriving newtype (Bounded, Enum, Eq)
 
 -- | Implemented via 'PacketSizeUnspecified'.
 --
@@ -69,14 +77,9 @@ word32ToPacketSize = coerce
 
 -- SessionExpiryInterval -------------------------------------------------------
 
--- | The Session Expiry Interval in seconds (v5 §3.1.2.11.2). '
--- 'SessionEndsOnClose' (0) ends the Session when the Network Connection closes,
--- and 'SessionNeverExpires' (0xFFFFFFFF) means the Session does not expire.
--- Absence is not a value of this type; a field that can be absent is a
--- @'Maybe' 'SessionExpiryInterval'@.
 newtype SessionExpiryInterval = SessionExpiryInterval
   { getSessionExpiryInterval :: Word32 }
-  deriving newtype (Bounded, Eq, Ord)
+  deriving newtype (Bounded, Enum, Eq, Ord)
 
 -- | @since 1.0.0
 instance Show SessionExpiryInterval where
@@ -84,11 +87,9 @@ instance Show SessionExpiryInterval where
   show SessionNeverExpires = "SessionNeverExpires"
   show (SessionExpiryInterval n) = showString "SessionExpiryInterval " (show n)
 
--- | The Session ends when the Network Connection closes (0 seconds).
 pattern SessionEndsOnClose :: SessionExpiryInterval
 pattern SessionEndsOnClose = SessionExpiryInterval { getSessionExpiryInterval = 0 }
 
--- | The Session does not expire (0xFFFFFFFF seconds).
 pattern SessionNeverExpires :: SessionExpiryInterval
 pattern SessionNeverExpires = SessionExpiryInterval { getSessionExpiryInterval = 0xFFFFFFFF }
 
@@ -96,12 +97,9 @@ pattern SessionNeverExpires = SessionExpiryInterval { getSessionExpiryInterval =
 
 -- KeepAlive -------------------------------------------------------------------
 
--- | A Keep Alive time in seconds (v5 §3.1.2.10). 'KeepAliveDisabled' (0) turns
--- the Keep Alive mechanism off. Absence is not a value of this type; a field
--- that can be absent is a @'Maybe' 'KeepAlive'@.
 newtype KeepAlive = KeepAlive
   { getKeepAlive :: Word16 }
-  deriving newtype (Bounded, Eq, Ord)
+  deriving newtype (Bounded, Enum, Eq, Ord)
 
 -- | Implemented via 'KeepAliveDisabled'.
 --
@@ -114,7 +112,6 @@ instance Show KeepAlive where
   show KeepAliveDisabled = "KeepAliveDisabled"
   show (KeepAlive n) = showString "KeepAlive " (show n)
 
--- | The Keep Alive mechanism is turned off. A synonym for @('KeepAlive' 0)@.
 pattern KeepAliveDisabled :: KeepAlive
 pattern KeepAliveDisabled = KeepAlive { getKeepAlive = 0 }
 
@@ -122,17 +119,14 @@ pattern KeepAliveDisabled = KeepAlive { getKeepAlive = 0 }
 
 -- MessageExpiryInterval -------------------------------------------------------
 
--- | The Message Expiry Interval in seconds (v5 §3.3.2.3.3).
--- 'NoMessageExpiryInterval' means the Application Message does not expire.
 newtype MessageExpiryInterval = MessageExpiryInterval
   { getMessageExpiryInterval :: Maybe Word32 }
   deriving newtype (Eq)
 
--- | @since 1.0.0
-instance Ord MessageExpiryInterval where
-  compare NoMessageExpiryInterval (MessageExpiryInterval (Just _)) = GT
-  compare (MessageExpiryInterval (Just _)) NoMessageExpiryInterval = LT
-  compare (MessageExpiryInterval a) (MessageExpiryInterval b) = compare a b
+instance Bounded MessageExpiryInterval where
+  minBound = MessageExpiryInterval { getMessageExpiryInterval = Just 0 }
+
+  maxBound = NoMessageExpiryInterval
 
 -- | Implemented via 'NoMessageExpiryInterval'.
 --
@@ -141,23 +135,31 @@ instance Default MessageExpiryInterval where
   def = NoMessageExpiryInterval
 
 -- | @since 1.0.0
+instance Ord MessageExpiryInterval where
+  compare NoMessageExpiryInterval (MessageExpiryInterval (Just _)) = GT
+  compare (MessageExpiryInterval (Just _)) NoMessageExpiryInterval = LT
+  compare (MessageExpiryInterval a) (MessageExpiryInterval b) = compare a b
+
+-- | @since 1.0.0
 instance Show MessageExpiryInterval where
   show NoMessageExpiryInterval = "NoMessageExpiryInterval"
   show (MessageExpiryInterval n) = showString "MessageExpiryInterval " (show n)
 
--- | The Application Message does not expire.
 pattern NoMessageExpiryInterval :: MessageExpiryInterval
 pattern NoMessageExpiryInterval = MessageExpiryInterval { getMessageExpiryInterval = Nothing }
 
 {-# COMPLETE NoMessageExpiryInterval, MessageExpiryInterval #-}
 
--- TopicAlias ------------------------------------------------------------------
+-- MessageExpiryInterval - Basic Operations ------------------------------------
 
--- | A Topic Alias (v5 §3.3.2.3.4), a Two Byte Integer. 'NoTopicAlias' (0) means
--- the PUBLISH uses no alias. A sender MUST NOT send 0 [MQTT-3.3.2-8].
+integralToMessageExpiryInterval :: (Bits a, Integral a) => a -> MessageExpiryInterval
+integralToMessageExpiryInterval = MessageExpiryInterval . toIntegralSized
+
+-- TopicAlias------------------------------------------------------------------
+
 newtype TopicAlias = TopicAlias
   { getTopicAlias :: Word16 }
-  deriving newtype (Eq, Ord)
+  deriving newtype (Bounded, Enum, Eq, Ord)
 
 -- | Implemented via 'NoTopicAlias'.
 --
@@ -178,43 +180,70 @@ pattern NoTopicAlias = TopicAlias { getTopicAlias = 0 }
 
 -- ReceiveMaximum --------------------------------------------------------------
 
--- | A Receive Maximum (v5 §3.1.2.11.3, §3.2.2.3.3), a Two Byte Integer that is
--- never 0. Absence means 65,535, which is the 'Default'.
 newtype ReceiveMaximum = ReceiveMaximum
   { getReceiveMaximum :: Word16 }
   deriving newtype (Eq, Ord)
 
--- | Implemented via @'ReceiveMaximum' 65535@.
+-- | @since 1.0.0
+instance Bounded ReceiveMaximum where
+  minBound = ReceiveMaximum { getReceiveMaximum = 1 }
+
+  maxBound = ReceiveMaximum { getReceiveMaximum = 65_535 }
+
+-- | Implemented via 'maxBound'.
 --
 -- @since 1.0.0
 instance Default ReceiveMaximum where
-  def = ReceiveMaximum 65_535
+  def = ReceiveMaximum { getReceiveMaximum = 65_535 }
+
+-- | @since 1.0.0
+instance Enum ReceiveMaximum where
+  fromEnum = fromIntegral . getReceiveMaximum
+
+  toEnum = fromMaybe (error "toEnum: not a 'ReceiveMaximum'") . integralToReceiveMaximum
+
 
 -- | @since 1.0.0
 instance Show ReceiveMaximum where
   show (ReceiveMaximum n) = showString "ReceiveMaximum " (show n)
 
--- | Construct a 'ReceiveMaximum' from the given 'Word16', or fail with 'empty'
--- when it is 0.
+-- ReceiveMaximum - Basic Operations -------------------------------------------
+
+integralToReceiveMaximum :: (Alternative m, Bits a, Integral a) => a -> m ReceiveMaximum
+integralToReceiveMaximum = maybe empty mkReceiveMaximum . toIntegralSized
+
 mkReceiveMaximum :: Alternative m => Word16 -> m ReceiveMaximum
 mkReceiveMaximum 0 = empty
 mkReceiveMaximum n = pure ReceiveMaximum { getReceiveMaximum = n }
 
 -- SubscriptionIdentifier ------------------------------------------------------
 
--- | A Subscription Identifier (v5 §3.3.2.3.8), a Variable Byte Integer from 1
--- to 268,435,455. Absence is the empty list of Subscription Identifiers.
 newtype SubscriptionIdentifier = SubscriptionIdentifier
   { getSubscriptionIdentifier :: Word32 }
   deriving newtype (Eq, Ord)
 
 -- | @since 1.0.0
+instance Bounded SubscriptionIdentifier where
+  minBound = SubscriptionIdentifier { getSubscriptionIdentifier = 1 }
+
+  maxBound = SubscriptionIdentifier { getSubscriptionIdentifier = 268_435_455 }
+
+-- | @since 1.0.0
+instance Enum SubscriptionIdentifier where
+  fromEnum = fromIntegral . getSubscriptionIdentifier
+
+  toEnum = fromMaybe (error "toEnum: not a 'SubscriptionIdentifier'") . integralToSubscriptionIdentifier
+
+-- | @since 1.0.0
 instance Show SubscriptionIdentifier where
   show (SubscriptionIdentifier n) = showString "SubscriptionIdentifier " (show n)
 
--- | Construct a 'SubscriptionIdentifier' from the given 'Word32', or 'empty'
--- when it is 0 or above 268,435,455.
+-- SubscriptionIdentifier - Basic Operations -----------------------------------
+
+integralToSubscriptionIdentifier :: (Alternative m, Bits a, Integral a) => a -> m SubscriptionIdentifier
+integralToSubscriptionIdentifier = maybe empty mkSubscriptionIdentifier . toIntegralSized
+
 mkSubscriptionIdentifier :: Alternative m => Word32 -> m SubscriptionIdentifier
 mkSubscriptionIdentifier n
-  | n <= 0 || 268_435_455 < n = empty
+  | getSubscriptionIdentifier maxBound < n || n < getSubscriptionIdentifier minBound = empty
   | otherwise = pure SubscriptionIdentifier { getSubscriptionIdentifier = n }

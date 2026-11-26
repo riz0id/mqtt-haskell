@@ -1,0 +1,44 @@
+module Network.MQTT.Packet.Subscribe
+  ( -- * Subscribe
+    Subscribe (..),
+    -- * SubscribeProperties
+    SubscribeProperties (..)
+  )
+where
+
+import Data.List.NonEmpty (NonEmpty)
+import Data.Text (Text)
+
+import Network.MQTT.PacketId (PacketId)
+import Network.MQTT.Property (SubscriptionIdentifier)
+import Network.MQTT.Subscription (Subscription)
+
+-- Subscribe -------------------------------------------------------------------
+
+-- | SUBSCRIBE (v3 §3.8; v5 §3.8).
+data Subscribe = Subscribe
+  { subscribePacketId :: PacketId
+    -- ^ identifier echoed in SUBACK
+  , subscribeProperties :: SubscribeProperties
+    -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
+  , subscribeSubscriptions :: NonEmpty Subscription
+    -- ^ at least one filter with its options
+  }
+  deriving stock (Eq, Show)
+
+-- SubscribeProperties ---------------------------------------------------------
+
+-- | The properties allowed in a SUBSCRIBE packet (v5 §3.8.2.1, Table 2-4).
+-- MQTT 3.1.1 has no SUBSCRIBE properties (v3 §3.8.2).
+data SubscribeProperties = SubscribeProperties
+  { propSubscriptionIdentifier :: Maybe SubscriptionIdentifier
+    -- ^ 0x0B, Variable Byte Integer; 1 to 268,435,455. At most one, so a
+    -- repeated Subscription Identifier is a Protocol Error (v5 §3.8.2.1.2).
+    --
+    -- Default: 'Nothing'.
+  , propUserProperties :: [(Text, Text)]
+    -- ^ 0x26, UTF-8 string pair; repeatable
+    --
+    -- Default: the empty list, @[]@.
+  }
+  deriving stock (Eq, Show)
