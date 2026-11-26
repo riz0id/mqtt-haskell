@@ -71,7 +71,6 @@ packetSizeToWord32 :: Alternative m => PacketSize -> m Word32
 packetSizeToWord32 (PacketSize 0) = empty
 packetSizeToWord32 (PacketSize n) = pure n
 
--- | Construct a 'PacketSize' from the given 'Word32'.
 word32ToPacketSize :: Word32 -> PacketSize
 word32ToPacketSize = coerce
 
@@ -172,7 +171,6 @@ instance Show TopicAlias where
   show NoTopicAlias = "NoTopicAlias"
   show (TopicAlias n) = showString "TopicAlias " (show n)
 
--- | No Topic Alias is used.
 pattern NoTopicAlias :: TopicAlias
 pattern NoTopicAlias = TopicAlias { getTopicAlias = 0 }
 
