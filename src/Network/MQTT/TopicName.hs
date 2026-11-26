@@ -1,6 +1,7 @@
 module Network.MQTT.TopicName
   ( -- * TopicName
     TopicName (..),
+    -- ** Basic Operations
     mkTopicName,
     -- * TopicNameError
     TopicNameError (..)
@@ -18,6 +19,8 @@ import Data.Text.Encoding qualified as Text
 newtype TopicName = TopicName
   { getTopicName :: Text }
   deriving stock (Eq, Ord, Show)
+
+-- TopicName - Basic Operations ------------------------------------------------
 
 -- | Validate a topic name. It must be non-empty, contain no U+0000 and no
 -- wildcard character, and encode to at most 65,535 bytes of UTF-8 (v3 §4.7.3;

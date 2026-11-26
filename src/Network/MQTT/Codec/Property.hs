@@ -133,25 +133,16 @@ encodeProperties ctx p
       v <- value
       Just (ByteString.cons ident v)
 
--- | The value rules of 'propertyStep', checked when a property set is encoded:
--- the Protocol Error values (v5 §3.1.2.11.3, §3.1.2.11.4, §3.3.2.3.4,
--- §3.1.2.11.6, §3.1.2.11.7, §3.2.2.3.4, §3.2.2.3.5, §3.2.2.3.11 to §3.2.2.3.13)
--- and Payload Format Indicator above 1 (Malformed on decode). Subscription
--- Identifier values are checked when a SUBSCRIBE is built (see the engine).
+-- | The value rules of 'propertyStep' that a 'Bool' cannot already rule out,
+-- checked when a property set is encoded: the Protocol Error values (v5
+-- §3.1.2.11.3, §3.1.2.11.4, §3.3.2.3.4). Subscription Identifier values are
+-- checked when a SUBSCRIBE is built (see the engine).
 valuesAllowed :: Properties -> Bool
 valuesAllowed p =
   and
     [ propReceiveMaximum p /= Just 0
     , propMaximumPacketSize p /= Just 0
     , propTopicAlias p /= Just 0
-    , maybe True (<= 1) (propPayloadFormatIndicator p)
-    , maybe True (<= 1) (propRequestProblemInformation p)
-    , maybe True (<= 1) (propRequestResponseInformation p)
-    , maybe True (<= 1) (propMaximumQoS p)
-    , maybe True (<= 1) (propRetainAvailable p)
-    , maybe True (<= 1) (propWildcardSubscriptionAvailable p)
-    , maybe True (<= 1) (propSubscriptionIdentifierAvailable p)
-    , maybe True (<= 1) (propSharedSubscriptionAvailable p)
     ]
 
 -- | Decode a property set from the front of a buffer. 'Incomplete' while the
@@ -199,6 +190,9 @@ propertyList ctx = go emptyProperties
 malformed :: Text -> DecodeError
 malformed = DecodeError MalformedPacket
 
+protocolError :: Text -> DecodeError
+protocolError = DecodeError ProtocolError
+
 duplicate :: Text -> DecodeError
 duplicate name = DecodeError ProtocolError (name <> " included more than once")
 
@@ -235,29 +229,32 @@ requireTopicAlias dec = do
     then pure v
     else throwE (DecodeError TopicAliasInvalid "Topic Alias has an invalid value")
 
-requireMalformed :: Text -> (a -> Bool) -> Parser a -> Parser a
-requireMalformed name ok dec = do
-  v <- dec
-  if ok v
-    then pure v
-    else throwE (malformed (name <> " has an invalid value"))
+-- A Byte whose value is 0 or 1, read as a Bool. Any other value fails with the
+-- error its rule names: Protocol Error, or Malformed Packet for Payload Format
+-- Indicator (see 'propertyStep').
+parseFlag :: (Text -> DecodeError) -> Text -> Parser Bool
+parseFlag err name = do
+  v <- parseWord8
+  case v of
+    0 -> pure False
+    1 -> pure True
+    _ -> throwE (err (name <> " has an invalid value"))
 
 -- The step that decodes one property, by identifier (v5 §2.2.2.2, Table 2-4).
 -- Value rules, all Protocol Error: Receive Maximum 0 (v5 §3.1.2.11.3);
--- Maximum Packet Size 0 (§3.1.2.11.4, §3.2.2.3.6); Request Response
--- Information and Request Problem Information above 1 (§3.1.2.11.6,
--- §3.1.2.11.7); Maximum QoS above 1 (§3.2.2.3.4); Retain Available,
--- Wildcard Subscription Available, Subscription Identifier Available and
--- Shared Subscription Available above 1 (§3.2.2.3.5, §3.2.2.3.11 to
--- §3.2.2.3.13); Topic Alias 0 ([MQTT-3.3.2-8], §3.3.4 item 1);
--- Subscription Identifier 0 (§3.3.2.3.8, §3.8.2.1.2), or repeated in
--- SUBSCRIBE (§3.8.2.1.2).
--- Payload Format Indicator above 1 is Malformed Packet (coordinator decision;
--- the value is "either of" 0 or 1 in v5 §3.3.2.3.2 and §3.1.3.2.3, and §2.2.2.2
--- makes a value not of the specified type Malformed).
+-- Maximum Packet Size 0 (§3.1.2.11.4, §3.2.2.3.6); Topic Alias 0
+-- ([MQTT-3.3.2-8], §3.3.4 item 1); Subscription Identifier 0 (§3.3.2.3.8,
+-- §3.8.2.1.2), or repeated in SUBSCRIBE (§3.8.2.1.2). A Byte property other
+-- than 0 or 1 is Protocol Error: Request Response Information and Request
+-- Problem Information (§3.1.2.11.6, §3.1.2.11.7), Maximum QoS (§3.2.2.3.4),
+-- Retain Available, Wildcard Subscription Available, Subscription Identifier
+-- Available and Shared Subscription Available (§3.2.2.3.5, §3.2.2.3.11 to
+-- §3.2.2.3.13). Payload Format Indicator other than 0 or 1 is Malformed Packet
+-- (coordinator decision; the value is "either of" 0 or 1 in v5 §3.3.2.3.2 and
+-- §3.1.3.2.3, and §2.2.2.2 makes a value not of the specified type Malformed).
 propertyStep :: PropertyContext -> Int -> Maybe Step
 propertyStep ctx ident = case ident of
-  0x01 -> Just (once "Payload Format Indicator" propPayloadFormatIndicator (\v p -> p {propPayloadFormatIndicator = Just v}) (requireMalformed "Payload Format Indicator" (<= 1) parseWord8))
+  0x01 -> Just (once "Payload Format Indicator" propPayloadFormatIndicator (\v p -> p {propPayloadFormatIndicator = Just v}) (parseFlag malformed "Payload Format Indicator"))
   0x02 -> Just (once "Message Expiry Interval" propMessageExpiryInterval (\v p -> p {propMessageExpiryInterval = Just v}) parseWord32)
   0x03 -> Just (once "Content Type" propContentType (\v p -> p {propContentType = Just v}) parseString)
   0x08 -> Just (once "Response Topic" propResponseTopic (\v p -> p {propResponseTopic = Just v}) parseString)
@@ -271,24 +268,24 @@ propertyStep ctx ident = case ident of
   0x13 -> Just (once "Server Keep Alive" propServerKeepAlive (\v p -> p {propServerKeepAlive = Just v}) parseWord16)
   0x15 -> Just (once "Authentication Method" propAuthenticationMethod (\v p -> p {propAuthenticationMethod = Just v}) parseString)
   0x16 -> Just (once "Authentication Data" propAuthenticationData (\v p -> p {propAuthenticationData = Just v}) parseBinary)
-  0x17 -> Just (once "Request Problem Information" propRequestProblemInformation (\v p -> p {propRequestProblemInformation = Just v}) (require "Request Problem Information" (<= 1) parseWord8))
+  0x17 -> Just (once "Request Problem Information" propRequestProblemInformation (\v p -> p {propRequestProblemInformation = Just v}) (parseFlag protocolError "Request Problem Information"))
   0x18 -> Just (once "Will Delay Interval" propWillDelayInterval (\v p -> p {propWillDelayInterval = Just v}) parseWord32)
-  0x19 -> Just (once "Request Response Information" propRequestResponseInformation (\v p -> p {propRequestResponseInformation = Just v}) (require "Request Response Information" (<= 1) parseWord8))
+  0x19 -> Just (once "Request Response Information" propRequestResponseInformation (\v p -> p {propRequestResponseInformation = Just v}) (parseFlag protocolError "Request Response Information"))
   0x1A -> Just (once "Response Information" propResponseInformation (\v p -> p {propResponseInformation = Just v}) parseString)
   0x1C -> Just (once "Server Reference" propServerReference (\v p -> p {propServerReference = Just v}) parseString)
   0x1F -> Just (once "Reason String" propReasonString (\v p -> p {propReasonString = Just v}) parseString)
   0x21 -> Just (once "Receive Maximum" propReceiveMaximum (\v p -> p {propReceiveMaximum = Just v}) (require "Receive Maximum" (/= 0) parseWord16))
   0x22 -> Just (once "Topic Alias Maximum" propTopicAliasMaximum (\v p -> p {propTopicAliasMaximum = Just v}) parseWord16)
   0x23 -> Just (once "Topic Alias" propTopicAlias (\v p -> p {propTopicAlias = Just v}) (requireTopicAlias parseWord16))
-  0x24 -> Just (once "Maximum QoS" propMaximumQoS (\v p -> p {propMaximumQoS = Just v}) (require "Maximum QoS" (<= 1) parseWord8))
-  0x25 -> Just (once "Retain Available" propRetainAvailable (\v p -> p {propRetainAvailable = Just v}) (require "Retain Available" (<= 1) parseWord8))
+  0x24 -> Just (once "Maximum QoS" propMaximumQoS (\v p -> p {propMaximumQoS = Just v}) (parseFlag protocolError "Maximum QoS"))
+  0x25 -> Just (once "Retain Available" propRetainAvailable (\v p -> p {propRetainAvailable = Just v}) (parseFlag protocolError "Retain Available"))
   0x26 -> Just $ \p -> do
     kv <- parseStringPair
     pure (p {propUserProperties = kv : propUserProperties p})
   0x27 -> Just (once "Maximum Packet Size" propMaximumPacketSize (\v p -> p {propMaximumPacketSize = Just v}) (require "Maximum Packet Size" (/= 0) parseWord32))
-  0x28 -> Just (once "Wildcard Subscription Available" propWildcardSubscriptionAvailable (\v p -> p {propWildcardSubscriptionAvailable = Just v}) (require "Wildcard Subscription Available" (<= 1) parseWord8))
-  0x29 -> Just (once "Subscription Identifier Available" propSubscriptionIdentifierAvailable (\v p -> p {propSubscriptionIdentifierAvailable = Just v}) (require "Subscription Identifier Available" (<= 1) parseWord8))
-  0x2A -> Just (once "Shared Subscription Available" propSharedSubscriptionAvailable (\v p -> p {propSharedSubscriptionAvailable = Just v}) (require "Shared Subscription Available" (<= 1) parseWord8))
+  0x28 -> Just (once "Wildcard Subscription Available" propWildcardSubscriptionAvailable (\v p -> p {propWildcardSubscriptionAvailable = Just v}) (parseFlag protocolError "Wildcard Subscription Available"))
+  0x29 -> Just (once "Subscription Identifier Available" propSubscriptionIdentifierAvailable (\v p -> p {propSubscriptionIdentifierAvailable = Just v}) (parseFlag protocolError "Subscription Identifier Available"))
+  0x2A -> Just (once "Shared Subscription Available" propSharedSubscriptionAvailable (\v p -> p {propSharedSubscriptionAvailable = Just v}) (parseFlag protocolError "Shared Subscription Available"))
   _ -> Nothing
 
 -- Which contexts may carry an identifier (v5 §2.2.2.2, Table 2-4).
@@ -329,7 +326,7 @@ allowed ctx ident = ctx `elem` contexts
 presentProperties :: Properties -> [(Word8, Maybe ByteString)]
 presentProperties p =
   concat
-    [ opt 0x01 byte (propPayloadFormatIndicator p),
+    [ opt 0x01 flag (propPayloadFormatIndicator p),
       opt 0x02 word32 (propMessageExpiryInterval p),
       opt 0x03 encodeString (propContentType p),
       opt 0x08 encodeString (propResponseTopic p),
@@ -340,26 +337,27 @@ presentProperties p =
       opt 0x13 word16 (propServerKeepAlive p),
       opt 0x15 encodeString (propAuthenticationMethod p),
       opt 0x16 encodeBinary (propAuthenticationData p),
-      opt 0x17 byte (propRequestProblemInformation p),
+      opt 0x17 flag (propRequestProblemInformation p),
       opt 0x18 word32 (propWillDelayInterval p),
-      opt 0x19 byte (propRequestResponseInformation p),
+      opt 0x19 flag (propRequestResponseInformation p),
       opt 0x1A encodeString (propResponseInformation p),
       opt 0x1C encodeString (propServerReference p),
       opt 0x1F encodeString (propReasonString p),
       opt 0x21 word16 (propReceiveMaximum p),
       opt 0x22 word16 (propTopicAliasMaximum p),
       opt 0x23 word16 (propTopicAlias p),
-      opt 0x24 byte (propMaximumQoS p),
-      opt 0x25 byte (propRetainAvailable p),
+      opt 0x24 flag (propMaximumQoS p),
+      opt 0x25 flag (propRetainAvailable p),
       [(0x26, encodeStringPair kv) | kv <- propUserProperties p],
       opt 0x27 word32 (propMaximumPacketSize p),
-      opt 0x28 byte (propWildcardSubscriptionAvailable p),
-      opt 0x29 byte (propSubscriptionIdentifierAvailable p),
-      opt 0x2A byte (propSharedSubscriptionAvailable p)
+      opt 0x28 flag (propWildcardSubscriptionAvailable p),
+      opt 0x29 flag (propSubscriptionIdentifierAvailable p),
+      opt 0x2A flag (propSharedSubscriptionAvailable p)
     ]
   where
     opt ident enc = maybe [] (\v -> [(ident, enc v)])
-    byte = Just . ByteString.singleton
+    flag :: Bool -> Maybe ByteString
+    flag b = Just (ByteString.singleton (if b then 1 else 0))
     word16 :: Word16 -> Maybe ByteString
     word16 v = Just (ByteString.pack [fromIntegral (v `shiftR` 8), fromIntegral v])
     word32 :: Word32 -> Maybe ByteString

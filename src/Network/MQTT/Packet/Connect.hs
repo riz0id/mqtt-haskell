@@ -1,16 +1,22 @@
+{-# LANGUAGE DuplicateRecordFields #-}
+
 module Network.MQTT.Packet.Connect
   ( -- * Connect
-    Connect (..)
+    Connect (..),
+    -- * ConnectProperties
+    ConnectProperties (..),
+    -- * WillProperties
+    WillProperties (..)
   )
 where
 
 import Data.ByteString (ByteString)
 import Data.Text (Text)
-import Data.Word (Word16)
+import Data.Word (Word16, Word32)
 
 import Network.MQTT.ClientId (ClientId)
 import Network.MQTT.Message (Message)
-import Network.MQTT.Property (Properties)
+import Network.MQTT.Property (KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval)
 import Network.MQTT.ProtocolVersion (ProtocolVersion)
 
 -- Connect ---------------------------------------------------------------------
@@ -21,17 +27,89 @@ data Connect = Connect
     -- ^ protocol version the packet is encoded for
   , connectCleanStart :: Bool
     -- ^ MQTT 3.1.1 calls this CleanSession
-  , connectKeepAlive :: Word16
+  , connectKeepAlive :: KeepAlive
     -- ^ seconds; 0 disables keep-alive
   , connectClientId :: ClientId
     -- ^ client identifier; may be empty in MQTT 5.0
-  , connectWill :: Maybe Message
+  , connectWill :: Maybe (Message WillProperties)
     -- ^ Will message, published by the server if the connection ends abnormally
   , connectUserName :: Maybe Text
     -- ^ user name, if the client supplies one
   , connectPassword :: Maybe ByteString
     -- ^ password, if the client supplies one
-  , connectProperties :: Properties
+  , connectProperties :: ConnectProperties
     -- ^ MQTT 5.0 properties; must be empty for MQTT 3.1.1
+  }
+  deriving stock (Eq, Show)
+
+-- ConnectProperties -----------------------------------------------------------
+
+-- | The properties allowed in a CONNECT packet (v5 §3.1.2.11, Table 2-4).
+data ConnectProperties = ConnectProperties
+  { propSessionExpiryInterval :: SessionExpiryInterval
+    -- ^ 0x11, Four Byte Integer
+    --
+    -- Default: 0.
+  , propAuthenticationMethod :: Text
+    -- ^ 0x15, UTF-8 string
+  , propAuthenticationData :: ByteString
+    -- ^ 0x16, Binary Data. An empty @propAuthenticationData@ (i.e. the bytes
+    -- @16 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
+    -- of 'propAuthenticationData'.
+    --
+    -- Default: @ByteString.empty@.
+  , propRequestProblemInformation :: Bool
+    -- ^ 0x17, Byte
+    --
+    -- Default: 'True'.
+  , propRequestResponseInformation :: Bool
+    -- ^ 0x19, Byte
+    --
+    -- Default: 'False'.
+  , propReceiveMaximum :: ReceiveMaximum
+    -- ^ 0x21, Two Byte Integer
+    --
+    -- Default: @65_535@.
+  , propTopicAliasMaximum :: Word16
+    -- ^ 0x22, Two Byte Integer
+    --
+    -- Default: @(0 :: 'Word16')@, so no Topic Aliases.
+  , propUserProperties :: [(Text, Text)]
+    -- ^ 0x26, UTF-8 string pair; repeatable
+    --
+    -- Default: the empty list, @[]@.
+  , propMaximumPacketSize :: PacketSize
+    -- ^ 0x27, Four Byte Integer
+    --
+    -- Default: @PacketSizeUnspecified@, no limit beyond the protocol's own.
+  }
+  deriving stock (Eq, Show)
+
+-- WillProperties --------------------------------------------------------------
+
+-- | The Will Properties of a CONNECT packet (v5 §3.1.3.2, Table 2-4).
+data WillProperties = WillProperties
+  { propPayloadFormatIndicator :: Bool
+    -- ^ 0x01, Byte; True means UTF-8
+    --
+    -- Default: False, unspecified bytes.
+  , propMessageExpiryInterval :: MessageExpiryInterval
+    -- ^ 0x02, Four Byte Integer. The lifetime of the Will Message in seconds
+    -- (v5 §3.1.3.2.4), sent as the Message Expiry Interval when the server
+    -- publishes the Will Message.
+  , propContentType :: Maybe Text
+    -- ^ 0x03, UTF-8 string
+  , propResponseTopic :: Maybe Text
+    -- ^ 0x08, UTF-8 string
+  , propCorrelationData :: Maybe ByteString
+    -- ^ 0x09, Binary Data
+  , propWillDelayInterval :: Word32
+    -- ^ 0x18, Four Byte Integer
+    --
+    -- Default: 0.
+  , propUserProperties :: [(Text, Text)]
+    -- ^ 0x26, UTF-8 string pair; repeatable
+    --
+    -- Default: the empty list, @[]@.
   }
   deriving stock (Eq, Show)

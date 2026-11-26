@@ -6,8 +6,10 @@ where
 
 -- ProtocolVersion -------------------------------------------------------------
 
--- | Protocol version, chosen when connecting.
+-- | The MQTT protocol version.
 data ProtocolVersion
   = MQTT311
+    -- ^ MQTT protocol 3.1.1
   | MQTT50
-  deriving stock (Eq, Ord, Show, Enum, Bounded)
+    -- ^ MQTT protocol 5.0
+  deriving stock (Bounded, Enum, Eq, Ord, Show)

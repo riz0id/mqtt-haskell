@@ -120,12 +120,9 @@ tests =
         (publish ((msg "t" "" AtMostOnce False) {messageProperties = noProps {propSessionExpiryInterval = Just 1}}))
         (InvalidProperties "PUBLISH Properties"),
       -- A property value the decoder would refuse is not encoded either (v5
-      -- §3.1.2.11.3, §3.1.2.11.7).
+      -- §3.1.2.11.3).
       rejects "5.0 CONNECT with Receive Maximum 0" MQTT50
         (ConnectPacket ((connectWith MQTT50) {connectProperties = noProps {propReceiveMaximum = Just 0}}))
-        (InvalidProperties "CONNECT Properties"),
-      rejects "5.0 CONNECT with Request Problem Information 2" MQTT50
-        (ConnectPacket ((connectWith MQTT50) {connectProperties = noProps {propRequestProblemInformation = Just 2}}))
         (InvalidProperties "CONNECT Properties"),
       -- Packet identifiers (v3 [MQTT-2.3.1-1]; v5 [MQTT-2.2.1-3]).
       rejects "packet identifier 0" MQTT311
@@ -183,13 +180,13 @@ tests =
       -- Payload Format Indicator 1 needs a UTF-8 payload (v5 §3.3.2.3.2,
       -- §3.1.3.2.3).
       rejects "PUBLISH Payload Format Indicator 1 with a payload that is not UTF-8" MQTT50
-        (publish ((msg "t" (ByteString.pack [0x61, 0xFF]) AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just 1}}))
+        (publish ((msg "t" (ByteString.pack [0x61, 0xFF]) AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just True}}))
         (PayloadNotUtf8 "Payload"),
       rejects "Will Payload Format Indicator 1 with a payload that is not UTF-8" MQTT50
-        (ConnectPacket (connectWith MQTT50) {connectWill = Just ((msg "w" (ByteString.pack [0xC0, 0x80]) AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just 1}})})
+        (ConnectPacket (connectWith MQTT50) {connectWill = Just ((msg "w" (ByteString.pack [0xC0, 0x80]) AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just True}})})
         (PayloadNotUtf8 "Will Payload"),
       accepts "PUBLISH Payload Format Indicator 1 with a UTF-8 payload" MQTT50
-        (publish ((msg "t" "caf\195\169" AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just 1}})),
+        (publish ((msg "t" "caf\195\169" AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just True}})),
       accepts "PUBLISH Payload Format Indicator 0 with a payload that is not UTF-8" MQTT50
-        (publish ((msg "t" (ByteString.pack [0xFF]) AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just 0}}))
+        (publish ((msg "t" (ByteString.pack [0xFF]) AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just False}}))
     ]

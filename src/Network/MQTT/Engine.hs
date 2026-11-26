@@ -19,6 +19,7 @@
 module Network.MQTT.Engine
   ( -- * Engine
     Engine (..),
+    -- ** Basic Operations
     newEngine,
     step,
     -- * AuthExchange
@@ -31,6 +32,7 @@ module Network.MQTT.Engine
     Negotiated (..),
     -- * Session
     SavedFlow (..),
+    -- ** Basic Operations
     savedFlows,
     restoredEngine,
     sessionOutlives,
@@ -56,7 +58,7 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Text
-import Data.Word (Word16, Word32, Word64, Word8)
+import Data.Word (Word16, Word32, Word64)
 
 import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeError (..), ErrorClass (..), encodePacket)
@@ -78,7 +80,7 @@ import Network.MQTT.Packet
   )
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAckResult (ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (Publish (..))
@@ -191,6 +193,8 @@ data Engine = Engine
     -- for the exchange meanwhile
   }
   deriving stock (Eq, Show)
+
+-- Engine - Basic Operations ---------------------------------------------------
 
 -- | A fresh engine for the given protocol version: 'Idle', with no session
 -- state. The 'Config' is not consulted yet; it is taken so that later work
@@ -352,7 +356,7 @@ startConnect requestId connect engine =
             , negotiatedReceiveQuota =
                 fromMaybe defaultReceiveMaximum (propReceiveMaximum properties)
             , negotiatedAuthMethod = propAuthenticationMethod properties
-            , negotiatedProblemInfoOff = propRequestProblemInformation properties == Just 0
+            , negotiatedProblemInfoOff = propRequestProblemInformation properties == Just False
             }
       , engineQuota = defaultReceiveMaximum
       , engineQuotaHeld = Set.empty
@@ -662,35 +666,24 @@ receiveConnAck connAck engine
         , negotiatedServerReceiveMax = serverReceiveMax
         }
 
-    -- 'connAckPropertyError' has ruled out values other than 0 and 1.
-    maximumQoS :: Word8 -> QoS
-    maximumQoS 0 = AtMostOnce
-    maximumQoS _ = AtLeastOnce
+    -- The decoder has ruled out values other than 0 and 1, so a Bool is the
+    -- whole range.
+    maximumQoS :: Bool -> QoS
+    maximumQoS False = AtMostOnce
+    maximumQoS True = AtLeastOnce
 
-    available :: Maybe Word8 -> Bool
-    available = (/= Just 0)
+    available :: Maybe Bool -> Bool
+    available = (/= Just False)
 
 -- | The first CONNACK property whose value the specification makes a Protocol
--- Error, described: Receive Maximum 0 (v5 §3.2.2.3.3), Maximum QoS other than
--- 0 or 1 (v5 §3.2.2.3.4), Maximum Packet Size 0 (v5 §3.2.2.3.6), and Retain
--- Available or a subscription availability flag other than 0 or 1 (v5
--- §3.2.2.3.5, §3.2.2.3.11 to §3.2.2.3.13).
+-- Error, described: Receive Maximum 0 (v5 §3.2.2.3.3) and Maximum Packet Size
+-- 0 (v5 §3.2.2.3.6). The Byte properties are Bools, and the decoder has
+-- already refused any value other than 0 or 1.
 connAckPropertyError :: Properties -> Maybe Text
 connAckPropertyError properties
   | propReceiveMaximum properties == Just 0 = Just "Receive Maximum 0 in CONNACK"
-  | notFlag (propMaximumQoS properties) = Just "Maximum QoS other than 0 or 1 in CONNACK"
   | propMaximumPacketSize properties == Just 0 = Just "Maximum Packet Size 0 in CONNACK"
-  | notFlag (propRetainAvailable properties) = Just "Retain Available other than 0 or 1 in CONNACK"
-  | notFlag (propWildcardSubscriptionAvailable properties) =
-      Just "Wildcard Subscription Available other than 0 or 1 in CONNACK"
-  | notFlag (propSharedSubscriptionAvailable properties) =
-      Just "Shared Subscription Available other than 0 or 1 in CONNACK"
-  | notFlag (propSubscriptionIdentifierAvailable properties) =
-      Just "Subscription Identifier Available other than 0 or 1 in CONNACK"
   | otherwise = Nothing
-  where
-    notFlag :: Maybe Word8 -> Bool
-    notFlag = maybe False (> 1)
 
 -- | Whether a CONNACK result accepts the connection: return code 0 in 3.1.1
 -- (v3 §3.2.2.3), reason code 0x00, Success, in 5.0, the only Connect Reason
@@ -1483,7 +1476,7 @@ receivePublish :: Config -> Publish -> Engine -> (Engine, [Output])
 receivePublish config publish engine
   | configCheckPayloadFormat config
   , engineVersion engine == MQTT50
-  , propPayloadFormatIndicator (messageProperties message) == Just 1
+  , propPayloadFormatIndicator (messageProperties message) == Just True
   , Left _ <- Text.decodeUtf8' (getPayload (messagePayload message)) =
       closeProtocolError
         reasonPayloadFormatInvalid
@@ -2220,6 +2213,8 @@ data SavedFlow
   = SavedPublish Bool PacketId Publish
   | SavedRelease PacketId
   deriving stock (Eq, Show)
+
+-- SavedFlow - Basic Operations ------------------------------------------------
 
 -- | The outbound messages of the session in send order, as they are saved.
 -- A PUBRELs' order is the PUBREC arrival order (see 'receivePubRec'). A

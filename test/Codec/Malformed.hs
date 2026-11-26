@@ -157,7 +157,18 @@ tests =
             failsWith "User Property name not UTF-8 [MQTT-1.5.7-1]" MQTT50 MalformedPacket
               ([0x30, 0x0C, 0x00, 0x01] ++ str "a" ++ [0x08, 0x26, 0x00, 0x02, 0xC3, 0x28, 0x00, 0x01] ++ str "v"),
             failsWith "User Property value not UTF-8 [MQTT-1.5.7-1]" MQTT50 MalformedPacket
-              ([0x30, 0x0C, 0x00, 0x01] ++ str "a" ++ [0x08, 0x26, 0x00, 0x01] ++ str "k" ++ [0x00, 0x02, 0xC3, 0x28])
+              ([0x30, 0x0C, 0x00, 0x01] ++ str "a" ++ [0x08, 0x26, 0x00, 0x01] ++ str "k" ++ [0x00, 0x02, 0xC3, 0x28]),
+            -- A Byte property other than 0 or 1 is Protocol Error (v5 §3.2.2.3.4,
+            -- §3.2.2.3.5, §3.1.2.11.7); Payload Format Indicator other than 0 or 1
+            -- is Malformed Packet (v5 §2.2.2.2).
+            failsWith "CONNACK Maximum QoS 2 (5.0)" MQTT50 ProtocolError
+              [0x20, 0x05, 0x00, 0x00, 0x02, 0x24, 0x02],
+            failsWith "CONNACK Retain Available 2 (5.0)" MQTT50 ProtocolError
+              [0x20, 0x05, 0x00, 0x00, 0x02, 0x25, 0x02],
+            failsWith "CONNECT Request Problem Information 2 (5.0)" MQTT50 ProtocolError
+              (frame 0x10 ([0x00, 0x04] ++ str "MQTT" ++ [0x05, 0x02, 0x00, 0x3C, 0x02, 0x17, 0x02, 0x00, 0x01] ++ str "a")),
+            failsWith "PUBLISH Payload Format Indicator 2 (5.0)" MQTT50 MalformedPacket
+              ([0x30, 0x06, 0x00, 0x01] ++ str "a" ++ [0x02, 0x01, 0x02])
           ]
         ]
     )

@@ -309,7 +309,7 @@ requestResponseInfo =
       guarded
         (options transport)
           { optionsVersion = MQTT50
-          , optionsProperties = emptyProperties {propRequestResponseInformation = Just 1}
+          , optionsProperties = emptyProperties {propRequestResponseInformation = Just True}
           }
     connected <-
       case result of
@@ -319,7 +319,7 @@ requestResponseInfo =
     let requested = [propRequestResponseInformation (connectProperties c) | ConnectPacket c <- sent]
     pure $
       counterexample ("connected=" ++ show connected ++ ", requested: " ++ show requested) $
-        property (connected && requested == [Just 1])
+        property (connected && requested == [Just True])
 
 -- | A 5.0 refusal with reason 0x9D, Server moved, is reported as
 -- 'ConnectRefused' with the whole CONNACK, so the Server Reference reaches the

@@ -91,7 +91,7 @@ import Network.MQTT.Packet
   )
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAckResult (ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (Publish (..))

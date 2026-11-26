@@ -37,7 +37,7 @@ import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Ack (..), Packet (..), SubAck (..), Subscribe (..), UnsubAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAckResult (ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (Publish (..))
@@ -98,8 +98,6 @@ tests =
         , testProperty "the server's limits are taken from CONNACK (v5 §3.2.2.3)" serverLimits
         , testProperty "Server Keep Alive overrides ours ([MQTT-3.1.2-21], [MQTT-3.2.2-21])" serverKeepAlive
         , testProperty "CONNACK Receive Maximum 0 closes as a Protocol Error (v5 §3.2.2.3.3)" (badConnAck receiveMaxZero)
-        , testProperty "CONNACK Maximum QoS 2 closes as a Protocol Error (v5 §3.2.2.3.4)" (badConnAck maxQoSTwo)
-        , testProperty "CONNACK Retain Available 2 closes as a Protocol Error (v5 §3.2.2.3.5)" (badConnAck retainTwo)
         , testProperty "Session Present 1 after Clean Start, with session state, closes with DISCONNECT 0x82 ([MQTT-3.2.2-2])" sessionPresent50
         , testProperty "Clean Start 1 discards the session when sent, even if refused; Session Present 1 then resends nothing ([MQTT-3.1.2-4])" cleanStartDiscards
         , testProperty "QoS above Maximum QoS fails locally, nothing sent ([MQTT-3.2.2-11])" maxQoSRefused
@@ -626,11 +624,11 @@ serverLimits =
             { propReceiveMaximum = Just 10
             , propMaximumPacketSize = Just 2048
             , propTopicAliasMaximum = Just 8
-            , propMaximumQoS = Just 1
-            , propRetainAvailable = Just 0
-            , propWildcardSubscriptionAvailable = Just 0
-            , propSharedSubscriptionAvailable = Just 0
-            , propSubscriptionIdentifierAvailable = Just 0
+            , propMaximumQoS = Just True
+            , propRetainAvailable = Just False
+            , propWildcardSubscriptionAvailable = Just False
+            , propSharedSubscriptionAvailable = Just False
+            , propSubscriptionIdentifierAvailable = Just False
             }
         engine = snd (runVersion MQTT50 (connected50 properties))
         negotiated = engineNegotiated engine
@@ -658,10 +656,8 @@ serverKeepAlive =
             (engineNegotiated (snd (runVersion MQTT50 [connect50 60 emptyProperties, connAck50 0x00 props])))
      in (keepAlive emptyProperties {propServerKeepAlive = Just 5}, keepAlive emptyProperties) === (5, 60)
 
-receiveMaxZero, maxQoSTwo, retainTwo :: Properties
+receiveMaxZero :: Properties
 receiveMaxZero = emptyProperties {propReceiveMaximum = Just 0}
-maxQoSTwo = emptyProperties {propMaximumQoS = Just 2}
-retainTwo = emptyProperties {propRetainAvailable = Just 2}
 
 -- | An accepted CONNACK with a property value the specification forbids: the
 -- CONNECT request is answered, DISCONNECT 0x82 is sent, since the CONNACK has
@@ -754,13 +750,13 @@ maxQoSRefused =
     let attempt maxQoS qos = lastOutputs50 (connected50 emptyProperties {propMaximumQoS = Just maxQoS} ++ [publishCmd qos False])
         refused outputs = outputs == [Complete (RequestId 5) (LocalFailure QoSNotSupported)]
         sent = any isSend
-     in counterexample (show [attempt m q | m <- [0, 1], q <- [AtMostOnce, AtLeastOnce, ExactlyOnce]]) $
+     in counterexample (show [attempt m q | m <- [False, True], q <- [AtMostOnce, AtLeastOnce, ExactlyOnce]]) $
           property
-            ( sent (attempt 0 AtMostOnce)
-                && refused (attempt 0 AtLeastOnce)
-                && refused (attempt 0 ExactlyOnce)
-                && sent (attempt 1 AtLeastOnce)
-                && refused (attempt 1 ExactlyOnce)
+            ( sent (attempt False AtMostOnce)
+                && refused (attempt False AtLeastOnce)
+                && refused (attempt False ExactlyOnce)
+                && sent (attempt True AtLeastOnce)
+                && refused (attempt True ExactlyOnce)
             )
 
 -- | With Retain Available 0, a retained publish fails with
@@ -769,7 +765,7 @@ maxQoSRefused =
 retainRefused :: Property
 retainRefused =
   once $
-    let attempt retain = lastOutputs50 (connected50 emptyProperties {propRetainAvailable = Just 0} ++ [publishCmd AtMostOnce retain])
+    let attempt retain = lastOutputs50 (connected50 emptyProperties {propRetainAvailable = Just False} ++ [publishCmd AtMostOnce retain])
      in counterexample (show (attempt True, attempt False)) $
           property
             ( attempt True == [Complete (RequestId 5) (LocalFailure RetainNotSupported)]
@@ -1284,7 +1280,7 @@ drainedRefused =
                , publishN 8 AtLeastOnce 1
                , TransportFailed (userError "gone")
                , connectClean50 9 True emptyProperties
-               , connAckPresent50 False emptyProperties {propMaximumQoS = Just 1, propMaximumPacketSize = Just 20}
+               , connAckPresent50 False emptyProperties {propMaximumQoS = Just True, propMaximumPacketSize = Just 20}
                ]
         outputs = lastOutputs50 inputs
      in counterexample (show outputs) $
@@ -1347,7 +1343,7 @@ resumedLimitsRefused =
           , publishN 7 AtLeastOnce 1
           , TransportFailed (userError "gone")
           , connectClean50 9 False persistent
-          , connAckPresent50 True emptyProperties {propMaximumQoS = Just 1, propRetainAvailable = Just 0}
+          , connAckPresent50 True emptyProperties {propMaximumQoS = Just True, propRetainAvailable = Just False}
           ]
         outputs = lastOutputs50 inputs
      in counterexample (show outputs) $
@@ -1381,7 +1377,7 @@ problemInfoOff =
           Received (PubAckPacket (ack 1) {ackProperties = emptyProperties {propReasonString = Just "gone"}})
         refused =
           lastOutputs50
-            [ connectClean50 0 True emptyProperties {propRequestProblemInformation = Just 0}
+            [ connectClean50 0 True emptyProperties {propRequestProblemInformation = Just False}
             , connAckPresent50 False emptyProperties
             , pubAckWithReason
             ]
@@ -2225,9 +2221,9 @@ availabilityNotRefused =
   once $
     let unavailable =
           emptyProperties
-            { propWildcardSubscriptionAvailable = Just 0
-            , propSubscriptionIdentifierAvailable = Just 0
-            , propSharedSubscriptionAvailable = Just 0
+            { propWildcardSubscriptionAvailable = Just False
+            , propSubscriptionIdentifierAvailable = Just False
+            , propSharedSubscriptionAvailable = Just False
             }
         subscriptions = Subscription (PlainFilter (TopicFilter "a/+")) (plainOptions AtMostOnce) :| [Subscription sharedA (plainOptions AtMostOnce)]
         (steps, final) = runVersion MQTT50 (connected50 unavailable ++ [subscribeWith subscriptions (withIds [9])])
@@ -2248,7 +2244,7 @@ availabilityServerDisconnect =
     let disconnect = Disconnect {disconnectReason = ReasonCode 0xA2, disconnectProperties = emptyProperties}
         outputs =
           lastOutputs50
-            ( connected50 emptyProperties {propWildcardSubscriptionAvailable = Just 0}
+            ( connected50 emptyProperties {propWildcardSubscriptionAvailable = Just False}
                 ++ [subscribeWith (one "a/#") emptyProperties, Received (DisconnectPacket disconnect)]
             )
      in counterexample (show outputs) $
@@ -3069,7 +3065,7 @@ utf8Publish payload =
                 , messagePayload = Payload payload
                 , messageQoS = AtMostOnce
                 , messageRetain = False
-                , messageProperties = emptyProperties {propPayloadFormatIndicator = Just 1}
+                , messageProperties = emptyProperties {propPayloadFormatIndicator = Just True}
                 }
           }
     )

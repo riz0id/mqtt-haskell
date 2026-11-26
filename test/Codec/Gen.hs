@@ -38,7 +38,7 @@ import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAckResult (ConnAckResult (..))
+import Network.MQTT.Packet.ConnAck (ConnAckResult (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (Publish (..))
@@ -140,7 +140,7 @@ genProps ctx = do
     pubWill = [ForPublish, ForWill]
     fields :: [([PropertyContext], Gen (Properties -> Properties))]
     fields =
-      [ (pubWill, (\x p -> p {propPayloadFormatIndicator = Just x}) <$> elements [0, 1]),
+      [ (pubWill, (\x p -> p {propPayloadFormatIndicator = Just x}) <$> arbitrary),
         (pubWill, (\x p -> p {propMessageExpiryInterval = Just x}) <$> arbitrary),
         (pubWill, (\x p -> p {propContentType = Just x}) <$> smallText),
         -- A Response Topic has no wildcards (v5 [MQTT-3.3.2-14]).
@@ -152,22 +152,22 @@ genProps ctx = do
         ([ForConnack], (\x p -> p {propServerKeepAlive = Just x}) <$> arbitrary),
         ([ForConnect, ForConnack, ForAuth], (\x p -> p {propAuthenticationMethod = Just x}) <$> smallText),
         ([ForConnect, ForConnack, ForAuth], (\x p -> p {propAuthenticationData = Just x}) <$> smallBytes),
-        ([ForConnect], (\x p -> p {propRequestProblemInformation = Just x}) <$> elements [0, 1]),
+        ([ForConnect], (\x p -> p {propRequestProblemInformation = Just x}) <$> arbitrary),
         ([ForWill], (\x p -> p {propWillDelayInterval = Just x}) <$> arbitrary),
-        ([ForConnect], (\x p -> p {propRequestResponseInformation = Just x}) <$> elements [0, 1]),
+        ([ForConnect], (\x p -> p {propRequestResponseInformation = Just x}) <$> arbitrary),
         ([ForConnack], (\x p -> p {propResponseInformation = Just x}) <$> smallText),
         ([ForConnack, ForDisconnect], (\x p -> p {propServerReference = Just x}) <$> smallText),
         ([ForConnack, ForPublishAck, ForSuback, ForUnsuback, ForDisconnect, ForAuth], (\x p -> p {propReasonString = Just x}) <$> smallText),
         ([ForConnect, ForConnack], (\x p -> p {propReceiveMaximum = Just x}) <$> choose (1, maxBound)),
         ([ForConnect, ForConnack], (\x p -> p {propTopicAliasMaximum = Just x}) <$> arbitrary),
         ([ForPublish], (\x p -> p {propTopicAlias = Just x}) <$> choose (1, maxBound)),
-        ([ForConnack], (\x p -> p {propMaximumQoS = Just x}) <$> elements [0, 1]),
-        ([ForConnack], (\x p -> p {propRetainAvailable = Just x}) <$> elements [0, 1]),
+        ([ForConnack], (\x p -> p {propMaximumQoS = Just x}) <$> arbitrary),
+        ([ForConnack], (\x p -> p {propRetainAvailable = Just x}) <$> arbitrary),
         ([minBound .. maxBound], (\x p -> p {propUserProperties = x}) <$> resize 3 (listOf ((,) <$> smallText <*> smallText))),
         ([ForConnect, ForConnack], (\x p -> p {propMaximumPacketSize = Just x}) <$> choose (1, maxBound)),
-        ([ForConnack], (\x p -> p {propWildcardSubscriptionAvailable = Just x}) <$> elements [0, 1]),
-        ([ForConnack], (\x p -> p {propSubscriptionIdentifierAvailable = Just x}) <$> elements [0, 1]),
-        ([ForConnack], (\x p -> p {propSharedSubscriptionAvailable = Just x}) <$> elements [0, 1])
+        ([ForConnack], (\x p -> p {propWildcardSubscriptionAvailable = Just x}) <$> arbitrary),
+        ([ForConnack], (\x p -> p {propSubscriptionIdentifierAvailable = Just x}) <$> arbitrary),
+        ([ForConnack], (\x p -> p {propSharedSubscriptionAvailable = Just x}) <$> arbitrary)
       ]
 
 -- Properties exist only in MQTT 5.0.
@@ -181,7 +181,7 @@ genMessage :: ProtocolVersion -> PropertyContext -> Gen Message
 genMessage v ctx = do
   props <- genPropsV v ctx
   payload <-
-    if propPayloadFormatIndicator props == Just 1
+    if propPayloadFormatIndicator props == Just True
       then Text.encodeUtf8 <$> smallText
       else smallBytes
   Message <$> genTopic <*> pure (Payload payload) <*> genQoS <*> arbitrary <*> pure props

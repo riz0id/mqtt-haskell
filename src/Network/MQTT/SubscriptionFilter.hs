@@ -3,11 +3,13 @@ module Network.MQTT.SubscriptionFilter
     SubscriptionFilter (..),
     -- * SharedFilter
     SharedFilter (..),
+    -- ** Basic Operations
     mkSharedFilter,
     -- * SharedFilterError
     SharedFilterError (..),
     -- * TopicFilter
     TopicFilter (..),
+    -- ** Basic Operations
     mkTopicFilter,
     -- * TopicFilterError
     TopicFilterError (..)
@@ -38,12 +40,26 @@ data SharedFilter = SharedFilter
   }
   deriving stock (Eq, Ord, Show)
 
+-- SharedFilter - Basic Operations ---------------------------------------------
+
+-- | Build a shared subscription from a group name and a filter. The group
+-- must be non-empty and must not contain @/@, @+@ or @#@ (v5 §4.8.2,
+-- MQTT-4.8.2-2). The filter is taken as given.
+mkSharedFilter :: Text -> TopicFilter -> Either SharedFilterError SharedFilter
+mkSharedFilter group filt
+  | Text.null group = Left SharedGroupEmpty
+  | Text.any (\c -> c == '/' || c == '+' || c == '#') group =
+      Left SharedGroupInvalidChar
+  | otherwise = Right (SharedFilter group filt)
+
 -- TopicFilter -----------------------------------------------------------------
 
 -- | Topic filter, which may contain @+@ and @#@ (v3 §4.7.1).
 newtype TopicFilter = TopicFilter
   { getTopicFilter :: Text }
   deriving stock (Eq, Ord, Show)
+
+-- TopicFilter - Basic Operations ----------------------------------------------
 
 -- | Validate a topic filter. It must be non-empty, contain no U+0000, and
 -- encode to at most 65,535 bytes of UTF-8. @+@ must occupy a whole level, and
@@ -67,16 +83,6 @@ mkTopicFilter txt
       | level == Text.singleton '#' && not (null rest) =
           Left TopicFilterHashNotLast
       | otherwise = go rest
-
--- | Build a shared subscription from a group name and a filter. The group
--- must be non-empty and must not contain @/@, @+@ or @#@ (v5 §4.8.2,
--- MQTT-4.8.2-2). The filter is taken as given.
-mkSharedFilter :: Text -> TopicFilter -> Either SharedFilterError SharedFilter
-mkSharedFilter group filt
-  | Text.null group = Left SharedGroupEmpty
-  | Text.any (\c -> c == '/' || c == '+' || c == '#') group =
-      Left SharedGroupInvalidChar
-  | otherwise = Right (SharedFilter group filt)
 
 -- TopicFilterError ------------------------------------------------------------
 

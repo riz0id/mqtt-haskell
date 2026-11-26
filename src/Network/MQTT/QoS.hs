@@ -6,9 +6,12 @@ where
 
 -- QoS -------------------------------------------------------------------------
 
--- | Delivery guarantee of a message (v3 §4.3; v5 §4.3).
+-- | TODO: docs
 data QoS
   = AtMostOnce
+    -- ^ TODO: docs
   | AtLeastOnce
+    -- ^ TODO: docs
   | ExactlyOnce
-  deriving stock (Eq, Ord, Show, Enum, Bounded)
+    -- ^ TODO: docs
+  deriving stock (Bounded, Enum, Eq, Ord, Show)

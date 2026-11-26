@@ -1,11 +1,27 @@
 module Network.MQTT.Packet.ConnAck
   ( -- * ConnAck
-    ConnAck (..)
+    ConnAck (..),
+    -- * ConnAckResult
+    ConnAckResult (..),
+    -- * ConnectReturnCode
+    ConnectReturnCode (..),
+    -- * ConnAckProperties
+    ConnAckProperties (..),
+    -- ** Basic Operations
+    mkConnAckProperties,
   )
 where
 
-import Network.MQTT.Packet.ConnAckResult (ConnAckResult)
-import Network.MQTT.Property (Properties)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Default (def)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Word (Word8, Word16)
+
+import Network.MQTT.Property (PacketSize (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive)
+import Network.MQTT.QoS (QoS (..))
+import Network.MQTT.ReasonCode (ReasonCode)
 
 -- ConnAck ---------------------------------------------------------------------
 
@@ -15,7 +31,176 @@ data ConnAck = ConnAck
     -- ^ the server still holds session state for this client
   , connAckResult :: ConnAckResult
     -- ^ the return code (MQTT 3.1.1) or reason code (MQTT 5.0)
-  , connAckProperties :: Properties
+  , connAckProperties :: ConnAckProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
   }
   deriving stock (Eq, Show)
+
+-- ConnAckResult ---------------------------------------------------------------
+
+-- | The result code in CONNACK. The constructor follows the protocol version.
+data ConnAckResult
+  = ConnAckV311 ConnectReturnCode
+  | ConnAckV50 ReasonCode
+  deriving stock (Eq, Show)
+
+-- ConnectReturnCode -----------------------------------------------------------
+
+-- | MQTT 3.1.1 CONNACK return code (v3 §3.2.2.3, Table 3.1).
+data ConnectReturnCode
+  = ReturnAccepted
+    -- ^ 0x00
+  | ReturnUnacceptableProtocolLevel
+    -- ^ 0x01
+  | ReturnIdentifierRejected
+    -- ^ 0x02
+  | ReturnServerUnavailable
+    -- ^ 0x03
+  | ReturnBadUserNameOrPassword
+    -- ^ 0x04
+  | ReturnNotAuthorized
+    -- ^ 0x05
+  | ReturnReserved Word8
+    -- ^ 0x06 to 0xFF, reserved
+  deriving stock (Eq, Show)
+
+instance Enum ConnectReturnCode where
+  fromEnum ReturnAccepted = 0
+  fromEnum ReturnUnacceptableProtocolLevel = 1
+  fromEnum ReturnIdentifierRejected = 2
+  fromEnum ReturnServerUnavailable = 3
+  fromEnum ReturnBadUserNameOrPassword = 4
+  fromEnum ReturnNotAuthorized = 5
+  fromEnum (ReturnReserved w) = fromIntegral w
+
+  toEnum 0 = ReturnAccepted
+  toEnum 1 = ReturnUnacceptableProtocolLevel
+  toEnum 2 = ReturnIdentifierRejected
+  toEnum 3 = ReturnServerUnavailable
+  toEnum 4 = ReturnBadUserNameOrPassword
+  toEnum 5 = ReturnNotAuthorized
+  toEnum n
+      | n >= 6 && n <= 255 = ReturnReserved (fromIntegral n)
+      | otherwise = error ("toEnum: " ++ show n ++ " is not a CONNACK return code")
+
+  enumFrom x = enumFromTo x maxBound
+
+  enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
+
+instance Bounded ConnectReturnCode where
+  minBound = ReturnAccepted
+
+  maxBound = ReturnReserved 0xFF
+
+-- ConnAckProperties -----------------------------------------------------------
+
+-- | The properties allowed in a CONNACK packet (v5 §3.2.2.3, Table 2-4).
+data ConnAckProperties = ConnAckProperties
+  { propSessionExpiryInterval :: SessionExpiryInterval
+    -- ^ 0x11, Four Byte Integer
+    --
+    -- Default: the Session Expiry Interval sent in CONNECT.
+  , propAssignedClientIdentifier :: Text
+    -- ^ 0x12, UTF-8 string. 'Text.empty' is the same as sending an empty
+    -- 'propAssignedClientIdentifier', or 'propAssignedClientIdentifier' is
+    -- absent.
+    --
+    -- Default: @Text.empty@.
+  , propServerKeepAlive :: KeepAlive
+    -- ^ 0x13, Two Byte Integer
+    --
+    -- Default: the "Keep Alive" value the client sent in CONNECT.
+  , propAuthenticationMethod :: Text
+    -- ^ 0x15, UTF-8 string. An empty 'propAuthenticationMethod' (i.e. the bytes
+    -- @15 00 00@ or the absence of a value) is interpreted as the absence of
+    -- a 'propAuthenticationMethod' property.
+    --
+    -- Default: @Text.empty@.
+  , propAuthenticationData :: ByteString
+    -- ^ 0x16, Binary Data. An empty 'propAuthenticationData' (i.e. the bytes
+    -- @16 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
+    -- of a 'propAuthenticationData' property.
+    --
+    -- Default: @ByteString.empty@.
+  , propResponseInformation :: Text
+    -- ^ 0x1A, UTF-8 string. An empty 'propResponseInformation' (i.e. the bytes
+    -- @1A 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
+    -- of a 'propResponseInformation' property.
+    --
+    -- Default: @Text.empty@.
+  , propServerReference :: Text
+    -- ^ 0x1C, UTF-8 string. An empty 'propServerReference' (i.e. the bytes
+    -- @1C 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
+    -- of a 'propServerReference' property.
+    --
+    -- Default: @Text.empty@.
+  , propReasonString :: Text
+    -- ^ 0x1F, UTF-8 string. 'Text.empty' represents an empty 'propReasonString'
+    -- in addition to the the abscence of a 'propReasonString' property.
+    --
+    -- Default: @Text.empty@.
+  , propReceiveMaximum :: ReceiveMaximum
+    -- ^ 0x21, Two Byte Integer
+    --
+    -- Default: @65_535@.
+  , propTopicAliasMaximum :: Word16
+    -- ^ 0x22, Two Byte Integer
+    --
+    -- Default: @(0 :: 'Word16')@, so no Topic Aliases.
+  , propMaximumQoS :: QoS
+    -- ^ 0x24, Byte; the QoS levels the server accepts
+    --
+    -- Default: @ExactlyOnce@.
+  , propRetainAvailable :: Bool
+    -- ^ 0x25, Byte
+    --
+    -- Default: 'True', retained messages are supported.
+  , propUserProperties :: [(Text, Text)]
+    -- ^ 0x26, UTF-8 string pair; repeatable
+    --
+    -- Default: the empty list, @[]@.
+  , propMaximumPacketSize :: PacketSize
+    -- ^ 0x27, Four Byte Integer
+    --
+    -- Default: @PacketSizeUnspecified@, no limit beyond the protocol's own.
+  , propWildcardSubscriptionAvailable :: Bool
+    -- ^ 0x28, Byte
+    --
+    -- Default: 'True', Wildcard Subscriptions are supported.
+  , propSubscriptionIdentifierAvailable :: Bool
+    -- ^ 0x29, Byte
+    --
+    -- Default: 'True', Subscription Identifiers are supported.
+  , propSharedSubscriptionAvailable :: Bool
+    -- ^ 0x2A, Byte
+    --
+    -- Default: 'True', Shared Subscriptions are supported.
+  }
+  deriving stock (Eq, Show)
+
+-- ConnAckProperties - Basic Operations ----------------------------------------
+
+mkConnAckProperties ::
+  SessionExpiryInterval ->
+  KeepAlive ->
+  ConnAckProperties
+mkConnAckProperties sessionExpiryInterval keepAlive =
+  ConnAckProperties
+    { propSessionExpiryInterval = sessionExpiryInterval
+    , propAssignedClientIdentifier = Text.empty
+    , propServerKeepAlive = keepAlive
+    , propAuthenticationMethod = Text.empty
+    , propAuthenticationData = ByteString.empty
+    , propResponseInformation = Text.empty
+    , propServerReference = Text.empty
+    , propReasonString = Text.empty
+    , propReceiveMaximum = def
+    , propTopicAliasMaximum = 0
+    , propMaximumQoS = ExactlyOnce
+    , propRetainAvailable = True
+    , propUserProperties = []
+    , propMaximumPacketSize = PacketSizeUnspecified
+    , propWildcardSubscriptionAvailable = True
+    , propSubscriptionIdentifierAvailable = True
+    , propSharedSubscriptionAvailable = True
+    }

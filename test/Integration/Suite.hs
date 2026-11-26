@@ -858,7 +858,7 @@ propertiesRoundTrip version =
     subscribeAll client (subscription topic AtLeastOnce :| [])
     publishOk client (message topic "{}" AtLeastOnce) {messageProperties = sentProperties}
     received <- messageProperties <$> receiveNext client
-    expectEq "Payload Format Indicator" (Just 1) (propPayloadFormatIndicator received)
+    expectEq "Payload Format Indicator" (Just True) (propPayloadFormatIndicator received)
     expectEq "Content Type" (Just "application/json") (propContentType received)
     expectEq "Response Topic" (Just (scoped version "props/reply")) (propResponseTopic received)
     expectEq "Correlation Data" (Just "\0\1\2corr") (propCorrelationData received)
@@ -868,7 +868,7 @@ propertiesRoundTrip version =
     users = [("k", "1"), ("other", "x"), ("k", "2")]
     sentProperties =
       emptyProperties
-        { propPayloadFormatIndicator = Just 1
+        { propPayloadFormatIndicator = Just True
         , propContentType = Just "application/json"
         , propResponseTopic = Just (scoped version "props/reply")
         , propCorrelationData = Just "\0\1\2corr"

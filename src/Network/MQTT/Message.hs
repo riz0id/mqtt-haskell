@@ -8,7 +8,6 @@ where
 
 import Data.ByteString (ByteString)
 
-import Network.MQTT.Property (Properties)
 import Network.MQTT.QoS (QoS)
 import Network.MQTT.TopicName (TopicName)
 
@@ -22,7 +21,7 @@ newtype Payload = Payload
 -- Message ---------------------------------------------------------------------
 
 -- | An application message. Also used for the Will message in CONNECT.
-data Message = Message
+data Message props = Message
   { messageTopic :: TopicName
     -- ^ topic the message is published to
   , messagePayload :: Payload
@@ -31,7 +30,7 @@ data Message = Message
     -- ^ delivery guarantee
   , messageRetain :: Bool
     -- ^ whether the server keeps this as the retained message for the topic
-  , messageProperties :: Properties
-    -- ^ MQTT 5.0 properties; always empty for MQTT 3.1.1
+  , messageProperties :: props
+    -- ^ the properties of the packet the message travels in
   }
   deriving stock (Eq, Show)

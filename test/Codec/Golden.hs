@@ -18,7 +18,7 @@ import Network.MQTT.Codec
 import Network.MQTT.Packet
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAckResult
+import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Message (Message (..))
@@ -106,14 +106,14 @@ connectTests =
     connectProps =
       noProps
         { propSessionExpiryInterval = Just 60,
-          propRequestResponseInformation = Just 1,
+          propRequestResponseInformation = Just True,
           propReceiveMaximum = Just 20,
           propTopicAliasMaximum = Just 5,
           propMaximumPacketSize = Just 1024
         }
     willProps =
       noProps
-        { propPayloadFormatIndicator = Just 1,
+        { propPayloadFormatIndicator = Just True,
           propMessageExpiryInterval = Just 30,
           propWillDelayInterval = Just 5
         }
@@ -162,12 +162,12 @@ connackTests =
           propServerKeepAlive = Just 30,
           propReceiveMaximum = Just 10,
           propTopicAliasMaximum = Just 8,
-          propMaximumQoS = Just 1,
-          propRetainAvailable = Just 0,
+          propMaximumQoS = Just True,
+          propRetainAvailable = Just False,
           propMaximumPacketSize = Just 65536,
-          propWildcardSubscriptionAvailable = Just 0,
-          propSubscriptionIdentifierAvailable = Just 1,
-          propSharedSubscriptionAvailable = Just 0
+          propWildcardSubscriptionAvailable = Just False,
+          propSubscriptionIdentifierAvailable = Just True,
+          propSharedSubscriptionAvailable = Just False
         }
 
 publishTests :: [TestTree]

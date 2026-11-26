@@ -79,7 +79,7 @@ import Network.MQTT.Packet
   )
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAckResult (ConnAckResult (..))
+import Network.MQTT.Packet.ConnAck (ConnAckResult (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (Publish (..))
@@ -458,7 +458,7 @@ checkMessageProperties propsName payloadName m = do
   when (any (Text.any (`elem` ("+#" :: String))) (propResponseTopic props)) $
     Left (WildcardInResponseTopic propsName)
   when
-    ( propPayloadFormatIndicator props == Just 1
+    ( propPayloadFormatIndicator props == Just True
         && isLeft (Text.decodeUtf8' (getPayload (messagePayload m)))
     )
     (Left (PayloadNotUtf8 payloadName))

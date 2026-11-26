@@ -61,7 +61,7 @@ import Network.MQTT.Packet
   )
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAckResult (ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (Publish (..))
@@ -584,14 +584,14 @@ genConnAck version engine = do
 genServerLimits :: Gen Properties
 genServerLimits = do
   receiveMaximum <- frequency [(1, pure Nothing), (3, Just <$> choose (1, 3))]
-  maximumQoS <- maybeOf (elements [0, 1])
-  retainAvailable <- maybeOf (elements [0, 1])
+  maximumQoS <- maybeOf arbitrary
+  retainAvailable <- maybeOf arbitrary
   keepAlive <- maybeOf (elements [0, 1, 2])
   topicAliasMaximum <- maybeOf (choose (0, 4))
   maximumPacketSize <- maybeOf (oneof [choose (8, 12), choose (64, 4096)])
-  wildcardAvailable <- maybeOf (elements [0, 1])
-  subIdAvailable <- maybeOf (elements [0, 1])
-  sharedAvailable <- maybeOf (elements [0, 1])
+  wildcardAvailable <- maybeOf arbitrary
+  subIdAvailable <- maybeOf arbitrary
+  sharedAvailable <- maybeOf arbitrary
   pure
     emptyProperties
       { propReceiveMaximum = receiveMaximum
