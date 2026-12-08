@@ -49,10 +49,10 @@ data Spec = Spec
 
 specs :: [Spec]
 specs =
-  [ Spec "MQTT 3.1.1" "docs/mqtt-v3.1.1-specification.md" $ \l ->
+  [ Spec "MQTT 3.1.1" "docs/mqtt-v3.1.1-specification.md" \l ->
       "Appendix B. Mandatory normative statements" `isPrefixOf` l
         && not (".." `isInfixOf'` l)
-  , Spec "MQTT 5.0" "docs/mqtt-v5.0-specification.md" $ \l ->
+  , Spec "MQTT 5.0" "docs/mqtt-v5.0-specification.md" \l ->
       "## Appendix B." `isPrefixOf` l
   ]
 

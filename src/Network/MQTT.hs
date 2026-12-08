@@ -1,138 +1,64 @@
 module Network.MQTT
-  (
-    Client (..),
-    connect,
-    publish,
-    subscribe,
-    unsubscribe,
-    receive,
-    disconnect,
-    reconnect,
-    reauthenticate,
-    closeReason,
-    serverReference,
-    tcpTransport,
-    ConnectError (..),
-    ConnectOptions (..),
-    SessionPolicy (..),
-    AuthHandler,
-    Transport (..),
-    SessionStore (..),
-    Outcome (..),
-    LocalError (..),
-    EncodeError (..),
-    Message (..),
-    Payload (..),
-    QoS (..),
-    ProtocolVersion (..),
-    ConnectProperties,
-    WillProperties,
-    ConnAckProperties,
-    PublishProperties,
+  ( module Network.MQTT.Client,
+    module Network.MQTT.Client.ConnectOptions,
+    module Network.MQTT.ClientId,
+    module Network.MQTT.Codec.Error,
+    module Network.MQTT.Engine.Outcome,
+    module Network.MQTT.Engine.Output,
+    module Network.MQTT.Message,
+    module Network.MQTT.Property,
+    module Network.MQTT.ProtocolVersion,
+    module Network.MQTT.QoS,
+    module Network.MQTT.ReasonCode,
+    module Network.MQTT.Session,
+    module Network.MQTT.Subscription,
+    module Network.MQTT.SubscriptionFilter,
+    module Network.MQTT.Topic,
+    module Network.MQTT.TopicName,
+    -- Property records in the packet modules share field names, so those
+    -- modules cannot be re-exported whole without clashing selectors.
     AckProperties,
+    Auth (..),
+    AuthProperties,
+    ConnAck (..),
+    ConnAckProperties,
+    ConnAckResult (..),
+    ConnectProperties,
+    ConnectReturnCode (..),
+    DisconnectProperties,
+    PublishProperties,
     SubscribeProperties,
     UnsubscribeProperties,
-    DisconnectProperties,
-    AuthProperties,
-    PacketSize (..),
-    SessionExpiryInterval (..),
-    KeepAlive (..),
-    MessageExpiryInterval (..),
-    TopicAlias (..),
-    ReceiveMaximum (..),
-    SubscriptionIdentifier (..),
-    Subscription (..),
-    SubscribeOptions (..),
-    RetainHandling (..),
-    TopicName (..),
-    mkTopicName,
-    TopicNameError (..),
-    SubscriptionFilter (..),
-    parseSubscriptionFilter,
-    matches,
-    SubscriptionFilterError (..),
-    TopicFilter (..),
-    mkTopicFilter,
-    TopicFilterError (..),
-    SharedFilter (..),
-    mkSharedFilter,
-    SharedFilterError (..),
-    ClientId (..),
-    mkClientId,
-    CloseReason (..),
-    ConnAck (..),
-    Auth (..),
-    ConnAckResult (..),
-    ConnectReturnCode (..),
-    module Network.MQTT.ReasonCode
+    WillProperties
   )
 where
 
 import Network.MQTT.Client
-  ( Client (..),
-    ConnectError (..),
-    closeReason,
-    connect,
-    disconnect,
-    publish,
-    reauthenticate,
-    receive,
-    reconnect,
-    serverReference,
-    subscribe,
-    tcpTransport,
-    unsubscribe
-  )
 import Network.MQTT.Client.ConnectOptions
-  ( AuthHandler,
-    ConnectOptions (..),
-    SessionPolicy (..),
-    Transport (..)
-  )
-import Network.MQTT.Session (SessionStore (..))
-import Network.MQTT.ClientId (ClientId (..), mkClientId)
-import Network.MQTT.Codec.Error (EncodeError (..))
-import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Message (Message (..), Payload (..))
-import Network.MQTT.Engine.Output (CloseReason (..))
+import Network.MQTT.ClientId
+import Network.MQTT.Codec.Error hiding (malformed, protocolError)
+import Network.MQTT.Engine.Outcome
+import Network.MQTT.Engine.Output
+import Network.MQTT.Message
 import Network.MQTT.Packet.Ack (AckProperties)
 import Network.MQTT.Packet.Auth (Auth (..), AuthProperties)
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties)
-import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck
+  ( ConnAck (..),
+    ConnAckProperties,
+    ConnAckResult (..),
+    ConnectReturnCode (..)
+  )
 import Network.MQTT.Packet.Connect (ConnectProperties, WillProperties)
 import Network.MQTT.Packet.Disconnect (DisconnectProperties)
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
 import Network.MQTT.Property
-  ( KeepAlive (..),
-    MessageExpiryInterval (..),
-    PacketSize (..),
-    ReceiveMaximum (..),
-    SessionExpiryInterval (..),
-    SubscriptionIdentifier (..),
-    TopicAlias (..)
-  )
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
+import Network.MQTT.ProtocolVersion
+import Network.MQTT.QoS
 import Network.MQTT.ReasonCode
+import Network.MQTT.Session
 import Network.MQTT.Subscription
-  ( RetainHandling (..),
-    SubscribeOptions (..),
-    Subscription (..)
-  )
 import Network.MQTT.SubscriptionFilter
-  ( SharedFilter (..),
-    SharedFilterError (..),
-    SubscriptionFilter (..),
-    TopicFilter (..),
-    TopicFilterError (..),
-    mkSharedFilter,
-    mkTopicFilter
-  )
 import Network.MQTT.Topic
-  ( SubscriptionFilterError (..),
-    matches,
-    parseSubscriptionFilter
-  )
-import Network.MQTT.TopicName (TopicName (..), TopicNameError (..), mkTopicName)
+import Network.MQTT.TopicName

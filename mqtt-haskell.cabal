@@ -17,7 +17,7 @@ common shared
   default-language: GHC2021
 
   default-extensions:
-    DerivingStrategies ImportQualifiedPost
+    BlockArguments DerivingStrategies ImportQualifiedPost
 
   build-depends:
     base >=4.18 && <5
@@ -45,6 +45,7 @@ library
     containers,
     data-default,
     network,
+    safe-exceptions >=0.1.7 && <0.2,
     stm,
     text,
     time,
@@ -54,6 +55,10 @@ library
     Network.MQTT
     Network.MQTT.Client
     Network.MQTT.Client.ConnectOptions
+    Network.MQTT.Client.Internal
+    Network.MQTT.Client.Session
+    Network.MQTT.Client.Threads
+    Network.MQTT.Client.Transport
     Network.MQTT.ClientId
     Network.MQTT.Codec
     Network.MQTT.Codec.Error
@@ -115,6 +120,9 @@ test-suite mqtt-haskell-test
     Integration.Broker
     Integration.Runtime
     Integration.Suite
+    Test.Gen
+    Test.Laws.Eq
+    Test.Laws.Ord
     Topic.Match
     Topic.Parse
     Topic.Reference
@@ -123,11 +131,13 @@ test-suite mqtt-haskell-test
     attoparsec,
     bytestring,
     directory,
+    hedgehog,
     mqtt-haskell,
     process,
     QuickCheck,
     stm,
     tasty,
+    tasty-hedgehog,
     tasty-quickcheck,
     text
 

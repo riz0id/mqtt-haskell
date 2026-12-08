@@ -9,12 +9,16 @@ module Network.MQTT.Engine.Inbound
 where
 
 import Control.Monad.Trans.RWS.Strict (asks, get, gets, put, tell)
+
 import Data.Foldable (toList)
 import Data.Map.Strict qualified as Map
+import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8')
+
 
 import Network.MQTT.Engine.Close (closeProtocolError, protocolError)
 import Network.MQTT.Engine.Config (Config (..))
@@ -38,6 +42,8 @@ import Network.MQTT.ReasonCode
     reasonTopicAliasInvalid
   )
 import Network.MQTT.TopicName (TopicName (..))
+
+--------------------------------------------------------------------------------
 
 receivePublish :: Publish -> Transition ()
 receivePublish publish = do
@@ -90,7 +96,10 @@ resolveAlias message engine =
 acceptPublish :: Maybe PacketId -> Message PublishProperties -> Transition ()
 acceptPublish publishId message = do
   engine <- get
-  let unacked = engineInboundUnacked engine
+
+  let unacked :: Set PacketId
+      unacked = engineInboundUnacked engine
+
   case (messageQoS message, publishId) of
     (AtMostOnce, Nothing) -> tell [Deliver Nothing message]
     (AtMostOnce, Just _) -> protocolError "QoS 0 PUBLISH with a packet identifier"
@@ -105,6 +114,7 @@ acceptPublish publishId message = do
           update (\e -> e {engineInboundUnacked = Set.insert packetId unacked})
           accept qos packetId
   where
+    accept :: QoS -> PacketId -> Transition ()
     accept qos packetId =
       case qos of
         ExactlyOnce -> do
@@ -137,30 +147,44 @@ enqueueAck packetId qos awaiting engine =
 stepEnqueued :: PacketId -> Transition ()
 stepEnqueued packetId = do
   engine <- get
-  let queue = engineAckQueue engine
-      waitingFor p = pendingAwaiting p && pendingPacketId p == packetId
+
+  let queue :: Seq PendingAck
+      queue = engineAckQueue engine
+
   if
     | engineConnState engine == Connected
     , Just index <- Seq.findIndexL waitingFor queue -> do
         put engine {engineAckQueue = Seq.adjust' (\p -> p {pendingAwaiting = False}) index queue}
         flushAcks
     | otherwise -> pure ()
+  where
+    waitingFor :: PendingAck -> Bool
+    waitingFor p = pendingAwaiting p && pendingPacketId p == packetId
 
 -- | Send the acknowledgements at the front of the queue that are no longer
 -- awaiting the application, in queue order.
 flushAcks :: Transition ()
 flushAcks = do
   engine <- get
+
   let (released, queue) = Seq.spanl (not . pendingAwaiting) (engineAckQueue engine)
+
+  let unacked :: Set PacketId
       unacked =
         foldr
           Set.delete
           (engineInboundUnacked engine)
           [pendingPacketId p | p <- toList released, pendingQoS p /= ExactlyOnce]
-      stampIfSent = if null released then id else stamp
+
+  let stampIfSent :: Engine -> Engine
+      stampIfSent
+        | null released = id
+        | otherwise = stamp
+
   put (stampIfSent engine {engineAckQueue = queue, engineInboundUnacked = unacked})
   mapM_ (send . ackFor) released
   where
+    ackFor :: PendingAck -> Packet
     ackFor p =
       case pendingQoS p of
         ExactlyOnce -> PubRecPacket (successAck (pendingPacketId p))
@@ -169,15 +193,23 @@ flushAcks = do
 receivePubRel :: Ack -> Transition ()
 receivePubRel ack = do
   engine <- get
-  let packetId = ackPacketId ack
+
+  let packetId :: PacketId
+      packetId = ackPacketId ack
+
+  let known :: Bool
       known = Set.member packetId (engineInboundQoS2 engine)
+
+  let reason :: ReasonCode
       reason
         | not known && engineVersion engine == MQTT50 = reasonPacketIdentifierNotFound
         | otherwise = reasonSuccess
-  update $ \e ->
+
+  update \e ->
     stamp
       e
         { engineInboundQoS2 = Set.delete packetId (engineInboundQoS2 e),
           engineInboundUnacked = Set.delete packetId (engineInboundUnacked e)
         }
+
   send (PubCompPacket (successAck packetId) {ackReason = reason})

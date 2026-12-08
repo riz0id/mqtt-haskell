@@ -16,21 +16,14 @@ module Network.MQTT.Codec.Primitive
     encodeVarInt,
     decodeVarInt,
     parseVarInt,
-    -- * Remaining Length
-    encodeRemainingLength,
-    decodeRemainingLength,
-    parseRemainingLength,
     -- * UTF-8 string
     encodeString,
-    decodeString,
     parseString,
     -- * Binary data
     encodeBinary,
-    decodeBinary,
     parseBinary,
     -- * String pair
     encodeStringPair,
-    decodeStringPair,
     parseStringPair
   )
 where
@@ -163,22 +156,6 @@ parseVarInt = go 0 0
             then fail "Variable Byte Integer longer than four bytes"
             else go acc' (count + 1)
 
--- Remaining Length ------------------------------------------------------------
-
--- | Encode a fixed-header Remaining Length, one to four bytes
--- (v3 §2.2.3; v5 §2.1.4). 'Nothing' if above 268,435,455.
-encodeRemainingLength :: Int -> Maybe ByteString
-encodeRemainingLength = encodeVarInt
-
--- | Decode a fixed-header Remaining Length. Same rules and results as
--- 'decodeVarInt'.
-decodeRemainingLength :: ByteString -> Parsed Int
-decodeRemainingLength = decodeVarInt
-
--- | A fixed-header Remaining Length, read by 'decodeRemainingLength'.
-parseRemainingLength :: Parser Int
-parseRemainingLength = parseVarInt
-
 -- UTF-8 string ----------------------------------------------------------------
 
 -- | Encode a UTF-8 string with a two-byte big-endian length prefix
@@ -189,14 +166,10 @@ encodeString t
   | Text.any (== '\0') t = Nothing
   | otherwise = encodeBinary (Text.encodeUtf8 t)
 
--- | Decode a length-prefixed UTF-8 string. Invalid UTF-8, including surrogate
--- code points, is Malformed Packet ([MQTT-1.5.4-1] in v5; [MQTT-1.5.3-1] in
--- v3). U+0000 is Malformed Packet ([MQTT-1.5.4-2]; [MQTT-1.5.3-2]). Other
--- control characters and non-characters are accepted (implementation-plan §8).
-decodeString :: ByteString -> Parsed Text
-decodeString = parsedWith parseString
-
--- | A length-prefixed UTF-8 string, read by 'decodeString'.
+-- | A length-prefixed UTF-8 string. Invalid UTF-8, including surrogate code
+-- points, is Malformed Packet ([MQTT-1.5.4-1] in v5; [MQTT-1.5.3-1] in v3).
+-- U+0000 is Malformed Packet ([MQTT-1.5.4-2]; [MQTT-1.5.3-2]). Other control
+-- characters and non-characters are accepted (implementation-plan §8).
 parseString :: Parser Text
 parseString = do
   raw <- parseBinary
@@ -222,12 +195,8 @@ encodeBinary b
   where
     n = ByteString.length b
 
--- | Decode length-prefixed binary data. 'Incomplete' if the prefix or the data
--- is cut short.
-decodeBinary :: ByteString -> Parsed ByteString
-decodeBinary = parsedWith parseBinary
-
--- | Length-prefixed binary data, read by 'decodeBinary'.
+-- | Length-prefixed binary data. Run by 'parsedWith', a prefix or data cut short
+-- is 'Incomplete'.
 parseBinary :: Parser ByteString
 parseBinary = do
   n <- parseWord16
@@ -243,10 +212,6 @@ encodeStringPair (k, v) = do
   v' <- encodeString v
   Just (k' <> v')
 
--- | Decode a UTF-8 string pair. Errors are those of 'decodeString'.
-decodeStringPair :: ByteString -> Parsed (Text, Text)
-decodeStringPair = parsedWith parseStringPair
-
--- | A UTF-8 string pair, read by 'decodeStringPair'.
+-- | A UTF-8 string pair. Errors are those of 'parseString'.
 parseStringPair :: Parser (Text, Text)
 parseStringPair = (,) <$> parseString <*> parseString

@@ -11,6 +11,8 @@ import qualified Engine.Cases
 import qualified Engine.Invariants
 import qualified Integration.Runtime
 import qualified Integration.Suite
+import qualified Test.Gen
+import qualified Test.Laws.Ord
 import qualified Topic.Match
 import qualified Topic.Parse
 
@@ -30,6 +32,14 @@ main = do
             ],
           testGroup "Topic" [Topic.Match.tests, Topic.Parse.tests],
           testGroup "Engine" [Engine.Invariants.tests, Engine.Cases.tests],
+          Test.Laws.Ord.totalOrder
+            "Ord PacketSize"
+            (<=)
+            Test.Gen.genPacketSize,
+          Test.Laws.Ord.totalOrder
+            "Ord MessageExpiryInterval"
+            (<=)
+            Test.Gen.genMessageExpiryInterval,
           Integration.Runtime.tests,
           integration
         ]

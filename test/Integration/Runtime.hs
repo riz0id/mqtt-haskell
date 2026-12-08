@@ -28,7 +28,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck (testProperty)
 
 import Network.MQTT
-import Network.MQTT.Codec (DecodeResult (..), decodePacket, encodePacket)
+import Network.MQTT.Codec (decodePacket, encodePacket)
 import Network.MQTT.Codec.Property
   ( ackFromEntries,
     authFromEntries,
@@ -107,7 +107,7 @@ fakeTransportHooked version hook script = do
           _ -> pure ()
       recv _ = readChan incoming
       inject = either (const (pure ())) (writeChan incoming) . encodePacket version
-      close = modifyMVar_ closed $ \wasClosed -> do
+      close = modifyMVar_ closed \wasClosed -> do
         if wasClosed then pure () else writeChan incoming ByteString.empty
         pure True
   pure (Transport {transportSend = send, transportRecv = recv, transportClose = close}, Fake sent closed inject)
@@ -526,7 +526,7 @@ receiveMaximumOnWire =
       Just (Right (client, _)) -> do
         -- One at a time, so that the engine sees "one", then "two", then
         -- "three", in that order: each waits until its request is registered.
-        outcomes <- forM (zip [1 ..] ["one", "two", "three"]) $ \(n, body) -> do
+        outcomes <- forM (zip [1 ..] ["one", "two", "three"]) \(n, body) -> do
           outcome <- forkPublish client (messageOf AtLeastOnce (TopicName "t") body)
           _ <- waitPending client n
           pure outcome
@@ -811,7 +811,7 @@ reauthRoundTrip =
     (handler, seen) <- recording "reauth-answer"
     let start = Auth {authReason = ReasonCode 0, authProperties = noAuth {A.propAuthenticationMethod = "other", A.propAuthenticationData = "first"}}
     (outcome, fake) <-
-      withAuthClient handler $ \client -> do
+      withAuthClient handler \client -> do
         result <- timeout 5000000 (reauthenticate client start)
         open <- isNothing <$> closeReason client
         disconnect client
@@ -833,7 +833,7 @@ reauthHandlerThrows :: Property
 reauthHandlerThrows =
   once $ ioProperty $ do
     (outcome, fake) <-
-      withAuthClient (const (throwIO (userError "expired"))) $ \client -> do
+      withAuthClient (const (throwIO (userError "expired"))) \client -> do
         result <- timeout 5000000 (reauthenticate client (authM 0x19 "first"))
         -- 'disconnect' on a closed client waits until it is fully closed.
         disconnect client

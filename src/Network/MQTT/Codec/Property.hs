@@ -29,9 +29,9 @@ module Network.MQTT.Codec.Property
   )
 where
 
-import Control.Monad (unless, void)
+import Control.Monad (unless)
 import Control.Monad.Trans.Class (lift)
-import Control.Monad.Trans.Except (runExceptT, throwE)
+import Control.Monad.Trans.Except (throwE)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -41,7 +41,12 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word8)
 
-import Network.MQTT.Codec.Error (DecodeError (..), ErrorClass (..))
+import Network.MQTT.Codec.Error
+  ( DecodeError (..),
+    ErrorClass (..),
+    malformed,
+    protocolError
+  )
 import Network.MQTT.Codec.Primitive
   ( Parser,
     encodeBinary,
@@ -238,7 +243,16 @@ messageExpiry = word32 . fromMaybe 0 . getMessageExpiryInterval
 subscriptionIdentifier :: SubscriptionIdentifier -> Maybe ByteString
 subscriptionIdentifier = encodeVarInt . fromIntegral . getSubscriptionIdentifier
 
-type Entry = (Word8, ByteString)
+data PropertyValue
+  = PByte Word8
+  | PWord16 Word16
+  | PWord32 Word32
+  | PVarInt Int
+  | PString Text
+  | PBinary ByteString
+  | PStringPair Text Text
+
+type Entry = (Word8, PropertyValue)
 
 parseEntries :: PropertyContext -> Parser [Entry]
 parseEntries ctx = do
@@ -253,91 +267,119 @@ entries ctx = do
     then pure []
     else do
       ident <- parseVarInt
-      (contexts, shape) <- maybe (throwE (malformed "unknown property identifier")) pure (propertyRule ident)
+      (contexts, parseValue) <- maybe (throwE (malformed "unknown property identifier")) pure (propertyRule ident)
       unless (ctx `elem` contexts) (throwE (malformed "property not allowed in this packet"))
-      value <- rawValue shape
+      value <- parseValue
       ((fromIntegral ident, value) :) <$> entries ctx
 
-rawValue :: Parser () -> Parser ByteString
-rawValue shape = do
-  (raw, result) <- lift (AP.match (runExceptT shape))
-  either throwE (const (pure raw)) result
-
--- | The contexts a property may appear in, and the layout of its value.
-propertyRule :: Int -> Maybe ([PropertyContext], Parser ())
+-- | The contexts a property may appear in, and the parser of its value.
+propertyRule :: Int -> Maybe ([PropertyContext], Parser PropertyValue)
 propertyRule ident =
   case ident of
-    0x01 -> Just ([ForPublish, ForWill], void parseWord8)
-    0x02 -> Just ([ForPublish, ForWill], void parseWord32)
-    0x03 -> Just ([ForPublish, ForWill], void parseString)
-    0x08 -> Just ([ForPublish, ForWill], void parseString)
-    0x09 -> Just ([ForPublish, ForWill], void parseBinary)
-    0x0B -> Just ([ForPublish, ForSubscribe], void parseVarInt)
-    0x11 -> Just ([ForConnect, ForConnack, ForDisconnect], void parseWord32)
-    0x12 -> Just ([ForConnack], void parseString)
-    0x13 -> Just ([ForConnack], void parseWord16)
-    0x15 -> Just ([ForConnect, ForConnack, ForAuth], void parseString)
-    0x16 -> Just ([ForConnect, ForConnack, ForAuth], void parseBinary)
-    0x17 -> Just ([ForConnect], void parseWord8)
-    0x18 -> Just ([ForWill], void parseWord32)
-    0x19 -> Just ([ForConnect], void parseWord8)
-    0x1A -> Just ([ForConnack], void parseString)
-    0x1C -> Just ([ForConnack, ForDisconnect], void parseString)
-    0x1F -> Just ([ForConnack, ForAck, ForDisconnect, ForAuth], void parseString)
-    0x21 -> Just ([ForConnect, ForConnack], void parseWord16)
-    0x22 -> Just ([ForConnect, ForConnack], void parseWord16)
-    0x23 -> Just ([ForPublish], void parseWord16)
-    0x24 -> Just ([ForConnack], void parseWord8)
-    0x25 -> Just ([ForConnack], void parseWord8)
-    0x26 -> Just ([minBound .. maxBound], void parseStringPair)
-    0x27 -> Just ([ForConnect, ForConnack], void parseWord32)
-    0x28 -> Just ([ForConnack], void parseWord8)
-    0x29 -> Just ([ForConnack], void parseWord8)
-    0x2A -> Just ([ForConnack], void parseWord8)
+    0x01 -> Just ([ForPublish, ForWill], PByte <$> parseWord8)
+    0x02 -> Just ([ForPublish, ForWill], PWord32 <$> parseWord32)
+    0x03 -> Just ([ForPublish, ForWill], PString <$> parseString)
+    0x08 -> Just ([ForPublish, ForWill], PString <$> parseString)
+    0x09 -> Just ([ForPublish, ForWill], PBinary <$> parseBinary)
+    0x0B -> Just ([ForPublish, ForSubscribe], PVarInt <$> parseVarInt)
+    0x11 -> Just ([ForConnect, ForConnack, ForDisconnect], PWord32 <$> parseWord32)
+    0x12 -> Just ([ForConnack], PString <$> parseString)
+    0x13 -> Just ([ForConnack], PWord16 <$> parseWord16)
+    0x15 -> Just ([ForConnect, ForConnack, ForAuth], PString <$> parseString)
+    0x16 -> Just ([ForConnect, ForConnack, ForAuth], PBinary <$> parseBinary)
+    0x17 -> Just ([ForConnect], PByte <$> parseWord8)
+    0x18 -> Just ([ForWill], PWord32 <$> parseWord32)
+    0x19 -> Just ([ForConnect], PByte <$> parseWord8)
+    0x1A -> Just ([ForConnack], PString <$> parseString)
+    0x1C -> Just ([ForConnack, ForDisconnect], PString <$> parseString)
+    0x1F -> Just ([ForConnack, ForAck, ForDisconnect, ForAuth], PString <$> parseString)
+    0x21 -> Just ([ForConnect, ForConnack], PWord16 <$> parseWord16)
+    0x22 -> Just ([ForConnect, ForConnack], PWord16 <$> parseWord16)
+    0x23 -> Just ([ForPublish], PWord16 <$> parseWord16)
+    0x24 -> Just ([ForConnack], PByte <$> parseWord8)
+    0x25 -> Just ([ForConnack], PByte <$> parseWord8)
+    0x26 -> Just ([minBound .. maxBound], uncurry PStringPair <$> parseStringPair)
+    0x27 -> Just ([ForConnect, ForConnack], PWord32 <$> parseWord32)
+    0x28 -> Just ([ForConnack], PByte <$> parseWord8)
+    0x29 -> Just ([ForConnack], PByte <$> parseWord8)
+    0x2A -> Just ([ForConnack], PByte <$> parseWord8)
     _ -> Nothing
 
-once :: Text -> Parser a -> Word8 -> [Entry] -> Either DecodeError (Maybe a)
+once :: Text -> (PropertyValue -> Either DecodeError a) -> Word8 -> [Entry] -> Either DecodeError (Maybe a)
 once name p ident es = case [v | (i, v) <- es, i == ident] of
   [] -> Right Nothing
-  [v] -> Just <$> parseWhole p v
+  [v] -> Just <$> p v
   _ -> Left (duplicate name)
 
-repeated :: Parser a -> Word8 -> [Entry] -> Either DecodeError [a]
-repeated p ident es = traverse (parseWhole p) [v | (i, v) <- es, i == ident]
+repeated :: (PropertyValue -> Either DecodeError a) -> Word8 -> [Entry] -> Either DecodeError [a]
+repeated p ident es = traverse p [v | (i, v) <- es, i == ident]
 
-sessionExpiryValue :: Parser SessionExpiryInterval
-sessionExpiryValue = SessionExpiryInterval <$> parseWord32
+asByte :: PropertyValue -> Either DecodeError Word8
+asByte (PByte b) = Right b
+asByte _ = Left unexpectedShape
 
-keepAliveValue :: Parser KeepAlive
-keepAliveValue = KeepAlive <$> parseWord16
+asWord16 :: PropertyValue -> Either DecodeError Word16
+asWord16 (PWord16 n) = Right n
+asWord16 _ = Left unexpectedShape
 
-messageExpiryValue :: Parser MessageExpiryInterval
-messageExpiryValue = MessageExpiryInterval . Just <$> parseWord32
+asWord32 :: PropertyValue -> Either DecodeError Word32
+asWord32 (PWord32 n) = Right n
+asWord32 _ = Left unexpectedShape
 
-receiveMaximumValue :: Parser ReceiveMaximum
-receiveMaximumValue = ReceiveMaximum <$> require "Receive Maximum" (/= 0) parseWord16
+asVarInt :: PropertyValue -> Either DecodeError Int
+asVarInt (PVarInt n) = Right n
+asVarInt _ = Left unexpectedShape
 
-packetSizeValue :: Parser PacketSize
-packetSizeValue = PacketSize <$> require "Maximum Packet Size" (/= 0) parseWord32
+asText :: PropertyValue -> Either DecodeError Text
+asText (PString t) = Right t
+asText _ = Left unexpectedShape
 
-topicAliasValue :: Parser TopicAlias
-topicAliasValue = TopicAlias <$> requireTopicAlias parseWord16
+asBinary :: PropertyValue -> Either DecodeError ByteString
+asBinary (PBinary b) = Right b
+asBinary _ = Left unexpectedShape
 
-subscriptionIdentifierValue :: Parser SubscriptionIdentifier
-subscriptionIdentifierValue = do
-  v <- parseVarInt
-  maybe (throwE (protocolError "Subscription Identifier has an invalid value")) pure (integralToSubscriptionIdentifier v)
+asStringPair :: PropertyValue -> Either DecodeError (Text, Text)
+asStringPair (PStringPair k v) = Right (k, v)
+asStringPair _ = Left unexpectedShape
+
+-- | A value of the wrong shape for its identifier. 'propertyRule' gives each
+-- identifier one shape, so this is not reached.
+unexpectedShape :: DecodeError
+unexpectedShape = malformed "unexpected property value"
+
+sessionExpiryValue :: PropertyValue -> Either DecodeError SessionExpiryInterval
+sessionExpiryValue = fmap SessionExpiryInterval . asWord32
+
+keepAliveValue :: PropertyValue -> Either DecodeError KeepAlive
+keepAliveValue = fmap KeepAlive . asWord16
+
+messageExpiryValue :: PropertyValue -> Either DecodeError MessageExpiryInterval
+messageExpiryValue = fmap (MessageExpiryInterval . Just) . asWord32
+
+receiveMaximumValue :: PropertyValue -> Either DecodeError ReceiveMaximum
+receiveMaximumValue v = ReceiveMaximum <$> (asWord16 v >>= require "Receive Maximum" (/= 0))
+
+packetSizeValue :: PropertyValue -> Either DecodeError PacketSize
+packetSizeValue v = PacketSize <$> (asWord32 v >>= require "Maximum Packet Size" (/= 0))
+
+topicAliasValue :: PropertyValue -> Either DecodeError TopicAlias
+topicAliasValue v = TopicAlias <$> (asWord16 v >>= requireTopicAlias)
+
+subscriptionIdentifierValue :: PropertyValue -> Either DecodeError SubscriptionIdentifier
+subscriptionIdentifierValue v = do
+  n <- asVarInt v
+  maybe (Left (protocolError "Subscription Identifier has an invalid value")) pure (integralToSubscriptionIdentifier n)
 
 connectFromEntries :: [Entry] -> Either DecodeError Connect.ConnectProperties
 connectFromEntries es = do
   sessionExpiryV <- once "Session Expiry Interval" sessionExpiryValue 0x11 es
-  authMethod <- once "Authentication Method" parseString 0x15 es
-  authData <- once "Authentication Data" parseBinary 0x16 es
-  problemInfo <- once "Request Problem Information" (parseFlag protocolError "Request Problem Information") 0x17 es
-  responseInfo <- once "Request Response Information" (parseFlag protocolError "Request Response Information") 0x19 es
+  authMethod <- once "Authentication Method" asText 0x15 es
+  authData <- once "Authentication Data" asBinary 0x16 es
+  problemInfo <- once "Request Problem Information" (flagValue protocolError "Request Problem Information") 0x17 es
+  responseInfo <- once "Request Response Information" (flagValue protocolError "Request Response Information") 0x19 es
   receiveMax <- once "Receive Maximum" receiveMaximumValue 0x21 es
-  aliasMax <- once "Topic Alias Maximum" parseWord16 0x22 es
-  users <- repeated parseStringPair 0x26 es
+  aliasMax <- once "Topic Alias Maximum" asWord16 0x22 es
+  users <- repeated asStringPair 0x26 es
   maxPacket <- once "Maximum Packet Size" packetSizeValue 0x27 es
   pure
     Connect.ConnectProperties
@@ -354,13 +396,13 @@ connectFromEntries es = do
 
 willFromEntries :: [Entry] -> Either DecodeError Connect.WillProperties
 willFromEntries es = do
-  payloadFormat <- once "Payload Format Indicator" (parseFlag malformed "Payload Format Indicator") 0x01 es
+  payloadFormat <- once "Payload Format Indicator" (flagValue malformed "Payload Format Indicator") 0x01 es
   expiry <- once "Message Expiry Interval" messageExpiryValue 0x02 es
-  contentType <- once "Content Type" parseString 0x03 es
-  responseTopic <- once "Response Topic" parseString 0x08 es
-  correlation <- once "Correlation Data" parseBinary 0x09 es
-  willDelay <- once "Will Delay Interval" parseWord32 0x18 es
-  users <- repeated parseStringPair 0x26 es
+  contentType <- once "Content Type" asText 0x03 es
+  responseTopic <- once "Response Topic" asText 0x08 es
+  correlation <- once "Correlation Data" asBinary 0x09 es
+  willDelay <- once "Will Delay Interval" asWord32 0x18 es
+  users <- repeated asStringPair 0x26 es
   pure
     Connect.WillProperties
       { Connect.propPayloadFormatIndicator = fromMaybe False payloadFormat,
@@ -375,22 +417,22 @@ willFromEntries es = do
 connAckFromEntries :: [Entry] -> Either DecodeError ConnAck.ConnAckProperties
 connAckFromEntries es = do
   sessionExpiryV <- once "Session Expiry Interval" sessionExpiryValue 0x11 es
-  clientId <- once "Assigned Client Identifier" parseString 0x12 es
+  clientId <- once "Assigned Client Identifier" asText 0x12 es
   serverKeepAlive <- once "Server Keep Alive" keepAliveValue 0x13 es
-  authMethod <- once "Authentication Method" parseString 0x15 es
-  authData <- once "Authentication Data" parseBinary 0x16 es
-  responseInfo <- once "Response Information" parseString 0x1A es
-  serverRef <- once "Server Reference" parseString 0x1C es
-  reasonString <- once "Reason String" parseString 0x1F es
+  authMethod <- once "Authentication Method" asText 0x15 es
+  authData <- once "Authentication Data" asBinary 0x16 es
+  responseInfo <- once "Response Information" asText 0x1A es
+  serverRef <- once "Server Reference" asText 0x1C es
+  reasonString <- once "Reason String" asText 0x1F es
   receiveMax <- once "Receive Maximum" receiveMaximumValue 0x21 es
-  aliasMax <- once "Topic Alias Maximum" parseWord16 0x22 es
-  maxQoS <- once "Maximum QoS" parseMaximumQoS 0x24 es
-  retain <- once "Retain Available" (parseFlag protocolError "Retain Available") 0x25 es
-  users <- repeated parseStringPair 0x26 es
+  aliasMax <- once "Topic Alias Maximum" asWord16 0x22 es
+  maxQoS <- once "Maximum QoS" maximumQoSValue 0x24 es
+  retain <- once "Retain Available" (flagValue protocolError "Retain Available") 0x25 es
+  users <- repeated asStringPair 0x26 es
   maxPacket <- once "Maximum Packet Size" packetSizeValue 0x27 es
-  wildcard <- once "Wildcard Subscription Available" (parseFlag protocolError "Wildcard Subscription Available") 0x28 es
-  subIdAvailable <- once "Subscription Identifier Available" (parseFlag protocolError "Subscription Identifier Available") 0x29 es
-  shared <- once "Shared Subscription Available" (parseFlag protocolError "Shared Subscription Available") 0x2A es
+  wildcard <- once "Wildcard Subscription Available" (flagValue protocolError "Wildcard Subscription Available") 0x28 es
+  subIdAvailable <- once "Subscription Identifier Available" (flagValue protocolError "Subscription Identifier Available") 0x29 es
+  shared <- once "Shared Subscription Available" (flagValue protocolError "Shared Subscription Available") 0x2A es
   pure
     ConnAck.ConnAckProperties
       { ConnAck.propSessionExpiryInterval = fromMaybe SessionEndsOnClose sessionExpiryV,
@@ -414,14 +456,14 @@ connAckFromEntries es = do
 
 publishFromEntries :: [Entry] -> Either DecodeError Publish.PublishProperties
 publishFromEntries es = do
-  payloadFormat <- once "Payload Format Indicator" (parseFlag malformed "Payload Format Indicator") 0x01 es
+  payloadFormat <- once "Payload Format Indicator" (flagValue malformed "Payload Format Indicator") 0x01 es
   expiry <- once "Message Expiry Interval" messageExpiryValue 0x02 es
-  contentType <- once "Content Type" parseString 0x03 es
-  responseTopic <- once "Response Topic" parseString 0x08 es
-  correlation <- once "Correlation Data" parseBinary 0x09 es
+  contentType <- once "Content Type" asText 0x03 es
+  responseTopic <- once "Response Topic" asText 0x08 es
+  correlation <- once "Correlation Data" asBinary 0x09 es
   subIds <- repeated subscriptionIdentifierValue 0x0B es
   alias <- once "Topic Alias" topicAliasValue 0x23 es
-  users <- repeated parseStringPair 0x26 es
+  users <- repeated asStringPair 0x26 es
   pure
     Publish.PublishProperties
       { Publish.propPayloadFormatIndicator = fromMaybe False payloadFormat,
@@ -436,27 +478,27 @@ publishFromEntries es = do
 
 ackFromEntries :: [Entry] -> Either DecodeError Ack.AckProperties
 ackFromEntries es = do
-  reasonString <- once "Reason String" parseString 0x1F es
-  users <- repeated parseStringPair 0x26 es
+  reasonString <- once "Reason String" asText 0x1F es
+  users <- repeated asStringPair 0x26 es
   pure Ack.AckProperties {Ack.propReasonString = reasonString, Ack.propUserProperties = users}
 
 subscribeFromEntries :: [Entry] -> Either DecodeError Subscribe.SubscribeProperties
 subscribeFromEntries es = do
   subId <- once "Subscription Identifier" subscriptionIdentifierValue 0x0B es
-  users <- repeated parseStringPair 0x26 es
+  users <- repeated asStringPair 0x26 es
   pure Subscribe.SubscribeProperties {Subscribe.propSubscriptionIdentifier = subId, Subscribe.propUserProperties = users}
 
 unsubscribeFromEntries :: [Entry] -> Either DecodeError Unsubscribe.UnsubscribeProperties
 unsubscribeFromEntries es = do
-  users <- repeated parseStringPair 0x26 es
+  users <- repeated asStringPair 0x26 es
   pure Unsubscribe.UnsubscribeProperties {Unsubscribe.propUserProperties = users}
 
 disconnectFromEntries :: [Entry] -> Either DecodeError Disconnect.DisconnectProperties
 disconnectFromEntries es = do
-  sessionExpiryV <- once "Session Expiry Interval" parseWord32 0x11 es
-  serverRef <- once "Server Reference" parseString 0x1C es
-  reasonString <- once "Reason String" parseString 0x1F es
-  users <- repeated parseStringPair 0x26 es
+  sessionExpiryV <- once "Session Expiry Interval" asWord32 0x11 es
+  serverRef <- once "Server Reference" asText 0x1C es
+  reasonString <- once "Reason String" asText 0x1F es
+  users <- repeated asStringPair 0x26 es
   pure
     Disconnect.DisconnectProperties
       { Disconnect.propSessionExpiryInterval = fromMaybe 0 sessionExpiryV,
@@ -467,10 +509,10 @@ disconnectFromEntries es = do
 
 authFromEntries :: [Entry] -> Either DecodeError Auth.AuthProperties
 authFromEntries es = do
-  authMethod <- once "Authentication Method" parseString 0x15 es
-  authData <- once "Authentication Data" parseBinary 0x16 es
-  reasonString <- once "Reason String" parseString 0x1F es
-  users <- repeated parseStringPair 0x26 es
+  authMethod <- once "Authentication Method" asText 0x15 es
+  authData <- once "Authentication Data" asBinary 0x16 es
+  reasonString <- once "Reason String" asText 0x1F es
+  users <- repeated asStringPair 0x26 es
   pure
     Auth.AuthProperties
       { Auth.propAuthenticationMethod = fromMaybe Text.empty authMethod,
@@ -479,41 +521,33 @@ authFromEntries es = do
         Auth.propUserProperties = users
       }
 
-malformed :: Text -> DecodeError
-malformed = DecodeError MalformedPacket
-
-protocolError :: Text -> DecodeError
-protocolError = DecodeError ProtocolError
-
 duplicate :: Text -> DecodeError
 duplicate name = DecodeError ProtocolError (name <> " included more than once")
 
-require :: Text -> (a -> Bool) -> Parser a -> Parser a
-require name ok dec = do
-  v <- dec
+require :: Text -> (a -> Bool) -> a -> Either DecodeError a
+require name ok v =
   if ok v
     then pure v
-    else throwE (DecodeError ProtocolError (name <> " has an invalid value"))
+    else Left (DecodeError ProtocolError (name <> " has an invalid value"))
 
-requireTopicAlias :: Parser Word16 -> Parser Word16
-requireTopicAlias dec = do
-  v <- dec
+requireTopicAlias :: Word16 -> Either DecodeError Word16
+requireTopicAlias v =
   if v /= 0
     then pure v
-    else throwE (DecodeError TopicAliasInvalid "Topic Alias has an invalid value")
+    else Left (DecodeError TopicAliasInvalid "Topic Alias has an invalid value")
 
-parseFlag :: (Text -> DecodeError) -> Text -> Parser Bool
-parseFlag err name = do
-  v <- parseWord8
-  case v of
+flagValue :: (Text -> DecodeError) -> Text -> PropertyValue -> Either DecodeError Bool
+flagValue err name v = do
+  b <- asByte v
+  case b of
     0 -> pure False
     1 -> pure True
-    _ -> throwE (err (name <> " has an invalid value"))
+    _ -> Left (err (name <> " has an invalid value"))
 
-parseMaximumQoS :: Parser QoS
-parseMaximumQoS = do
-  v <- parseWord8
-  case v of
+maximumQoSValue :: PropertyValue -> Either DecodeError QoS
+maximumQoSValue v = do
+  b <- asByte v
+  case b of
     0 -> pure AtMostOnce
     1 -> pure AtLeastOnce
-    _ -> throwE (protocolError "Maximum QoS has an invalid value")
+    _ -> Left (protocolError "Maximum QoS has an invalid value")

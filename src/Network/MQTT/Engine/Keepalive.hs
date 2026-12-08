@@ -1,11 +1,11 @@
 {-# LANGUAGE MultiWayIf #-}
 
 module Network.MQTT.Engine.Keepalive
-  ( stepTick
+  ( stepTick,
   )
 where
-
 import Control.Monad.Trans.RWS.Strict (ask, get, put)
+
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Sequence qualified as Seq
 import Data.Word (Word64)
@@ -18,6 +18,8 @@ import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
+
+--------------------------------------------------------------------------------
 
 stepTick :: MonoTime -> Transition ()
 stepTick now = do
@@ -32,6 +34,7 @@ expireWaiting = do
   put engine {engineWaiting = kept}
   mapM_ (\w -> complete (waitingRequestId w) (LocalFailure MessageExpired)) expired
   where
+    hasExpired :: Engine -> Waiting -> Bool
     hasExpired engine (WaitingPublish _ message requested@(Just _))
       | Just interval <- expiryInterval message =
           remainingExpiry engine requested interval <= 0
@@ -41,14 +44,21 @@ tickKeepAlive :: MonoTime -> Transition ()
 tickKeepAlive now = do
   engine <- get
   config <- ask
+
   let interval :: Word64
       interval = fromIntegral (negotiatedKeepAlive (engineNegotiated engine))
+
+  let period :: Word64
       period = interval * nanosPerSecond
+
+  let due :: Word64
       due = period - min period (configPingLead config)
-      elapsed :: MonoTime -> Word64
+
+  let elapsed :: MonoTime -> Word64
       elapsed (MonoTime before)
         | getMonoTime now >= before = getMonoTime now - before
         | otherwise = 0
+
   if
     | live engine, isNothing (engineLastSent engine) ->
         put engine {engineLastSent = Just now}

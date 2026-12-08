@@ -31,19 +31,20 @@ import Network.MQTT.Codec.Error
   ( DecodeError (..),
     DecodeResult (..),
     EncodeError (..),
-    ErrorClass (..)
+    malformed,
+    protocolError
   )
 import Network.MQTT.Codec.Primitive
   ( Parsed (..),
     Parser,
+    decodeVarInt,
     encodeBinary,
-    encodeRemainingLength,
-    decodeRemainingLength,
     encodeString,
+    encodeVarInt,
     encodeWord16,
     parseBinary,
-    parseRemainingLength,
     parseString,
+    parseVarInt,
     parseWhole,
     parseWord16,
     parseWord8,
@@ -106,6 +107,7 @@ import Network.MQTT.SubscriptionFilter
   )
 import Network.MQTT.Topic (parseSubscriptionFilter)
 import Network.MQTT.TopicName (TopicName (..), mkTopicName)
+import Control.Applicative (Alternative(..))
 
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString
 encodePacket v pkt = do
@@ -124,7 +126,7 @@ encodedLength v pkt = do
   Right (1 + ByteString.length len + body)
 
 remainingLength :: Int -> Either EncodeError ByteString
-remainingLength n = maybe (Left (RemainingLengthTooLarge n)) Right (encodeRemainingLength n)
+remainingLength n = maybe (Left (RemainingLengthTooLarge n)) Right (encodeVarInt n)
 
 encodeBody :: ProtocolVersion -> Packet -> Either EncodeError (Word8, [ByteString])
 encodeBody v pkt = case pkt of
@@ -404,17 +406,17 @@ decodePacket v bs = case parsedWith (fixedHeader v) bs of
               Right pkt -> Decoded pkt after
 
 frameSize :: ByteString -> Maybe Int
-frameSize bs = case ByteString.uncons bs of
-  Nothing -> Nothing
-  Just (_, rest) -> case decodeRemainingLength rest of
-    Done n after -> Just (1 + (ByteString.length rest - ByteString.length after) + n)
-    _ -> Nothing
+frameSize bs = do
+  (_, rest) <- ByteString.uncons bs
+  case decodeVarInt rest of
+    Done n after -> pure (1 + (ByteString.length rest - ByteString.length after) + n)
+    _ -> empty
 
 fixedHeader :: ProtocolVersion -> Parser (Word8, Int)
 fixedHeader v = do
   b0 <- parseWord8
   either throwE pure (checkFlags v b0)
-  n <- parseRemainingLength
+  n <- parseVarInt
   pure (b0, n)
 
 checkFlags :: ProtocolVersion -> Word8 -> Either DecodeError ()
@@ -658,12 +660,6 @@ decodeAuth = do
 
 failWith :: DecodeError -> Parser a
 failWith = throwE
-
-malformed :: Text -> DecodeError
-malformed = DecodeError MalformedPacket
-
-protocolError :: Text -> DecodeError
-protocolError = DecodeError ProtocolError
 
 labelled :: Text -> Parser a -> Parser a
 labelled field p = ExceptT (runExceptT p AP.<?> Text.unpack field)

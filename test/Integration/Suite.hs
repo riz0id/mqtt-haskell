@@ -54,7 +54,7 @@ import Integration.Broker
     stopBroker
   )
 import Network.MQTT
-import Network.MQTT.Codec (DecodeResult (..), decodePacket)
+import Network.MQTT.Codec (decodePacket)
 import Network.MQTT.Codec.Property
   ( connectFromEntries,
     publishFromEntries,
@@ -68,7 +68,6 @@ import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe qualified as S
-import Network.MQTT.Property (integralToSubscriptionIdentifier)
 
 -- CheckFailed -----------------------------------------------------------------
 
@@ -115,7 +114,7 @@ tests = do
       pure (testGroup ("Integration (SKIPPED: " ++ skipped ++ ")") [])
     Just path ->
       pure $
-        withResource (startBroker path) stopBroker $ \broker ->
+        withResource (startBroker path) stopBroker \broker ->
           testGroup "Integration (Mosquitto)" [suite broker MQTT311, suite broker MQTT50]
   where
     skipped = brokerVariable ++ " is unset, so every integration test is skipped"
@@ -387,7 +386,7 @@ connectDisconnect version = do
 -- answers SUBSCRIBE).
 publishReceive :: QoS -> ProtocolVersion -> IO ()
 publishReceive qos version =
-  withClient (baseOptions version (scoped version ("pub-" <> label))) $ \client -> do
+  withClient (baseOptions version (scoped version ("pub-" <> label))) \client -> do
     subscribeAll client (subscription topic qos :| [])
     publishOk client (message topic payload qos)
     received <- receiveNext client
@@ -409,7 +408,7 @@ publishReceive qos version =
 -- 0x10, No matching subscribers.
 wildcard :: ProtocolVersion -> IO ()
 wildcard version =
-  withClient (baseOptions version (scoped version "wild")) $ \client -> do
+  withClient (baseOptions version (scoped version "wild")) \client -> do
     subscribeAll client (subscription (prefix <> "/+/temp/#") AtLeastOnce :| [])
     publishUnmatched version client (message (prefix <> "/a/b/temp") "no" AtLeastOnce)
     publishOk client (message (prefix <> "/kitchen/temp") "yes" AtLeastOnce)
@@ -424,7 +423,7 @@ wildcard version =
 -- to the removed filter is acknowledged with 0x10, No matching subscribers.
 unsubscribeStops :: ProtocolVersion -> IO ()
 unsubscribeStops version =
-  withClient (baseOptions version (scoped version "unsub")) $ \client -> do
+  withClient (baseOptions version (scoped version "unsub")) \client -> do
     subscribeAll client (subscription gone AtLeastOnce :| [subscription kept AtLeastOnce])
     outcome <- within "unsubscribe" (unsubscribe client (PlainFilter (TopicFilter gone) :| []) noUnsubscribe)
     case (version, outcome) of
@@ -444,7 +443,7 @@ unsubscribeStops version =
 -- abrupt close uses the public 'clientTransport' field.
 willOnAbruptClose :: ProtocolVersion -> IO ()
 willOnAbruptClose version =
-  withClient (baseOptions version (scoped version "will-sub")) $ \subscriber -> do
+  withClient (baseOptions version (scoped version "will-sub")) \subscriber -> do
     subscribeAll subscriber (subscription topic AtLeastOnce :| [])
     transport <- openTransport
     dying <- open (baseOptions version (scoped version "will-pub") transport) {optionsWill = Just will}
@@ -464,12 +463,12 @@ willOnAbruptClose version =
 persistentSession :: ProtocolVersion -> IO ()
 persistentSession version = do
   first <- connectAck
-  withClient' first $ \client ->
+  withClient' first \client ->
     subscribeAll client (subscription topic AtLeastOnce :| [])
   expectEq "Session Present on the first CONNACK" False (connAckSessionPresent (snd first))
   transport <- openTransport
   second <- reopenAck (fst first) (persistentOptions transport)
-  withClient' second $ \client -> do
+  withClient' second \client -> do
     expectEq "Session Present on the second CONNACK" True (connAckSessionPresent (snd second))
     publishOk client (message topic "resumed" AtLeastOnce)
     received <- receiveNext client
@@ -591,7 +590,7 @@ keepAlive version = do
   bracket
     (open (baseOptions version (scoped version "keepalive") transport) {optionsKeepAlive = 1})
     (within "disconnect" . disconnect)
-    $ \client -> do
+    \client -> do
       subscribeAll client (subscription topic AtLeastOnce :| [])
       threadDelay 5000000
       pings <- length . filter isPingReq <$> readTVarIO sent
@@ -611,7 +610,7 @@ keepAlive version = do
 -- 'connect' returns carries (v5 [MQTT-3.1.3-7], §3.2.2.3.7).
 assignedIdentifier :: ProtocolVersion -> IO ()
 assignedIdentifier version =
-  withConnected (baseOptions version "") $ \(_, connAck) ->
+  withConnected (baseOptions version "") \(_, connAck) ->
     expectAssigned connAck
 
 -- | Fail unless the CONNACK carries a non-empty Assigned Client Identifier.
@@ -643,7 +642,7 @@ assignedIdentifierPersistent version = do
 -- Alias Maximum from @max_topic_alias@ (v5 §3.2.2.3.3, §3.2.2.3.8).
 connAckProperties50 :: ProtocolVersion -> IO ()
 connAckProperties50 version =
-  withConnected (baseOptions version (scoped version "connack")) $ \(_, connAck) -> do
+  withConnected (baseOptions version (scoped version "connack")) \(_, connAck) -> do
     let properties = connAckProperties connAck
     expectEq "CONNACK result" (ConnAckV50 reasonSuccess) (connAckResult connAck)
     expectEq "Receive Maximum" (ReceiveMaximum (fromIntegral brokerInflight)) (CA.propReceiveMaximum properties)
@@ -682,7 +681,7 @@ sessionExpiry version = do
 -- the Will is sent when the session ends if that comes first.
 willDelay :: ProtocolVersion -> IO ()
 willDelay version =
-  withClient (baseOptions version (scoped version "willdelay-sub")) $ \subscriber -> do
+  withClient (baseOptions version (scoped version "willdelay-sub")) \subscriber -> do
     subscribeAll subscriber (subscription topic AtLeastOnce :| [])
     transport <- openTransport
     dying <-
@@ -697,7 +696,7 @@ willDelay version =
     within "disconnect after abrupt close" (disconnect dying)
     -- Remove the dying client's session from the broker.
     withClient (baseOptions version dyingId) (\_ -> pure ())
-    forM_ early $ \msg -> failWith ("Will delivered within 1.5 s despite Will Delay 3: " ++ show msg)
+    forM_ early \msg -> failWith ("Will delivered within 1.5 s despite Will Delay 3: " ++ show msg)
     maybe (failWith "no Will within 6.5 s") (expectMessage topic "gone") late
   where
     dyingId = scoped version "willdelay-pub"
@@ -709,11 +708,11 @@ willDelay version =
 -- (v5 §4.8.2), on the topic it was published to.
 sharedSubscription :: ProtocolVersion -> IO ()
 sharedSubscription version =
-  withClient (baseOptions version (scoped version "share-a")) $ \a ->
-    withClient (baseOptions version (scoped version "share-b")) $ \b ->
-      withClient (baseOptions version (scoped version "share-pub")) $ \publisher -> do
-        forM_ [a, b] $ \member -> subscribeAll member (shared :| [])
-        forM_ payloads $ \p -> publishOk publisher (message topic p AtLeastOnce)
+  withClient (baseOptions version (scoped version "share-a")) \a ->
+    withClient (baseOptions version (scoped version "share-b")) \b ->
+      withClient (baseOptions version (scoped version "share-pub")) \publisher -> do
+        forM_ [a, b] \member -> subscribeAll member (shared :| [])
+        forM_ payloads \p -> publishOk publisher (message topic p AtLeastOnce)
         received <- (++) <$> drain a <*> drain b
         expectEq "topics" (map (const (TopicName topic)) received) (map messageTopic received)
         expectEq "payloads across the group" (sort payloads) (sort (map (getPayload . messagePayload) received))
@@ -735,8 +734,8 @@ sharedSubscription version =
 -- Local counts as a match for 0x10 is not specified.
 noLocal :: ProtocolVersion -> IO ()
 noLocal version =
-  withClient (baseOptions version (scoped version "nolocal")) $ \client ->
-    withClient (baseOptions version (scoped version "nolocal-other")) $ \other -> do
+  withClient (baseOptions version (scoped version "nolocal")) \client ->
+    withClient (baseOptions version (scoped version "nolocal-other")) \other -> do
       subscribeAll client (withOptions (\o -> o {subOptNoLocal = True}) (subscription topic AtLeastOnce) :| [])
       own <- within "publish" (publish client (message topic "own" AtLeastOnce))
       unless (acknowledged own) (failWith ("own publish: " ++ show own))
@@ -756,9 +755,9 @@ acknowledged outcome =
 -- option set, and has RETAIN 0 for one without it.
 retainAsPublished :: ProtocolVersion -> IO ()
 retainAsPublished version =
-  withClient (baseOptions version (scoped version "rap-kept")) $ \kept ->
-    withClient (baseOptions version (scoped version "rap-cleared")) $ \cleared ->
-      withClient (baseOptions version (scoped version "rap-pub")) $ \publisher -> do
+  withClient (baseOptions version (scoped version "rap-kept")) \kept ->
+    withClient (baseOptions version (scoped version "rap-cleared")) \cleared ->
+      withClient (baseOptions version (scoped version "rap-pub")) \publisher -> do
         subscribeAll kept (withOptions (\o -> o {subOptRetainAsPublished = True}) (subscription topic AtLeastOnce) :| [])
         subscribeAll cleared (subscription topic AtLeastOnce :| [])
         publishOk publisher (retained topic "live" AtLeastOnce)
@@ -779,7 +778,7 @@ retainAsPublished version =
 -- SUBACK shows that nothing came before it.
 retainHandling :: ProtocolVersion -> IO ()
 retainHandling version =
-  withClient (baseOptions version (scoped version "rh-pub")) $ \publisher ->
+  withClient (baseOptions version (scoped version "rh-pub")) \publisher ->
     withClient (baseOptions version (scoped version "rh-sub")) ( \client -> do
         publishUnmatched version publisher (retained topic "kept" AtLeastOnce)
         subscribeAll client (handling DoNotSendRetained :| [subscription marker AtLeastOnce])
@@ -792,7 +791,7 @@ retainHandling version =
         again <- receiveNext client
         expectMessage topic "kept" again
         expectEq "RETAIN on a retained message sent at subscribe" True (messageRetain again)
-        withClient (baseOptions version (scoped version "rh-new")) $ \fresh -> do
+        withClient (baseOptions version (scoped version "rh-new")) \fresh -> do
           subscribeAll fresh (handling SendRetainedIfNew :| [])
           receiveNext fresh >>= expectMessage topic "kept"
       )
@@ -807,7 +806,7 @@ retainHandling version =
 -- none.
 subscriptionIdentifier :: ProtocolVersion -> IO ()
 subscriptionIdentifier version =
-  withClient (baseOptions version (scoped version "subid")) $ \client -> do
+  withClient (baseOptions version (scoped version "subid")) \client -> do
     subscribeWith client noSubscribe {S.propSubscriptionIdentifier = tag} (subscription tagged AtLeastOnce :| [])
     subscribeAll client (subscription plain AtLeastOnce :| [])
     publishOk client (message tagged "tagged" AtLeastOnce)
@@ -828,12 +827,12 @@ subscriptionIdentifier version =
 -- lowered by the time it waited ([MQTT-3.3.2-6]), and then a marker.
 retainedExpiry :: ProtocolVersion -> IO ()
 retainedExpiry version =
-  withClient (baseOptions version (scoped version "expire-pub")) $ \publisher ->
+  withClient (baseOptions version (scoped version "expire-pub")) \publisher ->
     ( do
         publishUnmatched version publisher (expiring short 1)
         publishUnmatched version publisher (expiring long 60)
         threadDelay 2500000
-        withClient (baseOptions version (scoped version "expire-sub")) $ \client -> do
+        withClient (baseOptions version (scoped version "expire-sub")) \client -> do
           subscribeAll client (subscription (prefix <> "/+") AtLeastOnce :| [])
           publishOk publisher (message marker "marker" AtLeastOnce)
           first <- receiveNext client
@@ -860,15 +859,15 @@ retainedExpiry version =
 -- both times and no Topic Alias.
 topicAliasRoundTrip :: ProtocolVersion -> IO ()
 topicAliasRoundTrip version =
-  withClient subscriberOptions $ \subscriber -> do
+  withClient subscriberOptions \subscriber -> do
     subscribeAll subscriber (subscription topic AtLeastOnce :| [])
     (transport, sent) <- openTransport >>= recordSent version
-    bracket (open (baseOptions version (scoped version "alias-pub") transport)) (within "disconnect" . disconnect) $ \publisher -> do
+    bracket (open (baseOptions version (scoped version "alias-pub") transport)) (within "disconnect" . disconnect) \publisher -> do
       publishOk publisher (message topic "one" AtLeastOnce)
       publishOk publisher (message topic "two" AtLeastOnce)
       onWire <- map aliasForm <$> sentPublishes sent
       expectEq "PUBLISHes on the wire (topic, alias)" [(TopicName topic, TopicAlias 1), (TopicName "", TopicAlias 1)] onWire
-    forM_ ["one", "two"] $ \payload -> do
+    forM_ ["one", "two"] \payload -> do
       received <- receiveNext subscriber
       expectMessage topic payload received
       expectEq "Topic Alias on delivery" NoTopicAlias (P.propTopicAlias (messageProperties received))
@@ -886,7 +885,7 @@ topicAliasRoundTrip version =
 -- [MQTT-3.3.2-17], [MQTT-3.3.2-18], [MQTT-3.3.2-20]).
 propertiesRoundTrip :: ProtocolVersion -> IO ()
 propertiesRoundTrip version =
-  withClient (baseOptions version (scoped version "props")) $ \client -> do
+  withClient (baseOptions version (scoped version "props")) \client -> do
     subscribeAll client (subscription topic AtLeastOnce :| [])
     publishOk client (message topic "{}" AtLeastOnce) {messageProperties = sentProperties}
     received <- messageProperties <$> receiveNext client
@@ -933,7 +932,7 @@ receiveMaximum version = do
     let limit = fromIntegral (getReceiveMaximum (CA.propReceiveMaximum (connAckProperties connAck)))
     expectEq "Receive Maximum" brokerInflight limit
     writeIORef holding True
-    results <- forM payloads $ \p -> do
+    results <- forM payloads \p -> do
       result <- newEmptyMVar
       _ <- forkIO (publish client (message topic p AtLeastOnce) >>= putMVar result)
       pure result
@@ -944,7 +943,7 @@ receiveMaximum version = do
     expectEq "PUBLISHes sent while no PUBACK has been read" brokerInflight whileHeld
     releaseOnce
     outcomes <- forM results (within "publish" . takeMVar)
-    forM_ outcomes $ \o -> unless (acknowledged o) (failWith ("publish: " ++ show o))
+    forM_ outcomes \o -> unless (acknowledged o) (failWith ("publish: " ++ show o))
     total <- publishCount <$> readTVarIO sent
     expectEq "PUBLISHes sent in all" count total
   where

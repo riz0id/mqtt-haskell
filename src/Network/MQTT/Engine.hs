@@ -8,13 +8,15 @@ module Network.MQTT.Engine
     AuthExchange (..),
     ConnState (..),
     InFlight (..),
+    Stage (..),
+    quotaLeft,
     Negotiated (..),
+    PublishWait (..),
     SavedFlow (..),
     savedFlows,
     restoredEngine,
     sessionOutlives,
     PendingAck (..),
-    SubRequest (..),
     Waiting (..)
   )
 where
@@ -44,13 +46,11 @@ import Network.MQTT.Engine.Outbound
     receiveSubAck,
     receiveUnsubAck,
     startPublish,
-    startRequest,
-    subscribePacket,
-    unsubscribePacket
+    startRequest
   )
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Engine.Session (SavedFlow (..), restoredEngine, savedFlows, sessionOutlives)
+import Network.MQTT.Engine.Session (PublishWait (..), SavedFlow (..), restoredEngine, savedFlows, sessionOutlives)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (AckProperties (..), SomeAck (..))
@@ -83,27 +83,17 @@ dispatchCommand :: Command -> Transition ()
 dispatchCommand command =
   case command of
     CmdConnect requestId connect -> do
-      state <- gets engineConnState
-      case state of
-        Idle -> startConnect requestId connect
-        Disconnecting -> startConnect requestId connect
-        Connecting -> alreadyConnected requestId
-        Connected -> alreadyConnected requestId
+      engine <- get
+      if live engine
+        then complete requestId (LocalFailure AlreadyConnected)
+        else startConnect requestId connect
     CmdPublish requestId message -> startPublish requestId message
     CmdSubscribe requestId subscriptions properties ->
-      startRequest
-        requestId
-        (subscribePacket subscriptions properties)
-        (WaitingSubscribe requestId subscriptions properties)
+      startRequest (WaitingSubscribe requestId subscriptions properties)
     CmdUnsubscribe requestId filters properties ->
-      startRequest
-        requestId
-        (unsubscribePacket filters properties)
-        (WaitingUnsubscribe requestId filters properties)
+      startRequest (WaitingUnsubscribe requestId filters properties)
     CmdReauthenticate requestId auth -> startReauth requestId auth
     CmdDisconnect requestId disconnect -> startDisconnect requestId disconnect
-  where
-    alreadyConnected requestId = complete requestId (LocalFailure AlreadyConnected)
 
 receivePacket :: Packet -> Transition ()
 receivePacket packet = do

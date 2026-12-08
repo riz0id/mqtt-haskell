@@ -72,7 +72,8 @@ import Engine.Scenario
     noDisconnectProperties,
     testConfig
   )
-import Network.MQTT.Engine (Engine (..), InFlight (..), Negotiated (..), SubRequest (..))
+import Network.MQTT.Engine (Engine (..), InFlight (..), Negotiated (..))
+import Network.MQTT.Engine qualified as Engine (Stage (..))
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
@@ -914,9 +915,15 @@ messageExpiry model trace =
             r : _ -> Just r
             [] -> Nothing
 
-    held pid (AwaitingPuback r p _ _) | p == pid = Just r
-    held pid (AwaitingPubrec r p _ _) | p == pid = Just r
-    held _ _ = Nothing
+    held :: PacketId -> InFlight -> Maybe RequestId
+    held pid flight
+      | flightPacketId flight == pid
+      , Engine.AwaitingPuback {} <- flightStage flight =
+          Just (flightRequestId flight)
+      | flightPacketId flight == pid
+      , Engine.AwaitingPubrec {} <- flightStage flight =
+          Just (flightRequestId flight)
+      | otherwise = Nothing
 
 -- | The engine's own record agrees: no identifier is held twice by the
 -- in-flight messages and the pending SUBSCRIBEs and UNSUBSCRIBEs.
@@ -926,14 +933,8 @@ engineState engine =
   | nub held /= held
   ]
   where
-    held =
-      map inFlightId (toList (engineInFlight engine))
-        ++ map subRequestId (toList (engineSubRequests engine))
-    inFlightId (AwaitingPuback _ p _ _) = p
-    inFlightId (AwaitingPubrec _ p _ _) = p
-    inFlightId (AwaitingPubcomp _ p) = p
-    subRequestId (AwaitingSuback _ p _) = p
-    subRequestId (AwaitingUnsuback _ p _) = p
+    held :: [PacketId]
+    held = map flightPacketId (toList (engineInFlight engine))
 
 -- | The 'KeepAliveGap' rule, checked over one step with the model before it.
 -- At a 'Tick' on an open connection, when every 'Tick' since the last send

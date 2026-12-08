@@ -51,6 +51,7 @@ instance Default PacketSize where
 
 -- | @since 1.0.0
 instance Ord PacketSize where
+  compare PacketSizeUnspecified PacketSizeUnspecified = EQ
   compare PacketSizeUnspecified PacketSize {} = GT
   compare PacketSize {} PacketSizeUnspecified = LT
   compare (PacketSize a) (PacketSize b) = compare a b

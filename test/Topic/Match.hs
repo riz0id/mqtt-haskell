@@ -43,10 +43,10 @@ tests =
   testGroup
     "Match"
     [ testProperty "agrees with reference" $
-        forAll ((,) <$> genFilter <*> genTopic) $ \(f, t) ->
+        forAll ((,) <$> genFilter <*> genTopic) \(f, t) ->
           matches (TopicFilter f) (TopicName t) === refMatches f t,
       testProperty "agrees with reference ($-topics)" $
-        forAll ((,) <$> genFilter <*> (Text.cons '$' <$> genTopic)) $ \(f, t) ->
+        forAll ((,) <$> genFilter <*> (Text.cons '$' <$> genTopic)) \(f, t) ->
           matches (TopicFilter f) (TopicName t) === refMatches f t,
       testGroup
         "spec examples"

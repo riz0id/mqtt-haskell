@@ -35,7 +35,7 @@ import Engine.Scenario
 import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeError (..), EncodeError (..), ErrorClass (..), encodePacket)
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine (AuthExchange (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), SavedFlow (..), SubRequest (..), newEngine, savedFlows, step)
+import Network.MQTT.Engine (AuthExchange (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), SavedFlow (..), Stage (..), newEngine, quotaLeft, savedFlows, step)
 import Network.MQTT.Session (Snapshot (..), loadSession, restoreSession, snapshotFlowCount, snapshotSession)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
@@ -110,6 +110,8 @@ tests =
     , testProperty "a restored message counts its expiry from the restore, in this process (v5 §3.3.2.3.3)" restoredAgesInProcess
     , testProperty "a session whose expiry has passed is not read back ([MQTT-3.1.2-23])" snapshotExpires
     , testProperty "a snapshot is read only at its version, in full, in its format" snapshotRejects
+    , testProperty "a snapshot of a busy session is the format 1 layout, byte for byte" snapshotFormat
+    , testProperty "format 1 bytes load back to the same snapshot" snapshotFormatLoads
     , testProperty "PUBREL for an unknown packet identifier is answered with PUBCOMP (plan §8)" pubrelUnknown
     , testProperty "3.1.1: PUBCOMP for an unknown PUBREL has no reason code (plan §8)" (pubrelUnknownReason MQTT311)
     , testProperty "5.0: PUBCOMP for an unknown PUBREL has reason 0x92 (plan §8)" (pubrelUnknownReason MQTT50)
@@ -623,7 +625,7 @@ defaults version =
      in counterexample (show engine) $
           property
             ( engineConnState engine == Connected
-                && engineQuota engine == 65535
+                && quotaLeft engine == 65535
                 && negotiatedReceiveQuota negotiated == 65535
                 && isNothing (negotiatedSendMaxPacket negotiated)
                 && isNothing (negotiatedReceiveMaxPacket negotiated)
@@ -658,7 +660,7 @@ serverLimits =
      in counterexample (show engine) $
           property
             ( engineConnState engine == Connected
-                && engineQuota engine == 10
+                && quotaLeft engine == 10
                 && negotiatedSendMaxPacket negotiated == Just 2048
                 && negotiatedSendAliasMax negotiated == 8
                 && negotiatedMaxQoS negotiated == AtLeastOnce
@@ -1152,15 +1154,8 @@ pid = Just . PacketId . fromIntegral
 -- the dropped publishes that the server may still acknowledge.
 inUse :: Engine -> [PacketId]
 inUse engine =
-  map inFlightId (toList (engineInFlight engine))
-    ++ map subRequestId (toList (engineSubRequests engine))
+  map flightPacketId (toList (engineInFlight engine))
     ++ toList (engineReserved engine)
-  where
-    inFlightId (AwaitingPuback _ p _ _) = p
-    inFlightId (AwaitingPubrec _ p _ _) = p
-    inFlightId (AwaitingPubcomp _ p) = p
-    subRequestId (AwaitingSuback _ p _) = p
-    subRequestId (AwaitingUnsuback _ p _) = p
 
 -- 5.0 flow control and packet size --------------------------------------------
 
@@ -1184,10 +1179,10 @@ quotaPuback =
             ( sentPublishes (steps !! 2) == [(pid 1, False)]
                 && sentPublishes (steps !! 3) == [(pid 2, False)]
                 && null (steps !! 4)
-                && engineQuota blocked == 0
+                && quotaLeft blocked == 0
                 && sentPublishes (steps !! 5) == [(pid 1, False)]
                 && Complete (RequestId 5) (PublishAcknowledged (ReasonCode 0)) `elem` (steps !! 5)
-                && engineQuota final == 0
+                && quotaLeft final == 0
             )
 
 -- | With Receive Maximum 1 and a QoS 2 flow in progress, PUBREC 0x00 sends
@@ -1247,7 +1242,7 @@ quotaCapped =
                , Received (PubCompPacket (ack 9))
                , Received (PubRecPacket (ackWith 7 0x80))
                ]
-        quotas = [engineQuota (snd (runVersion MQTT50 (take n inputs))) | n <- [2 .. length inputs]]
+        quotas = [quotaLeft (snd (runVersion MQTT50 (take n inputs))) | n <- [2 .. length inputs]]
      in counterexample (show quotas) (quotas === [2, 1, 2, 2, 2, 2])
 
 -- | A SUBSCRIBE goes out at once while a publish waits for the quota, and an
@@ -1727,6 +1722,57 @@ snapshotRejects =
                   && isJust (loadSession 1000 MQTT50 bytes)
               )
 
+-- | The session that 'snapshotFormat' and 'snapshotFormatLoads' write and
+-- read: a QoS 1 PUBLISH awaiting PUBACK, a QoS 2 PUBLISH awaiting PUBREC, a
+-- QoS 2 PUBLISH awaiting PUBCOMP, and a QoS 2 identifier received, with a
+-- Session Expiry Interval of 600.
+formatEngine :: Engine
+formatEngine =
+  snd
+    ( runVersion
+        MQTT50
+        ( openSession MQTT50
+            ++ [ publishN 5 AtLeastOnce 1
+               , publishN 6 ExactlyOnce 1
+               , Received (PubRecPacket (ack 2))
+               , publishN 7 ExactlyOnce 1
+               , qos2Publish 7
+               ]
+        )
+    )
+
+-- | The bytes of 'formatEngine' saved at 1000 seconds, in format 1.
+formatBytes :: [Word8]
+formatBytes =
+  [ 1, 5, 0, 1, 99, 0, 0, 2, 88, 0, 0, 0, 0, 0, 0, 3, 232, 0, 0, 0, 3
+  , 1, 0, 1, 0, 0, 0, 9, 50, 7, 0, 1, 116, 0, 1, 0, 120
+  , 3, 0, 2
+  , 2, 0, 3, 0, 0, 0, 9, 52, 7, 0, 1, 116, 0, 3, 0, 120
+  , 0, 0, 0, 1, 0, 7
+  ]
+
+-- | A snapshot of 'formatEngine' is the format 1 layout, byte for byte.
+snapshotFormat :: Property
+snapshotFormat =
+  once $
+    let actual = fmap ByteString.unpack (snapshotSession 1000 formatEngine)
+     in counterexample (show actual) $ property (actual == Just formatBytes)
+
+-- | The format 1 bytes of 'formatEngine' load back to the same snapshot: the
+-- same flows, the QoS 2 identifier received, the ClientId and the expiry.
+snapshotFormatLoads :: Property
+snapshotFormatLoads =
+  once $
+    let expected =
+          Snapshot
+            { snapshotClientId = ClientId "c"
+            , snapshotExpiry = 600
+            , snapshotFlows = savedFlows formatEngine
+            , snapshotInbound = [PacketId 7]
+            }
+        loaded = loadSession 1000 MQTT50 (ByteString.pack formatBytes)
+     in counterexample (show loaded) $ property (loaded == Just expected)
+
 -- | A PUBLISH or SUBSCRIBE above the server's Maximum Packet Size fails with
 -- 'PacketTooLarge'; nothing is sent and no packet identifier or quota is
 -- taken ([MQTT-3.2.2-15]). One that fits goes out. QoS 0 is checked too. The
@@ -1969,7 +2015,9 @@ outboundAliasUsed =
                ]
         (steps, final) = runVersion MQTT50 inputs
         inFlightAliases =
-          [aliasOf (publishMessage p) | AwaitingPuback _ _ p _ <- toList (engineInFlight final)]
+          [ aliasOf message
+          | InFlight {flightStage = AwaitingPuback message _} <- toList (engineInFlight final)
+          ]
      in counterexample (show (drop 2 steps)) $
           property
             ( map sentAliases (drop 2 steps)
@@ -2054,20 +2102,20 @@ reconnectResets =
      in counterexample (show closing ++ "\n" ++ show connecting ++ "\n" ++ show resumed) $
           property
             ( engineConnState closing == Disconnecting
-                && engineQuota closing == 0
-                && toList (engineQuotaHeld closing) == [PacketId 1]
+                && quotaLeft closing == 0
+                && heldIds closing == [PacketId 1]
                 && not (null (engineAliasSend closing))
                 && not (null (engineAliasReceive closing))
                 && engineConnState connecting == Connecting
-                && engineQuota connecting == 65535
-                && null (engineQuotaHeld connecting)
+                && quotaLeft connecting == 65535
+                && null (heldIds connecting)
                 && null (engineAliasSend connecting)
                 && null (engineAliasReceive connecting)
-                && [p | AwaitingPuback _ p _ _ <- toList (engineInFlight connecting)] == [PacketId 1]
+                && [flightPacketId f | f <- toList (engineInFlight connecting), AwaitingPuback {} <- [flightStage f]] == [PacketId 1]
                 && toList (engineInboundQoS2 connecting) == [PacketId 7]
                 && sentPublishes (last steps) == [(pid 1, True)]
-                && engineQuota resumed == 1
-                && toList (engineQuotaHeld resumed) == [PacketId 1]
+                && quotaLeft resumed == 1
+                && heldIds resumed == [PacketId 1]
             )
 
 -- | A message that carries its own Topic Alias is refused with
@@ -2389,13 +2437,22 @@ sentExpiries outputs =
   | Send (PublishPacket p) <- outputs
   ]
 
+-- | The packet identifiers of the in-flight messages holding quota.
+heldIds :: Engine -> [PacketId]
+heldIds engine = [flightPacketId f | f <- toList (engineInFlight engine), flightHoldsQuota f]
+
 -- | The Message Expiry Intervals of the in-flight messages, as kept.
 keptExpiries :: Engine -> [Maybe Word32]
-keptExpiries engine = [expiryOf (publishMessage p) | inFlight <- toList (engineInFlight engine), Just p <- [publishOf inFlight]]
+keptExpiries engine =
+  [ expiryOf message
+  | flight <- toList (engineInFlight engine)
+  , message <- publishing (flightStage flight)
+  ]
   where
-    publishOf (AwaitingPuback _ _ p _) = Just p
-    publishOf (AwaitingPubrec _ _ p _) = Just p
-    publishOf (AwaitingPubcomp _ _) = Nothing
+    publishing :: Stage -> [Message PublishProperties]
+    publishing (AwaitingPuback message _) = [message]
+    publishing (AwaitingPubrec message _) = [message]
+    publishing _ = []
 
 -- | A persistent 5.0 session opened at 0 ms, the given publishes sent on it,
 -- a transport failure, and the session resumed with Session Present 1 at the
@@ -3283,7 +3340,7 @@ sessionKeptWhileOpen =
      in counterexample (show (drop 2 steps, dropped)) $
           property
             ( null dropped
-                && [p | AwaitingPuback _ p _ _ <- toList (engineInFlight final)] == [PacketId 1]
+                && [flightPacketId f | f <- toList (engineInFlight final), AwaitingPuback {} <- [flightStage f]] == [PacketId 1]
                 && engineHasSession final
                 && engineConnState final == Connected
                 && Complete (RequestId 5) (PublishAcknowledged (ReasonCode 0)) `elem` last ackSteps

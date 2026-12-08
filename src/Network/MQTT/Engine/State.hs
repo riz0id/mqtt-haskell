@@ -9,11 +9,10 @@ module Network.MQTT.Engine.State
     Negotiated (..),
     initialNegotiated,
     InFlight (..),
-    inFlightPacketId,
-    inFlightRequest,
-    SubRequest (..),
-    subRequestId,
-    subRequestPacketId,
+    Stage (..),
+    StageKind (..),
+    stageKind,
+    quotaLeft,
     Waiting (..),
     waitingRequestId,
     isWaitingPublish,
@@ -37,6 +36,7 @@ module Network.MQTT.Engine.State
 where
 
 import Control.Monad.Trans.RWS.Strict (RWS, get, put, tell)
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Sequence (Seq)
@@ -56,7 +56,7 @@ import Network.MQTT.Message (Message)
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (AckProperties (..), SomeAck (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..), DisconnectProperties (..))
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
 import Network.MQTT.PacketId (PacketId (..))
@@ -71,11 +71,8 @@ data Engine = Engine
   { engineVersion :: ProtocolVersion
   , engineConnState :: ConnState
   , engineNegotiated :: Negotiated
-  , engineQuota :: Word16
-  , engineQuotaHeld :: Set PacketId
   , engineReserved :: Set PacketId
   , engineInFlight :: Seq InFlight
-  , engineSubRequests :: Seq SubRequest
   , engineWaiting :: Seq Waiting
   , engineInboundQoS2 :: Set PacketId
   , engineInboundUnacked :: Set PacketId
@@ -120,11 +117,8 @@ newEngine version =
     { engineVersion = version
     , engineConnState = Idle
     , engineNegotiated = initialNegotiated
-    , engineQuota = defaultReceiveMaximum
-    , engineQuotaHeld = mempty
     , engineReserved = mempty
     , engineInFlight = mempty
-    , engineSubRequests = mempty
     , engineWaiting = mempty
     , engineInboundQoS2 = mempty
     , engineInboundUnacked = mempty
@@ -194,34 +188,49 @@ initialNegotiated =
     , negotiatedProblemInfoOff = False
     }
 
-data InFlight
-  = AwaitingPuback RequestId PacketId Publish (Maybe MonoTime)
-  | AwaitingPubrec RequestId PacketId Publish (Maybe MonoTime)
-  | AwaitingPubcomp RequestId PacketId
+data InFlight = InFlight
+  { flightRequestId :: RequestId
+  , flightPacketId :: PacketId
+  , flightStage :: Stage
+  , flightHoldsQuota :: Bool
+  }
   deriving stock (Eq, Show)
 
-inFlightPacketId :: InFlight -> PacketId
-inFlightPacketId (AwaitingPuback _ packetId _ _) = packetId
-inFlightPacketId (AwaitingPubrec _ packetId _ _) = packetId
-inFlightPacketId (AwaitingPubcomp _ packetId) = packetId
-
-inFlightRequest :: InFlight -> RequestId
-inFlightRequest (AwaitingPuback requestId _ _ _) = requestId
-inFlightRequest (AwaitingPubrec requestId _ _ _) = requestId
-inFlightRequest (AwaitingPubcomp requestId _) = requestId
-
-data SubRequest
-  = AwaitingSuback RequestId PacketId Int
-  | AwaitingUnsuback RequestId PacketId Int
+data Stage
+  = AwaitingPuback (Message PublishProperties) (Maybe MonoTime)
+  | AwaitingPubrec (Message PublishProperties) (Maybe MonoTime)
+  | AwaitingPubcomp
+  | AwaitingSuback Int
+  | AwaitingUnsuback Int
   deriving stock (Eq, Show)
 
-subRequestId :: SubRequest -> RequestId
-subRequestId (AwaitingSuback requestId _ _) = requestId
-subRequestId (AwaitingUnsuback requestId _ _) = requestId
+data StageKind
+  = PubackStage
+  | PubrecStage
+  | PubcompStage
+  | SubackStage
+  | UnsubackStage
+  deriving stock (Bounded, Enum, Eq, Show)
 
-subRequestPacketId :: SubRequest -> PacketId
-subRequestPacketId (AwaitingSuback _ packetId _) = packetId
-subRequestPacketId (AwaitingUnsuback _ packetId _) = packetId
+stageKind :: Stage -> StageKind
+stageKind AwaitingPuback {} = PubackStage
+stageKind AwaitingPubrec {} = PubrecStage
+stageKind AwaitingPubcomp = PubcompStage
+stageKind AwaitingSuback {} = SubackStage
+stageKind AwaitingUnsuback {} = UnsubackStage
+
+-- | The publishes the server will still accept: its Receive Maximum less the
+-- in-flight publishes holding quota.
+quotaLeft :: Engine -> Word16
+quotaLeft engine
+  | held >= limit = 0
+  | otherwise = limit - held
+  where
+    limit :: Word16
+    limit = negotiatedServerReceiveMax (engineNegotiated engine)
+
+    held :: Word16
+    held = fromIntegral (length (filter flightHoldsQuota (toList (engineInFlight engine))))
 
 data Waiting
   = WaitingPublish RequestId (Message PublishProperties) (Maybe MonoTime)

@@ -3,7 +3,9 @@ module Network.MQTT.Codec.Error
     ErrorClass (..),
     DecodeError (..),
     DecodeResult (..),
-    EncodeError (..)
+    EncodeError (..),
+    malformed,
+    protocolError
   )
 where
 
@@ -28,6 +30,12 @@ data DecodeError = DecodeError
   , decodeErrorDetail :: Text
   }
   deriving stock (Eq, Show)
+
+malformed :: Text -> DecodeError
+malformed = DecodeError MalformedPacket
+
+protocolError :: Text -> DecodeError
+protocolError = DecodeError ProtocolError
 
 data DecodeResult
   = NeedMore

@@ -53,8 +53,7 @@ connectingState requestId connect engine =
           , negotiatedAuthMethod = textToMaybe (propAuthenticationMethod properties)
           , negotiatedProblemInfoOff = not (propRequestProblemInformation properties)
           }
-    , engineQuota = defaultReceiveMaximum
-    , engineQuotaHeld = mempty
+    , engineInFlight = fmap (\flight -> flight {flightHoldsQuota = False}) (engineInFlight session)
     , engineInboundUnacked = mempty
     , engineAliasSend = mempty
     , engineAliasReceive = mempty
@@ -115,8 +114,8 @@ receiveConnAck connAck = do
         resumeSession
     | otherwise -> do
         put (forgetFlows (connectedState connAck engine))
-        forM_ (toList (engineInFlight engine)) $ \inFlight ->
-          complete (inFlightRequest inFlight) (LocalFailure SessionDiscarded)
+        forM_ (toList (engineInFlight engine)) \flight ->
+          complete (flightRequestId flight) (LocalFailure SessionDiscarded)
 
 -- | The engine once the CONNACK is accepted: connected, with the limits the
 -- server states.
@@ -132,8 +131,6 @@ connectedState connAck engine =
           (Just . ClientId)
           (textToMaybe (CA.propAssignedClientIdentifier properties))
     , engineNegotiated = serverLimits (serverKeepAlive (engineNegotiated engine))
-    , engineQuota = serverReceiveMax
-    , engineQuotaHeld = mempty
     , engineAuthExchange = NoExchange
     , engineAuthPending = False
     }

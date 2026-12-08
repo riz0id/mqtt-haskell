@@ -64,7 +64,7 @@ import Network.MQTT.Engine
     InFlight (..),
     Negotiated (..),
     PendingAck (..),
-    SubRequest (..),
+    Stage (..),
     newEngine,
     step
   )
@@ -387,13 +387,25 @@ genInput dense version engine now requestId =
     running = engineAuthExchange engine /= NoExchange
     pending = engineAuthPending engine
 
+    inFlight :: [InFlight]
     inFlight = toList (engineInFlight engine)
-    awaitingPuback = [p | AwaitingPuback _ p _ _ <- inFlight]
-    awaitingPubrec = [p | AwaitingPubrec _ p _ _ <- inFlight]
-    awaitingPubcomp = [p | AwaitingPubcomp _ p <- inFlight]
-    subRequests = toList (engineSubRequests engine)
-    awaitingSuback = [(p, n) | AwaitingSuback _ p n <- subRequests]
-    awaitingUnsuback = [(p, n) | AwaitingUnsuback _ p n <- subRequests]
+
+    awaitingPuback, awaitingPubrec, awaitingPubcomp :: [PacketId]
+    awaitingPuback = [flightPacketId f | f <- inFlight, AwaitingPuback {} <- [flightStage f]]
+    awaitingPubrec = [flightPacketId f | f <- inFlight, AwaitingPubrec {} <- [flightStage f]]
+    awaitingPubcomp = [flightPacketId f | f <- inFlight, AwaitingPubcomp <- [flightStage f]]
+
+    awaitingSuback, awaitingUnsuback :: [(PacketId, Int)]
+    awaitingSuback =
+      [ (flightPacketId f, count)
+      | f <- inFlight
+      , AwaitingSuback count <- [flightStage f]
+      ]
+    awaitingUnsuback =
+      [ (flightPacketId f, count)
+      | f <- inFlight
+      , AwaitingUnsuback count <- [flightStage f]
+      ]
     awaitingEnqueue =
       [pendingPacketId a | a <- toList (engineAckQueue engine), pendingAwaiting a]
 

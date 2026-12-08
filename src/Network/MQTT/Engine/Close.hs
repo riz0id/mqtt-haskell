@@ -74,16 +74,19 @@ protocolError = closeProtocolError reasonProtocolError
 abandonSubRequests :: Transition ()
 abandonSubRequests = do
   engine <- get
-  let (publishes, others) = Seq.partition isWaitingPublish (engineWaiting engine)
+  let subscribes, flights :: Seq.Seq InFlight
+      (subscribes, flights) = Seq.partition ((`elem` [SubackStage, UnsubackStage]) . stageKind . flightStage) (engineInFlight engine)
+      publishes, others :: Seq.Seq Waiting
+      (publishes, others) = Seq.partition isWaitingPublish (engineWaiting engine)
   put
     ( engine
-        { engineSubRequests = mempty,
+        { engineInFlight = flights,
           engineWaiting = publishes,
           engineAuthExchange = NoExchange,
           engineAuthPending = False
         }
     )
-  mapM_ (\r -> complete (subRequestId r) (LocalFailure NotConnected)) (engineSubRequests engine)
+  mapM_ (\flight -> complete (flightRequestId flight) (LocalFailure NotConnected)) subscribes
   mapM_ (\w -> complete (waitingRequestId w) (LocalFailure NotConnected)) others
   case engineAuthExchange engine of
     ReauthExchange requestId -> complete requestId (LocalFailure NotConnected)
