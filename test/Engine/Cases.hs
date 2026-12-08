@@ -13,7 +13,7 @@ import qualified Data.ByteString as ByteString
 import Data.Foldable (toList)
 import Data.List (mapAccumL)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word16, Word32, Word64, Word8)
@@ -21,12 +21,21 @@ import Test.QuickCheck (Property, counterexample, once, property, (.&&.), (===))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck (testProperty)
 
-import Engine.Scenario (testConfig)
+import Engine.Scenario
+  ( noAckProperties,
+    noAuthProperties,
+    noConnAckProperties,
+    noConnectProperties,
+    noDisconnectProperties,
+    noPublishProperties,
+    noSubscribeProperties,
+    noUnsubscribeProperties,
+    testConfig
+  )
 import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeError (..), EncodeError (..), ErrorClass (..), encodePacket)
-import Network.MQTT.Codec.Property (emptyProperties)
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine (AuthExchange (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), SavedFlow (..), newEngine, savedFlows, step)
+import Network.MQTT.Engine (AuthExchange (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), SavedFlow (..), SubRequest (..), newEngine, savedFlows, step)
 import Network.MQTT.Session (Snapshot (..), loadSession, restoreSession, snapshotFlowCount, snapshotSession)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
@@ -34,15 +43,32 @@ import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..), Payload (..))
-import Network.MQTT.Packet (Ack (..), Packet (..), SubAck (..), Subscribe (..), UnsubAck (..))
+import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Packet.Ack (Ack, SomeAck (..))
+import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth (Auth (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
-import Network.MQTT.Packet.Connect (Connect (..))
+import Network.MQTT.Packet.Auth qualified as A
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck qualified as CA
+import Network.MQTT.Packet.Connect (Connect (..), ConnectProperties)
+import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
-import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Disconnect qualified as D
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish qualified as P
+import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties)
+import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.PacketId (PacketId (..))
-import Network.MQTT.Property (Properties (..))
+import Network.MQTT.Property
+  ( KeepAlive (..),
+    MessageExpiryInterval (..),
+    PacketSize (..),
+    ReceiveMaximum (..),
+    SessionExpiryInterval (..),
+    SubscriptionIdentifier (..),
+    TopicAlias (..),
+    integralToSubscriptionIdentifier
+  )
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode
@@ -97,7 +123,6 @@ tests =
         , testProperty "3.1.1: every default applies" (defaults MQTT311)
         , testProperty "the server's limits are taken from CONNACK (v5 §3.2.2.3)" serverLimits
         , testProperty "Server Keep Alive overrides ours ([MQTT-3.1.2-21], [MQTT-3.2.2-21])" serverKeepAlive
-        , testProperty "CONNACK Receive Maximum 0 closes as a Protocol Error (v5 §3.2.2.3.3)" (badConnAck receiveMaxZero)
         , testProperty "Session Present 1 after Clean Start, with session state, closes with DISCONNECT 0x82 ([MQTT-3.2.2-2])" sessionPresent50
         , testProperty "Clean Start 1 discards the session when sent, even if refused; Session Present 1 then resends nothing ([MQTT-3.1.2-4])" cleanStartDiscards
         , testProperty "QoS above Maximum QoS fails locally, nothing sent ([MQTT-3.2.2-11])" maxQoSRefused
@@ -148,8 +173,7 @@ tests =
         ]
     , testGroup
         "5.0 topic aliases"
-        [ testProperty "inbound: Topic Alias 0 sends DISCONNECT 0x94 (v5 §3.3.4, [MQTT-3.3.2-8])" inboundAliasZero
-        , testProperty "inbound: a Topic Alias above our maximum sends DISCONNECT 0x94 ([MQTT-3.1.2-26])" inboundAliasAboveMax
+        [ testProperty "inbound: a Topic Alias above our maximum sends DISCONNECT 0x94 ([MQTT-3.1.2-26])" inboundAliasAboveMax
         , testProperty "inbound: an unknown alias with an empty topic sends DISCONNECT 0x82 (v5 §3.3.4)" inboundAliasUnknown
         , testProperty "inbound: an alias is defined, used and redefined; delivered without it ([MQTT-3.3.2-10])" inboundAliasUsed
         , testProperty "inbound: mappings do not survive a reconnect ([MQTT-3.3.2-7])" inboundAliasReconnect
@@ -165,14 +189,13 @@ tests =
         "subscriptions"
         [ testProperty "5.0: a shared subscription with No Local is refused, nothing sent ([MQTT-3.8.3-4])" sharedNoLocalRefused
         , testProperty "5.0: No Local on a plain filter, and a shared filter without it, are sent ([MQTT-3.8.3-4])" sharedNoLocalAllowed
-        , testProperty "5.0: Subscription Identifier 0, above 268,435,455 or twice is refused, nothing sent (v5 §3.8.2.1.2)" subIdRefused
         , testProperty "5.0: Subscription Identifiers 1 and 268,435,455 are sent in the SUBSCRIBE properties (v5 §3.8.2.1.2)" subIdSent
         , testProperty "5.0: wildcard, shared and identifier availability 0 refuse nothing (v5 §3.2.2.3.11 to §3.2.2.3.13)" availabilityNotRefused
         , testProperty "5.0: the server's DISCONNECT 0xA2 after an unsupported SUBSCRIBE closes, no DISCONNECT back" availabilityServerDisconnect
         , testProperty "5.0: options on the wire: QoS bits 0-1, No Local bit 2, RAP bit 3, Retain Handling bits 4-5 (v5 §3.8.3.1)" optionBits
         , testProperty "SUBACK codes, 0x8F included, pass through in filter order ([MQTT-3.9.3-1])" subAckPassThrough
-        , testProperty "5.0: a SUBACK with too few codes sends DISCONNECT 0x82, then closes (plan §5.3)" (subAckMismatch50 [1])
-        , testProperty "5.0: a SUBACK with too many codes sends DISCONNECT 0x82, then closes (plan §5.3)" (subAckMismatch50 [1, 1, 1])
+        , testProperty "5.0: a SUBACK with too few codes sends DISCONNECT 0x82, then closes (plan §5.3)" (subAckMismatch50 (1 :| []))
+        , testProperty "5.0: a SUBACK with too many codes sends DISCONNECT 0x82, then closes (plan §5.3)" (subAckMismatch50 (1 :| [1, 1]))
         , testProperty "3.1.1: a SUBACK with the wrong count closes without a packet ([MQTT-3.8.4-5])" subAckMismatch311
         , testProperty "5.0: UNSUBACK codes pass through in filter order ([MQTT-3.11.3-1])" unsubAckPassThrough
         , testProperty "5.0: an UNSUBACK with the wrong count sends DISCONNECT 0x82, then closes (plan §5.3)" unsubAckMismatch50
@@ -251,7 +274,7 @@ run = runVersion MQTT311
 runVersion :: ProtocolVersion -> [Input] -> ([[Output]], Engine)
 runVersion version inputs = (outputs, final)
   where
-    (final, outputs) = mapAccumL (flip (step testConfig)) (newEngine version testConfig) inputs
+    (final, outputs) = mapAccumL (flip (step testConfig)) (newEngine version) inputs
 
 -- | The outputs of the last step.
 lastOutputs :: [Input] -> [Output]
@@ -268,12 +291,12 @@ connectCmd r clean =
         Connect
           { connectVersion = MQTT311
           , connectCleanStart = clean
-          , connectKeepAlive = 0
+          , connectKeepAlive = KeepAliveDisabled
           , connectClientId = ClientId "c"
           , connectWill = Nothing
           , connectUserName = Nothing
           , connectPassword = Nothing
-          , connectProperties = emptyProperties
+          , connectProperties = noConnectProperties
           }
     )
 
@@ -284,12 +307,12 @@ connAck present =
         ConnAck
           { connAckSessionPresent = present
           , connAckResult = ConnAckV311 ReturnAccepted
-          , connAckProperties = emptyProperties
+          , connAckProperties = noConnAckProperties
           }
     )
 
 ack :: Word -> Ack
-ack p = Ack {ackPacketId = PacketId (fromIntegral p), ackReason = ReasonCode 0, ackProperties = emptyProperties}
+ack p = SomeAck {ackPacketId = PacketId (fromIntegral p), ackReason = ReasonCode 0, ackProperties = noAckProperties}
 
 -- | A connected engine's inputs: clean CONNECT, then CONNACK 0 / Session
 -- Present 0.
@@ -309,7 +332,7 @@ qos2Publish p =
                 , messagePayload = Payload "x"
                 , messageQoS = ExactlyOnce
                 , messageRetain = False
-                , messageProperties = emptyProperties
+                , messageProperties = noPublishProperties
                 }
           }
     )
@@ -370,7 +393,7 @@ sessionPresentNoState version =
             ConnAck
               { connAckSessionPresent = True
               , connAckResult = if version == MQTT50 then ConnAckV50 (ReasonCode 0) else ConnAckV311 ReturnAccepted
-              , connAckProperties = emptyProperties
+              , connAckProperties = noConnAckProperties
               }
         )
 
@@ -404,7 +427,7 @@ sessionResumedSameEngine version =
     connectFor r = case connectCmd r False of
       Command (CmdConnect q c) ->
         Command
-          (CmdConnect q c {connectVersion = version, connectProperties = if version == MQTT50 then persistent else emptyProperties})
+          (CmdConnect q c {connectVersion = version, connectProperties = if version == MQTT50 then persistent else noConnectProperties})
       other -> other
     connAckFor present =
       Received
@@ -412,7 +435,7 @@ sessionResumedSameEngine version =
             ConnAck
               { connAckSessionPresent = present
               , connAckResult = if version == MQTT50 then ConnAckV50 (ReasonCode 0) else ConnAckV311 ReturnAccepted
-              , connAckProperties = emptyProperties
+              , connAckProperties = noConnAckProperties
               }
         )
 
@@ -452,7 +475,7 @@ pubrelUnknownReason version =
             ConnAck
               { connAckSessionPresent = False
               , connAckResult = if version == MQTT50 then ConnAckV50 (ReasonCode 0) else ConnAckV311 ReturnAccepted
-              , connAckProperties = emptyProperties
+              , connAckProperties = noConnAckProperties
               }
         )
 
@@ -493,7 +516,7 @@ alreadyConnected isConnected =
 -- 5.0 helpers -----------------------------------------------------------------
 
 -- | A clean 5.0 CONNECT with the given properties and keep-alive.
-connect50 :: Word16 -> Properties -> Input
+connect50 :: Word16 -> ConnectProperties -> Input
 connect50 keepAlive properties =
   Command
     ( CmdConnect
@@ -501,7 +524,7 @@ connect50 keepAlive properties =
         Connect
           { connectVersion = MQTT50
           , connectCleanStart = True
-          , connectKeepAlive = keepAlive
+          , connectKeepAlive = KeepAlive keepAlive
           , connectClientId = ClientId "c"
           , connectWill = Nothing
           , connectUserName = Nothing
@@ -511,7 +534,7 @@ connect50 keepAlive properties =
     )
 
 -- | A 5.0 CONNACK, Session Present 0, with the given reason and properties.
-connAck50 :: Word8 -> Properties -> Input
+connAck50 :: Word8 -> ConnAckProperties -> Input
 connAck50 code properties =
   Received
     ( ConnAckPacket
@@ -523,8 +546,8 @@ connAck50 code properties =
     )
 
 -- | A connected 5.0 engine's inputs, with the given CONNACK properties.
-connected50 :: Properties -> [Input]
-connected50 properties = [connect50 0 emptyProperties, connAck50 0x00 properties]
+connected50 :: ConnAckProperties -> [Input]
+connected50 properties = [connect50 0 noConnectProperties, connAck50 0x00 properties]
 
 -- | The outputs of the last step on a 5.0 engine.
 lastOutputs50 :: [Input] -> [Output]
@@ -557,7 +580,7 @@ publishCmd qos retain =
           , messagePayload = Payload "x"
           , messageQoS = qos
           , messageRetain = retain
-          , messageProperties = emptyProperties
+          , messageProperties = noPublishProperties
           }
     )
 
@@ -570,11 +593,11 @@ ownLimits :: Property
 ownLimits =
   once $
     let properties =
-          emptyProperties
-            { propMaximumPacketSize = Just 1000
-            , propTopicAliasMaximum = Just 5
-            , propReceiveMaximum = Just 7
-            , propAuthenticationMethod = Just "m"
+          noConnectProperties
+            { C.propMaximumPacketSize = PacketSize 1000
+            , C.propTopicAliasMaximum = 5
+            , C.propReceiveMaximum = ReceiveMaximum 7
+            , C.propAuthenticationMethod = "m"
             }
         negotiated = engineNegotiated (snd (runVersion MQTT50 [connect50 0 properties]))
      in counterexample (show negotiated) $
@@ -593,7 +616,7 @@ defaults version =
   once $
     let inputs =
           case version of
-            MQTT50 -> connected50 emptyProperties
+            MQTT50 -> connected50 noConnAckProperties
             MQTT311 -> connected
         engine = snd (runVersion version inputs)
         negotiated = engineNegotiated engine
@@ -620,15 +643,15 @@ serverLimits :: Property
 serverLimits =
   once $
     let properties =
-          emptyProperties
-            { propReceiveMaximum = Just 10
-            , propMaximumPacketSize = Just 2048
-            , propTopicAliasMaximum = Just 8
-            , propMaximumQoS = Just True
-            , propRetainAvailable = Just False
-            , propWildcardSubscriptionAvailable = Just False
-            , propSharedSubscriptionAvailable = Just False
-            , propSubscriptionIdentifierAvailable = Just False
+          noConnAckProperties
+            { CA.propReceiveMaximum = ReceiveMaximum 10
+            , CA.propMaximumPacketSize = PacketSize 2048
+            , CA.propTopicAliasMaximum = 8
+            , CA.propMaximumQoS = AtLeastOnce
+            , CA.propRetainAvailable = False
+            , CA.propWildcardSubscriptionAvailable = False
+            , CA.propSharedSubscriptionAvailable = False
+            , CA.propSubscriptionIdentifierAvailable = False
             }
         engine = snd (runVersion MQTT50 (connected50 properties))
         negotiated = engineNegotiated engine
@@ -653,28 +676,8 @@ serverKeepAlive =
   once $
     let keepAlive props =
           negotiatedKeepAlive
-            (engineNegotiated (snd (runVersion MQTT50 [connect50 60 emptyProperties, connAck50 0x00 props])))
-     in (keepAlive emptyProperties {propServerKeepAlive = Just 5}, keepAlive emptyProperties) === (5, 60)
-
-receiveMaxZero :: Properties
-receiveMaxZero = emptyProperties {propReceiveMaximum = Just 0}
-
--- | An accepted CONNACK with a property value the specification forbids: the
--- CONNECT request is answered, DISCONNECT 0x82 is sent, since the CONNACK has
--- arrived (v5 §4.13.1), and the connection closes as a Protocol Error.
-badConnAck :: Properties -> Property
-badConnAck properties =
-  once $
-    let inputs = [connect50 0 emptyProperties, connAck50 0x00 properties]
-        outputs = lastOutputs50 inputs
-     in counterexample (show outputs) $
-          property
-            ( [code | Close (ClosedProtocolError code _) <- outputs] == [reasonProtocolError]
-                && sentDisconnects outputs == [reasonProtocolError]
-                && length (filter isSend outputs) == 1
-                && or [True | Complete (RequestId 0) (ConnectResult _) <- outputs]
-                && engineConnState (snd (runVersion MQTT50 inputs)) == Idle
-            )
+            (engineNegotiated (snd (runVersion MQTT50 [connect50 60 noConnectProperties, connAck50 0x00 props])))
+     in (keepAlive noConnAckProperties {CA.propServerKeepAlive = KeepAlive 5}, keepAlive noConnAckProperties) === (5, 60)
 
 -- | 5.0 Session Present 1 after Clean Start: the client sends DISCONNECT 0x82
 -- and closes (v5 [MQTT-3.2.2-2]; v5 §4.13.1), as for every error found in a
@@ -691,10 +694,10 @@ sessionPresent50 =
                 ConnAck
                   { connAckSessionPresent = True
                   , connAckResult = ConnAckV50 (ReasonCode 0)
-                  , connAckProperties = emptyProperties
+                  , connAckProperties = noConnAckProperties
                   }
             )
-        outputs = lastOutputs50 (connected50 emptyProperties ++ [TransportFailed (userError "gone"), connect50 0 emptyProperties, present])
+        outputs = lastOutputs50 (connected50 noConnAckProperties ++ [TransportFailed (userError "gone"), connect50 0 noConnectProperties, present])
      in counterexample (show outputs) $
           property
             ( [(code, detail) | Close (ClosedProtocolError code detail) <- outputs]
@@ -717,22 +720,22 @@ cleanStartDiscards =
   once $
     let before =
           [ connectClean50 0 False persistent
-          , connAckPresent50 False emptyProperties
+          , connAckPresent50 False noConnAckProperties
           , publishN 5 AtLeastOnce 1
           , TransportFailed (userError "gone")
           ]
-        cleanConnect = connectClean50 1 True emptyProperties
-        refused = [cleanConnect, connAck50 0x87 emptyProperties]
+        cleanConnect = connectClean50 1 True noConnectProperties
+        refused = [cleanConnect, connAck50 0x87 noConnAckProperties]
         failed = snd (runVersion MQTT50 before)
         connecting = snd (runVersion MQTT50 (before ++ [cleanConnect]))
-        inputs = before ++ refused ++ [connectClean50 2 False persistent, connAckPresent50 True emptyProperties]
+        inputs = before ++ refused ++ [connectClean50 2 False persistent, connAckPresent50 True noConnAckProperties]
         (steps, final) = runVersion MQTT50 inputs
         outputs = last steps
      in counterexample (show connecting ++ "\n" ++ show outputs) $
           property
             ( length (engineInFlight failed) == 1
                 && null (engineInFlight connecting)
-                && null (engineInUse connecting)
+                && null (inUse connecting)
                 && not (engineHasSession connecting)
                 && null (sentPublishes (concat (drop (length before) steps)))
                 && [code | Close (ClosedProtocolError code _) <- outputs] == [reasonProtocolError]
@@ -747,16 +750,16 @@ cleanStartDiscards =
 maxQoSRefused :: Property
 maxQoSRefused =
   once $
-    let attempt maxQoS qos = lastOutputs50 (connected50 emptyProperties {propMaximumQoS = Just maxQoS} ++ [publishCmd qos False])
+    let attempt maxQoS qos = lastOutputs50 (connected50 noConnAckProperties {CA.propMaximumQoS = maxQoS} ++ [publishCmd qos False])
         refused outputs = outputs == [Complete (RequestId 5) (LocalFailure QoSNotSupported)]
         sent = any isSend
-     in counterexample (show [attempt m q | m <- [False, True], q <- [AtMostOnce, AtLeastOnce, ExactlyOnce]]) $
+     in counterexample (show [attempt m q | m <- [AtMostOnce, AtLeastOnce], q <- [AtMostOnce, AtLeastOnce, ExactlyOnce]]) $
           property
-            ( sent (attempt False AtMostOnce)
-                && refused (attempt False AtLeastOnce)
-                && refused (attempt False ExactlyOnce)
-                && sent (attempt True AtLeastOnce)
-                && refused (attempt True ExactlyOnce)
+            ( sent (attempt AtMostOnce AtMostOnce)
+                && refused (attempt AtMostOnce AtLeastOnce)
+                && refused (attempt AtMostOnce ExactlyOnce)
+                && sent (attempt AtLeastOnce AtLeastOnce)
+                && refused (attempt AtLeastOnce ExactlyOnce)
             )
 
 -- | With Retain Available 0, a retained publish fails with
@@ -765,7 +768,7 @@ maxQoSRefused =
 retainRefused :: Property
 retainRefused =
   once $
-    let attempt retain = lastOutputs50 (connected50 emptyProperties {propRetainAvailable = Just False} ++ [publishCmd AtMostOnce retain])
+    let attempt retain = lastOutputs50 (connected50 noConnAckProperties {CA.propRetainAvailable = False} ++ [publishCmd AtMostOnce retain])
      in counterexample (show (attempt True, attempt False)) $
           property
             ( attempt True == [Complete (RequestId 5) (LocalFailure RetainNotSupported)]
@@ -783,7 +786,7 @@ disconnectThenClose code outputs =
     [i] ->
       case (outputs !! i, [j | (j, Close (ClosedProtocolError c _)) <- indexed, c == code]) of
         (Send (DisconnectPacket d), [j]) ->
-          disconnectReason d == code && disconnectProperties d == emptyProperties && i < j
+          disconnectReason d == code && disconnectProperties d == noDisconnectProperties && i < j
         _ -> False
     _ -> False
   where
@@ -794,7 +797,7 @@ disconnectThenClose code outputs =
 protocolErrorDisconnect :: Property
 protocolErrorDisconnect =
   once $
-    let outputs = lastOutputs50 (connected50 emptyProperties ++ [Received PingReqPacket])
+    let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [Received PingReqPacket])
      in counterexample (show outputs) (property (disconnectThenClose reasonProtocolError outputs))
 
 -- | On a connected 5.0 connection a Malformed Packet sends DISCONNECT 0x81
@@ -802,7 +805,7 @@ protocolErrorDisconnect =
 malformedDisconnect :: Property
 malformedDisconnect =
   once $
-    let outputs = lastOutputs50 (connected50 emptyProperties ++ [Malformed (DecodeError MalformedPacket "bad")])
+    let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [Malformed (DecodeError MalformedPacket "bad")])
      in counterexample (show outputs) (property (disconnectThenClose reasonMalformedPacket outputs))
 
 -- | After the DISCONNECT of a protocol error, the engine is 'Idle' and sends
@@ -812,7 +815,7 @@ nothingAfterDisconnect :: Property
 nothingAfterDisconnect =
   once $
     let inputs =
-          connected50 emptyProperties
+          connected50 noConnAckProperties
             ++ [ Received PingReqPacket
                , Received PingRespPacket
                , qos2Publish 3
@@ -829,7 +832,7 @@ nothingAfterDisconnect =
 malformedConnecting :: Property
 malformedConnecting =
   once $
-    let outputs = lastOutputs50 [connect50 0 emptyProperties, Malformed (DecodeError MalformedPacket "bad")]
+    let outputs = lastOutputs50 [connect50 0 noConnectProperties, Malformed (DecodeError MalformedPacket "bad")]
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
@@ -856,9 +859,9 @@ sessionTakenOver =
     let disconnect =
           Disconnect
             { disconnectReason = reasonSessionTakenOver
-            , disconnectProperties = emptyProperties {propReasonString = Just "taken over"}
+            , disconnectProperties = noDisconnectProperties {D.propReasonString = Just "taken over"}
             }
-        outputs = lastOutputs50 (connected50 emptyProperties ++ [Received (DisconnectPacket disconnect)])
+        outputs = lastOutputs50 (connected50 noConnAckProperties ++ [Received (DisconnectPacket disconnect)])
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
@@ -871,7 +874,7 @@ sessionTakenOver =
 refusedNoDisconnect :: Property
 refusedNoDisconnect =
   once $
-    let outputs = lastOutputs50 [connect50 0 emptyProperties, connAck50 0x87 emptyProperties]
+    let outputs = lastOutputs50 [connect50 0 noConnectProperties, connAck50 0x87 noConnAckProperties]
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
@@ -883,7 +886,7 @@ refusedNoDisconnect =
 transportNoDisconnect :: Property
 transportNoDisconnect =
   once $
-    let outputs = lastOutputs50 (connected50 emptyProperties ++ [TransportFailed (userError "gone")])
+    let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [TransportFailed (userError "gone")])
      in counterexample (show outputs) $
           property
             ( not (any isDisconnect outputs)
@@ -895,8 +898,8 @@ pingTimeoutNoDisconnect :: Property
 pingTimeoutNoDisconnect =
   once $
     let inputs =
-          [ connect50 1 emptyProperties
-          , connAck50 0x00 emptyProperties
+          [ connect50 1 noConnectProperties
+          , connAck50 0x00 noConnAckProperties
           , Tick (MonoTime 0)
           , Tick (MonoTime 1000000000)
           , Tick (MonoTime 4100000000)
@@ -933,7 +936,7 @@ pingTimes inputs steps =
 pingWithinKeepAlive :: Property
 pingWithinKeepAlive =
   once $
-    let inputs = [connect50 1 emptyProperties, connAck50 0x00 emptyProperties] ++ ticksTo 1100
+    let inputs = [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties] ++ ticksTo 1100
         (steps, _) = runVersion MQTT50 inputs
         second = 1000000000
      in counterexample (show steps) $
@@ -953,7 +956,7 @@ pingFromConnect :: Property
 pingFromConnect =
   once $
     let inputs =
-          [connect50 1 emptyProperties, Tick (MonoTime 0), connAck50 0x00 emptyProperties]
+          [connect50 1 noConnectProperties, Tick (MonoTime 0), connAck50 0x00 noConnAckProperties]
             ++ [Tick (MonoTime (t * 1000000)) | t <- [240, 480 .. 1200]]
         (steps, _) = runVersion MQTT50 inputs
         second = 1000000000
@@ -971,10 +974,9 @@ pingBeforeConnAck :: Property
 pingBeforeConnAck =
   once $
     let ticks = [Tick (MonoTime (t * 1000000)) | t <- [0, 240 .. 1200]]
-        plain = [connect50 1 emptyProperties] ++ ticks ++ [connAck50 0x00 emptyProperties]
+        plain = [connect50 1 noConnectProperties] ++ ticks ++ [connAck50 0x00 noConnAckProperties]
         withAuth =
-          [connect50 1 authMethod] ++ ticks ++ [connAck50 0x00 authMethod]
-        authMethod = emptyProperties {propAuthenticationMethod = Just "scram"}
+          [connect50 1 (withMethod "scram")] ++ ticks ++ [connAck50 0x00 (connAckWithMethod "scram")]
         pingsBeforeConnAck inputs =
           let (steps, _) = runVersion MQTT50 inputs
            in length [() | outputs <- init steps, Send PingReqPacket <- outputs]
@@ -1029,12 +1031,12 @@ pingFromConnectResumed =
     let inputs =
           [ Tick (MonoTime 0)
           , connectKeep50 1 1 True persistent
-          , connAck50 0x00 emptyProperties
+          , connAck50 0x00 noConnAckProperties
           , TransportFailed (userError "gone")
           , Tick (MonoTime (1000 * milli))
           , connectKeep50 2 1 False persistent
           , Tick (MonoTime (1240 * milli))
-          , connAckPresent50 True emptyProperties
+          , connAckPresent50 True noConnAckProperties
           ]
             ++ [Tick (MonoTime (t * milli)) | t <- [1480, 1720 .. 2440]]
         (steps, _) = runVersion MQTT50 inputs
@@ -1049,14 +1051,14 @@ pingFromConnectResumed =
 noPingKeepAliveZero :: Property
 noPingKeepAliveZero =
   once $
-    let inputs = [connect50 0 emptyProperties, connAck50 0x00 emptyProperties] ++ ticksTo 5000
+    let inputs = [connect50 0 noConnectProperties, connAck50 0x00 noConnAckProperties] ++ ticksTo 5000
         (steps, _) = runVersion MQTT50 inputs
      in counterexample (show steps) (null (pingTimes inputs steps))
 
 -- 5.0 flow-control helpers ----------------------------------------------------
 
 -- | A 5.0 CONNECT with the given Clean Start flag and properties.
-connectClean50 :: Word -> Bool -> Properties -> Input
+connectClean50 :: Word -> Bool -> ConnectProperties -> Input
 connectClean50 r clean properties =
   case connect50 0 properties of
     Command (CmdConnect _ c) -> Command (CmdConnect (RequestId (fromIntegral r)) c {connectCleanStart = clean})
@@ -1064,7 +1066,7 @@ connectClean50 r clean properties =
 
 -- | A 5.0 CONNECT with the given request identifier, Keep Alive, Clean Start
 -- flag and properties.
-connectKeep50 :: Word -> Word16 -> Bool -> Properties -> Input
+connectKeep50 :: Word -> Word16 -> Bool -> ConnectProperties -> Input
 connectKeep50 r keepAlive clean properties =
   case connect50 keepAlive properties of
     Command (CmdConnect _ c) -> Command (CmdConnect (RequestId (fromIntegral r)) c {connectCleanStart = clean})
@@ -1072,7 +1074,7 @@ connectKeep50 r keepAlive clean properties =
 
 -- | A 5.0 CONNACK accepting with the given Session Present flag and
 -- properties.
-connAckPresent50 :: Bool -> Properties -> Input
+connAckPresent50 :: Bool -> ConnAckProperties -> Input
 connAckPresent50 present properties =
   Received
     ( ConnAckPacket
@@ -1084,8 +1086,12 @@ connAckPresent50 present properties =
     )
 
 -- | CONNACK properties with only a Receive Maximum.
-receiveMax :: Word16 -> Properties
-receiveMax n = emptyProperties {propReceiveMaximum = Just n}
+receiveMax :: Word16 -> ConnAckProperties
+receiveMax n = noConnAckProperties {CA.propReceiveMaximum = ReceiveMaximum n}
+
+-- | CONNECT properties with only a Receive Maximum.
+ownReceiveMax :: Word16 -> ConnectProperties
+ownReceiveMax n = noConnectProperties {C.propReceiveMaximum = ReceiveMaximum n}
 
 -- | A publish request with this request identifier, QoS and payload size, on
 -- topic "t".
@@ -1099,7 +1105,7 @@ publishN r qos size =
           , messagePayload = Payload (ByteString.replicate size 0x78)
           , messageQoS = qos
           , messageRetain = False
-          , messageProperties = emptyProperties
+          , messageProperties = noPublishProperties
           }
     )
 
@@ -1110,7 +1116,7 @@ subscribeN r =
     ( CmdSubscribe
         (RequestId (fromIntegral r))
         (Subscription (PlainFilter (TopicFilter "a/#")) options :| [])
-        emptyProperties
+        noSubscribeProperties
     )
   where
     options =
@@ -1140,6 +1146,21 @@ qos1Publish p =
 -- | The identifier of a sent PUBLISH.
 pid :: Word -> Maybe PacketId
 pid = Just . PacketId . fromIntegral
+
+-- | The outbound packet identifiers in use: those of the in-flight messages,
+-- of the SUBSCRIBEs and UNSUBSCRIBEs awaiting their acknowledgement, and of
+-- the dropped publishes that the server may still acknowledge.
+inUse :: Engine -> [PacketId]
+inUse engine =
+  map inFlightId (toList (engineInFlight engine))
+    ++ map subRequestId (toList (engineSubRequests engine))
+    ++ toList (engineReserved engine)
+  where
+    inFlightId (AwaitingPuback _ p _ _) = p
+    inFlightId (AwaitingPubrec _ p _ _) = p
+    inFlightId (AwaitingPubcomp _ p) = p
+    subRequestId (AwaitingSuback _ p _) = p
+    subRequestId (AwaitingUnsuback _ p _) = p
 
 -- 5.0 flow control and packet size --------------------------------------------
 
@@ -1279,8 +1300,8 @@ drainedRefused =
                , publishN 7 AtLeastOnce 40
                , publishN 8 AtLeastOnce 1
                , TransportFailed (userError "gone")
-               , connectClean50 9 True emptyProperties
-               , connAckPresent50 False emptyProperties {propMaximumQoS = Just True, propMaximumPacketSize = Just 20}
+               , connectClean50 9 True noConnectProperties
+               , connAckPresent50 False noConnAckProperties {CA.propMaximumQoS = AtLeastOnce, CA.propMaximumPacketSize = PacketSize 20}
                ]
         outputs = lastOutputs50 inputs
      in counterexample (show outputs) $
@@ -1337,13 +1358,13 @@ resumedLimitsRefused =
   once $
     let inputs =
           [ connectClean50 0 False persistent
-          , connAckPresent50 False emptyProperties
+          , connAckPresent50 False noConnAckProperties
           , publishN 5 ExactlyOnce 1
           , retainedN 6 AtLeastOnce
           , publishN 7 AtLeastOnce 1
           , TransportFailed (userError "gone")
           , connectClean50 9 False persistent
-          , connAckPresent50 True emptyProperties {propMaximumQoS = Just True, propRetainAvailable = Just False}
+          , connAckPresent50 True noConnAckProperties {CA.propMaximumQoS = AtLeastOnce, CA.propRetainAvailable = False}
           ]
         outputs = lastOutputs50 inputs
      in counterexample (show outputs) $
@@ -1362,7 +1383,7 @@ resumedLimitsRefused =
               , messagePayload = Payload "x"
               , messageQoS = qos
               , messageRetain = True
-              , messageProperties = emptyProperties
+              , messageProperties = noPublishProperties
               }
         )
 
@@ -1374,16 +1395,16 @@ problemInfoOff :: Property
 problemInfoOff =
   once $
     let pubAckWithReason =
-          Received (PubAckPacket (ack 1) {ackProperties = emptyProperties {propReasonString = Just "gone"}})
+          Received (PubAckPacket (ack 1) {ackProperties = noAckProperties {Ack.propReasonString = Just "gone"}})
         refused =
           lastOutputs50
-            [ connectClean50 0 True emptyProperties {propRequestProblemInformation = Just False}
-            , connAckPresent50 False emptyProperties
+            [ connectClean50 0 True noConnectProperties {C.propRequestProblemInformation = False}
+            , connAckPresent50 False noConnAckProperties
             , pubAckWithReason
             ]
         accepted =
           lastOutputs50
-            [connectClean50 0 True emptyProperties, connAckPresent50 False emptyProperties, pubAckWithReason]
+            [connectClean50 0 True noConnectProperties, connAckPresent50 False noConnAckProperties, pubAckWithReason]
      in counterexample (show (refused, accepted)) $
           property
             ( sentDisconnects refused == [ReasonCode 0x82]
@@ -1401,7 +1422,7 @@ pubrelOrderResumed =
   once $
     let inputs =
           [ connectClean50 0 False persistent
-          , connAckPresent50 False emptyProperties
+          , connAckPresent50 False noConnAckProperties
           , publishN 5 ExactlyOnce 1
           , publishN 6 ExactlyOnce 1
           , publishN 7 ExactlyOnce 1
@@ -1410,7 +1431,7 @@ pubrelOrderResumed =
           , Received (PubRecPacket (ack 3))
           , TransportFailed (userError "gone")
           , connectClean50 9 False persistent
-          , connAckPresent50 True emptyProperties
+          , connAckPresent50 True noConnAckProperties
           ]
         outputs = lastOutputs50 inputs
         resent = [ackPacketId a | Send (PubRelPacket a) <- outputs]
@@ -1424,7 +1445,7 @@ pubrelOrderResumed =
 endedSessionRefused :: Property
 endedSessionRefused =
   once $
-    let outputs = lastOutputs50 (sessionAfterClose emptyProperties)
+    let outputs = lastOutputs50 (sessionAfterClose noConnectProperties)
      in counterexample (show outputs) $
           property
             ( sentDisconnects outputs == [ReasonCode 0x82]
@@ -1438,14 +1459,14 @@ endedSessionRefused =
 endedByDisconnect :: Property
 endedByDisconnect =
   once $
-    let disconnect = Command (CmdDisconnect (RequestId 6) Disconnect {disconnectReason = ReasonCode 0, disconnectProperties = emptyProperties})
+    let disconnect = Command (CmdDisconnect (RequestId 6) Disconnect {disconnectReason = ReasonCode 0, disconnectProperties = noDisconnectProperties})
         inputs =
-          [ connectClean50 0 False emptyProperties
-          , connAckPresent50 False emptyProperties
+          [ connectClean50 0 False noConnectProperties
+          , connAckPresent50 False noConnAckProperties
           , publishN 5 AtLeastOnce 1
           , disconnect
-          , connectClean50 9 False emptyProperties
-          , connAckPresent50 True emptyProperties
+          , connectClean50 9 False noConnectProperties
+          , connAckPresent50 True noConnAckProperties
           ]
         outputs = lastOutputs50 inputs
      in counterexample (show outputs) $
@@ -1456,20 +1477,20 @@ endedByDisconnect =
 resumedSessionKept :: Property
 resumedSessionKept =
   once $
-    let outlives = emptyProperties {propSessionExpiryInterval = Just 60}
+    let outlives = noConnectProperties {C.propSessionExpiryInterval = SessionExpiryInterval 60}
      in counterexample (show (lastOutputs50 (sessionAfterClose outlives))) $
           property (sentPublishes (lastOutputs50 (sessionAfterClose outlives)) == [(pid 1, True)])
 
 -- | The inputs of an accepted 5.0 connection with one QoS 1 publish in flight,
 -- its close, and a reconnect with Clean Start 0 and Session Present 1.
-sessionAfterClose :: Properties -> [Input]
+sessionAfterClose :: ConnectProperties -> [Input]
 sessionAfterClose properties =
   [ connectClean50 0 False properties
-  , connAckPresent50 False emptyProperties
+  , connAckPresent50 False noConnAckProperties
   , publishN 5 AtLeastOnce 1
   , TransportFailed (userError "gone")
   , connectClean50 9 False properties
-  , connAckPresent50 True emptyProperties
+  , connAckPresent50 True noConnAckProperties
   ]
 
 -- | On 3.1.1 a CleanSession 1 session ends with its connection; a reconnect
@@ -1484,7 +1505,7 @@ cleanSessionEnds311 =
                 ConnAck
                   { connAckSessionPresent = present
                   , connAckResult = ConnAckV311 ReturnAccepted
-                  , connAckProperties = emptyProperties
+                  , connAckProperties = noConnAckProperties
                   }
             )
         inputs =
@@ -1512,18 +1533,18 @@ refusedKeepsSession =
                 ConnAck
                   { connAckSessionPresent = False
                   , connAckResult = ConnAckV50 (ReasonCode 0x87)
-                  , connAckProperties = emptyProperties
+                  , connAckProperties = noConnAckProperties
                   }
             )
         inputs =
           [ connectClean50 0 False persistent
-          , connAckPresent50 False emptyProperties
+          , connAckPresent50 False noConnAckProperties
           , publishN 5 AtLeastOnce 1
           , TransportFailed (userError "gone")
           , connectClean50 9 False persistent
           , refusal
           , connectClean50 10 False persistent
-          , connAckPresent50 True emptyProperties
+          , connAckPresent50 True noConnAckProperties
           ]
         outputs = lastOutputs50 inputs
      in counterexample (show outputs) $
@@ -1542,7 +1563,7 @@ assignedClientId =
                 Connect
                   { connectVersion = MQTT50
                   , connectCleanStart = False
-                  , connectKeepAlive = 0
+                  , connectKeepAlive = KeepAliveDisabled
                   , connectClientId = ClientId ""
                   , connectWill = Nothing
                   , connectUserName = Nothing
@@ -1550,7 +1571,7 @@ assignedClientId =
                   , connectProperties = persistent
                   }
             )
-        inputs = [connectEmpty, connAckPresent50 False emptyProperties {propAssignedClientIdentifier = Just "X"}]
+        inputs = [connectEmpty, connAckPresent50 False noConnAckProperties {CA.propAssignedClientIdentifier = "X"}]
         (_, final) = runVersion MQTT50 inputs
      in counterexample (show (engineSessionClientId final)) $
           property (engineSessionClientId final == Just (ClientId "X"))
@@ -1567,11 +1588,11 @@ openSession MQTT311 =
           ConnAck
             { connAckSessionPresent = False
             , connAckResult = ConnAckV311 ReturnAccepted
-            , connAckProperties = emptyProperties
+            , connAckProperties = noConnAckProperties
             }
       )
   ]
-openSession MQTT50 = [connectClean50 0 False persistent, connAckPresent50 False emptyProperties]
+openSession MQTT50 = [connectClean50 0 False persistent, connAckPresent50 False noConnAckProperties]
 
 -- | An open session with a QoS 1 message awaiting PUBACK, a QoS 2 message
 -- awaiting PUBCOMP, and a QoS 2 message received and not yet released.
@@ -1598,7 +1619,7 @@ snapshotRoundTrip version =
             Nothing -> counterexample "not read back" False
             Just snap ->
               let requests = [RequestId r | r <- [100 .. 99 + fromIntegral (snapshotFlowCount snap)]]
-                  restored = restoreSession testConfig version requests (MonoTime 0) snap
+                  restored = restoreSession version requests (MonoTime 0) snap
                in counterexample (show (savedFlows final)) $
                     property
                       ( savedFlows restored == savedFlows final
@@ -1624,21 +1645,21 @@ restoredAgesInProcess =
                   , messagePayload = Payload "x"
                   , messageQoS = AtLeastOnce
                   , messageRetain = False
-                  , messageProperties = emptyProperties {propMessageExpiryInterval = Just 60}
+                  , messageProperties = noPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval (Just 60)}
                   }
             )
         (_, source) = runVersion MQTT50 (openSession MQTT50 ++ [expiringPublish])
      in case snapshotSession 1000 source >>= loadSession 1000 MQTT50 of
           Nothing -> counterexample "no snapshot" False
           Just snap ->
-            let restored = restoreSession testConfig MQTT50 [RequestId 100] (MonoTime 0) snap
+            let restored = restoreSession MQTT50 [RequestId 100] (MonoTime 0) snap
                 inputs =
                   [ Tick (MonoTime 10000000000)
                   , connectClean50 200 False persistent
-                  , connAckPresent50 True emptyProperties
+                  , connAckPresent50 True noConnAckProperties
                   ]
                 (_, steps) = mapAccumL (flip (step testConfig)) restored inputs
-                resent = [propMessageExpiryInterval (messageProperties (publishMessage p)) | Send (PublishPacket p) <- concat steps]
+                resent = [expiryOf (publishMessage p) | Send (PublishPacket p) <- concat steps]
              in counterexample (show resent) $ property (resent == [Just 50])
 
 -- | The time a snapshot waited is taken off the Message Expiry Interval of
@@ -1656,16 +1677,16 @@ snapshotAges =
                   , messagePayload = Payload "x"
                   , messageQoS = AtLeastOnce
                   , messageRetain = False
-                  , messageProperties = emptyProperties {propMessageExpiryInterval = Just 10}
+                  , messageProperties = noPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval (Just 10)}
                   }
             )
         (_, final) = runVersion MQTT50 (openSession MQTT50 ++ [expiringPublish])
-        expiryOf flow = case flow of
-          SavedPublish _ _ p -> propMessageExpiryInterval (messageProperties (publishMessage p))
+        flowExpiry flow = case flow of
+          SavedPublish _ _ p -> expiryOf (publishMessage p)
           _ -> Nothing
         expiryAt at bytes =
           fmap
-            (map expiryOf . snapshotFlows)
+            (map flowExpiry . snapshotFlows)
             (loadSession at MQTT50 bytes)
      in case snapshotSession 1000 final of
           Nothing -> counterexample "no snapshot" False
@@ -1681,8 +1702,8 @@ snapshotExpires =
     let (_, final) =
           runVersion
             MQTT50
-            [ connectClean50 0 False (emptyProperties {propSessionExpiryInterval = Just 60})
-            , connAckPresent50 False emptyProperties
+            [ connectClean50 0 False (noConnectProperties {C.propSessionExpiryInterval = SessionExpiryInterval 60})
+            , connAckPresent50 False noConnAckProperties
             ]
      in case snapshotSession 1000 final of
           Nothing -> counterexample "no snapshot" False
@@ -1714,7 +1735,7 @@ snapshotRejects =
 sizeRefused :: Property
 sizeRefused =
   once $
-    let limits = emptyProperties {propMaximumPacketSize = Just 10}
+    let limits = noConnAckProperties {CA.propMaximumPacketSize = PacketSize 10}
         before = snd (runVersion MQTT50 (connected50 limits))
         attempt input = runVersion MQTT50 (connected50 limits ++ [input])
         refused r input =
@@ -1735,7 +1756,7 @@ sizeRefused =
 inboundReceiveMax :: Property
 inboundReceiveMax =
   once $
-    let base = [connect50 0 (receiveMax 2), connAck50 0x00 emptyProperties, qos1Publish 1, qos2Publish 2]
+    let base = [connect50 0 (ownReceiveMax 2), connAck50 0x00 noConnAckProperties, qos1Publish 1, qos2Publish 2]
         (steps, _) = runVersion MQTT50 base
         third input = lastOutputs50 (base ++ [input])
         exceeded outputs =
@@ -1756,7 +1777,7 @@ inboundReceiveMax =
 inboundCountReleased :: Property
 inboundCountReleased =
   once $
-    let base = [connect50 0 (receiveMax 1), connAck50 0x00 emptyProperties]
+    let base = [connect50 0 (ownReceiveMax 1), connAck50 0x00 noConnAckProperties]
         afterPuback = base ++ [qos1Publish 1, Enqueued (PacketId 1), qos1Publish 2]
         afterPubcomp =
           base ++ [qos2Publish 1, Enqueued (PacketId 1), Received (PubRelPacket (ack 1)), qos1Publish 2]
@@ -1769,7 +1790,7 @@ inboundCountReleased =
 oversized50 :: Property
 oversized50 =
   once $
-    let outputs = lastOutputs50 (connected50 emptyProperties ++ [Oversized])
+    let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [Oversized])
      in counterexample (show outputs) (property (disconnectThenClose reasonPacketTooLarge outputs))
 
 -- | 'Oversized' before CONNACK closes without DISCONNECT, since nothing but
@@ -1777,7 +1798,7 @@ oversized50 =
 oversizedConnecting :: Property
 oversizedConnecting =
   once $
-    let outputs = lastOutputs50 [connect50 0 emptyProperties, Oversized]
+    let outputs = lastOutputs50 [connect50 0 noConnectProperties, Oversized]
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
@@ -1799,23 +1820,27 @@ oversized311 =
 
 -- | A connected 5.0 engine's inputs, with our CONNECT properties and the
 -- server's CONNACK properties.
-connectedWith :: Properties -> Properties -> [Input]
+connectedWith :: ConnectProperties -> ConnAckProperties -> [Input]
 connectedWith ours theirs = [connect50 0 ours, connAck50 0x00 theirs]
 
 -- | CONNECT properties of a session that outlives its connection: a Session
 -- Expiry Interval of 600 seconds (v5 §3.1.2.11.2). A Clean Start 0 CONNECT
 -- with no such interval ends its session with the connection, so a reconnect
 -- has nothing to resume.
-persistent :: Properties
-persistent = persisting emptyProperties
+persistent :: ConnectProperties
+persistent = persisting noConnectProperties
 
 -- | The given properties with a Session Expiry Interval of 600 seconds.
-persisting :: Properties -> Properties
-persisting properties = properties {propSessionExpiryInterval = Just 600}
+persisting :: ConnectProperties -> ConnectProperties
+persisting properties = properties {C.propSessionExpiryInterval = SessionExpiryInterval 600}
 
--- | CONNECT or CONNACK properties with only a Topic Alias Maximum.
-aliasMax :: Word16 -> Properties
-aliasMax n = emptyProperties {propTopicAliasMaximum = Just n}
+-- | CONNECT properties with only a Topic Alias Maximum.
+ownAliasMax :: Word16 -> ConnectProperties
+ownAliasMax n = noConnectProperties {C.propTopicAliasMaximum = n}
+
+-- | CONNACK properties with only a Topic Alias Maximum.
+aliasMax :: Word16 -> ConnAckProperties
+aliasMax n = noConnAckProperties {CA.propTopicAliasMaximum = n}
 
 -- | An inbound QoS 0 PUBLISH with this topic and Topic Alias.
 aliasedPublish :: TopicName -> Word16 -> Input
@@ -1831,7 +1856,7 @@ aliasedPublish topic alias =
                 , messagePayload = Payload "x"
                 , messageQoS = AtMostOnce
                 , messageRetain = False
-                , messageProperties = emptyProperties {propTopicAlias = Just alias}
+                , messageProperties = noPublishProperties {P.propTopicAlias = TopicAlias alias}
                 }
           }
     )
@@ -1847,7 +1872,7 @@ publishTo r qos topic =
 -- | The topics and Topic Aliases of the PUBLISHes sent.
 sentAliases :: [Output] -> [(TopicName, Maybe Word16)]
 sentAliases outputs =
-  [ (messageTopic m, propTopicAlias (messageProperties m))
+  [ (messageTopic m, aliasOf m)
   | Send (PublishPacket p) <- outputs
   , let m = publishMessage p
   ]
@@ -1855,17 +1880,14 @@ sentAliases outputs =
 -- | The topics and Topic Aliases of the messages delivered.
 delivered :: [Output] -> [(TopicName, Maybe Word16)]
 delivered outputs =
-  [(messageTopic m, propTopicAlias (messageProperties m)) | Deliver _ m <- outputs]
+  [(messageTopic m, aliasOf m) | Deliver _ m <- outputs]
 
--- | An inbound Topic Alias of 0 is Topic Alias invalid: DISCONNECT 0x94, then
--- the close, and nothing is delivered (v5 §3.3.4 rule 1; [MQTT-3.3.2-8]). The
--- codec rejects this alias when decoding; the engine handles it too.
-inboundAliasZero :: Property
-inboundAliasZero =
-  once $
-    let outputs = lastOutputs50 (connectedWith (aliasMax 2) emptyProperties ++ [aliasedPublish (TopicName "t") 0])
-     in counterexample (show outputs) $
-          property (disconnectThenClose reasonTopicAliasInvalid outputs && null (delivered outputs))
+-- | A message's Topic Alias, if it has one.
+aliasOf :: Message PublishProperties -> Maybe Word16
+aliasOf m =
+  case P.propTopicAlias (messageProperties m) of
+    NoTopicAlias -> Nothing
+    TopicAlias alias -> Just alias
 
 -- | An inbound Topic Alias above the Topic Alias Maximum of our CONNECT is
 -- Topic Alias invalid, 0x94 (v5 §3.3.4 rule 1; [MQTT-3.1.2-26]). With no
@@ -1873,8 +1895,8 @@ inboundAliasZero =
 inboundAliasAboveMax :: Property
 inboundAliasAboveMax =
   once $
-    let above = lastOutputs50 (connectedWith (aliasMax 2) emptyProperties ++ [aliasedPublish (TopicName "t") 3])
-        none = lastOutputs50 (connectedWith emptyProperties emptyProperties ++ [aliasedPublish (TopicName "t") 1])
+    let above = lastOutputs50 (connectedWith (ownAliasMax 2) noConnAckProperties ++ [aliasedPublish (TopicName "t") 3])
+        none = lastOutputs50 (connectedWith noConnectProperties noConnAckProperties ++ [aliasedPublish (TopicName "t") 1])
      in counterexample (show (above, none)) $
           property
             ( disconnectThenClose reasonTopicAliasInvalid above
@@ -1888,7 +1910,7 @@ inboundAliasUnknown =
   once $
     let outputs =
           lastOutputs50
-            (connectedWith (aliasMax 2) emptyProperties ++ [aliasedPublish (TopicName "t") 1, aliasedPublish (TopicName "") 2])
+            (connectedWith (ownAliasMax 2) noConnAckProperties ++ [aliasedPublish (TopicName "t") 1, aliasedPublish (TopicName "") 2])
      in counterexample (show outputs) $
           property (disconnectThenClose reasonProtocolError outputs && null (delivered outputs))
 
@@ -1900,7 +1922,7 @@ inboundAliasUsed :: Property
 inboundAliasUsed =
   once $
     let inputs =
-          connectedWith (aliasMax 2) emptyProperties
+          connectedWith (ownAliasMax 2) noConnAckProperties
             ++ [ aliasedPublish (TopicName "a/b") 2
                , aliasedPublish (TopicName "") 2
                , aliasedPublish (TopicName "c") 2
@@ -1921,11 +1943,11 @@ inboundAliasReconnect :: Property
 inboundAliasReconnect =
   once $
     let inputs =
-          connectedWith (aliasMax 2) emptyProperties
+          connectedWith (ownAliasMax 2) noConnAckProperties
             ++ [ aliasedPublish (TopicName "a") 1
                , TransportFailed (userError "gone")
-               , connect50 0 (aliasMax 2)
-               , connAck50 0x00 emptyProperties
+               , connect50 0 (ownAliasMax 2)
+               , connAck50 0x00 noConnAckProperties
                , aliasedPublish (TopicName "") 1
                ]
         outputs = lastOutputs50 inputs
@@ -1939,7 +1961,7 @@ outboundAliasUsed :: Property
 outboundAliasUsed =
   once $
     let inputs =
-          connectedWith emptyProperties (aliasMax 5)
+          connectedWith noConnectProperties (aliasMax 5)
             ++ [ publishTo 5 AtMostOnce (TopicName "a/b")
                , publishTo 6 AtLeastOnce (TopicName "a/b")
                , publishTo 7 AtMostOnce (TopicName "c/d")
@@ -1947,7 +1969,7 @@ outboundAliasUsed =
                ]
         (steps, final) = runVersion MQTT50 inputs
         inFlightAliases =
-          [propTopicAlias (messageProperties (publishMessage p)) | AwaitingPuback _ _ p _ <- toList (engineInFlight final)]
+          [aliasOf (publishMessage p) | AwaitingPuback _ _ p _ <- toList (engineInFlight final)]
      in counterexample (show (drop 2 steps)) $
           property
             ( map sentAliases (drop 2 steps)
@@ -1962,7 +1984,7 @@ outboundAliasMax :: Property
 outboundAliasMax =
   once $
     let inputs =
-          connectedWith emptyProperties (aliasMax 1)
+          connectedWith noConnectProperties (aliasMax 1)
             ++ [publishTo 5 AtMostOnce (TopicName "a"), publishTo 6 AtMostOnce (TopicName "b"), publishTo 7 AtMostOnce (TopicName "b")]
         (steps, _) = runVersion MQTT50 inputs
      in counterexample (show (drop 2 steps)) $
@@ -1973,12 +1995,12 @@ outboundAliasMax =
 outboundNoAlias :: Property
 outboundNoAlias =
   once $
-    let twice limits = connectedWith emptyProperties limits ++ [publishTo 5 AtMostOnce (TopicName "a"), publishTo 6 AtLeastOnce (TopicName "a")]
+    let twice limits = connectedWith noConnectProperties limits ++ [publishTo 5 AtMostOnce (TopicName "a"), publishTo 6 AtLeastOnce (TopicName "a")]
         sentWith limits = concatMap sentAliases (fst (runVersion MQTT50 (twice limits)))
         sent311 = concatMap sentAliases (fst (run (connected ++ [publishTo 5 AtMostOnce (TopicName "a"), publishTo 6 AtMostOnce (TopicName "a")])))
         plain = [(TopicName "a", Nothing), (TopicName "a", Nothing)]
-     in counterexample (show (sentWith (aliasMax 0), sentWith emptyProperties, sent311)) $
-          property (sentWith (aliasMax 0) == plain && sentWith emptyProperties == plain && sent311 == plain)
+     in counterexample (show (sentWith (aliasMax 0), sentWith noConnAckProperties, sent311)) $
+          property (sentWith (aliasMax 0) == plain && sentWith noConnAckProperties == plain && sent311 == plain)
 
 -- | The outbound table is cleared when a new connection starts
 -- ([MQTT-3.3.2-7]). On Session Present 1 the first resend on a topic defines
@@ -2016,19 +2038,19 @@ outboundAliasReconnect =
 reconnectResets :: Property
 reconnectResets =
   once $
-    let limits = (receiveMax 1) {propTopicAliasMaximum = Just 3}
+    let limits = (receiveMax 1) {CA.propTopicAliasMaximum = 3}
         before =
-          [ connectClean50 0 False (persisting (aliasMax 3))
+          [ connectClean50 0 False (persisting (ownAliasMax 3))
           , connAckPresent50 False limits
           , publishTo 5 AtLeastOnce (TopicName "a")
           , aliasedPublish (TopicName "b") 1
           , qos2Publish 7
-          , Command (CmdDisconnect (RequestId 6) Disconnect {disconnectReason = ReasonCode 0, disconnectProperties = emptyProperties})
+          , Command (CmdDisconnect (RequestId 6) Disconnect {disconnectReason = ReasonCode 0, disconnectProperties = noDisconnectProperties})
           ]
         closing = snd (runVersion MQTT50 before)
-        connecting = snd (runVersion MQTT50 (before ++ [connectClean50 9 False (persisting (aliasMax 3))]))
+        connecting = snd (runVersion MQTT50 (before ++ [connectClean50 9 False (persisting (ownAliasMax 3))]))
         (steps, resumed) =
-          runVersion MQTT50 (before ++ [connectClean50 9 False (persisting (aliasMax 3)), connAckPresent50 True (receiveMax 2)])
+          runVersion MQTT50 (before ++ [connectClean50 9 False (persisting (ownAliasMax 3)), connAckPresent50 True (receiveMax 2)])
      in counterexample (show closing ++ "\n" ++ show connecting ++ "\n" ++ show resumed) $
           property
             ( engineConnState closing == Disconnecting
@@ -2053,10 +2075,10 @@ reconnectResets =
 callerAliasRefused :: Property
 callerAliasRefused =
   once $
-    let base = connectedWith emptyProperties (aliasMax 5)
+    let base = connectedWith noConnectProperties (aliasMax 5)
         request qos =
           case publishTo 5 qos (TopicName "a") of
-            Command (CmdPublish r m) -> Command (CmdPublish r m {messageProperties = emptyProperties {propTopicAlias = Just 1}})
+            Command (CmdPublish r m) -> Command (CmdPublish r m {messageProperties = noPublishProperties {P.propTopicAlias = TopicAlias 1}})
             other -> other
         before = snd (runVersion MQTT50 base)
         refused qos =
@@ -2075,12 +2097,12 @@ callerAliasRefused =
 aliasSizeFallback :: Property
 aliasSizeFallback =
   once $
-    let limits n = (aliasMax 5) {propMaximumPacketSize = Just n}
-        (small, smallFinal) = runVersion MQTT50 (connectedWith emptyProperties (limits 10) ++ [publishN 5 AtLeastOnce 1])
+    let limits n = (aliasMax 5) {CA.propMaximumPacketSize = PacketSize n}
+        (small, smallFinal) = runVersion MQTT50 (connectedWith noConnectProperties (limits 10) ++ [publishN 5 AtLeastOnce 1])
         (large, _) =
-          runVersion MQTT50 (connectedWith emptyProperties (limits 12) ++ [publishN 5 AtLeastOnce 1, publishN 6 AtLeastOnce 3])
+          runVersion MQTT50 (connectedWith noConnectProperties (limits 12) ++ [publishN 5 AtLeastOnce 1, publishN 6 AtLeastOnce 3])
         sizes outputs = [either (const 0) ByteString.length (encodePacket MQTT50 (PublishPacket p)) | Send (PublishPacket p) <- outputs]
-        tooLarge = lastOutputs50 (connectedWith emptyProperties (limits 10) ++ [publishN 5 AtLeastOnce 3])
+        tooLarge = lastOutputs50 (connectedWith noConnectProperties (limits 10) ++ [publishN 5 AtLeastOnce 3])
      in counterexample (show (drop 2 small, drop 2 large, tooLarge)) $
           property
             ( sentAliases (last small) == [(TopicName "t", Nothing)]
@@ -2109,7 +2131,7 @@ sharedA :: SubscriptionFilter
 sharedA = SharedSubscription (SharedFilter "g" (TopicFilter "a"))
 
 -- | A subscribe request with request identifier 7.
-subscribeWith :: NonEmpty Subscription -> Properties -> Input
+subscribeWith :: NonEmpty Subscription -> SubscribeProperties -> Input
 subscribeWith subscriptions properties = Command (CmdSubscribe (RequestId 7) subscriptions properties)
 
 -- | A subscribe request for two plain filters, request identifier 7.
@@ -2119,7 +2141,7 @@ subscribeTwo =
     ( Subscription (PlainFilter (TopicFilter "a")) (plainOptions AtLeastOnce)
         :| [Subscription (PlainFilter (TopicFilter "b/#")) (plainOptions ExactlyOnce)]
     )
-    emptyProperties
+    noSubscribeProperties
 
 -- | An unsubscribe request for two plain filters, request identifier 8.
 unsubscribeTwo :: Input
@@ -2128,30 +2150,30 @@ unsubscribeTwo =
     ( CmdUnsubscribe
         (RequestId 8)
         (PlainFilter (TopicFilter "a") :| [PlainFilter (TopicFilter "b/#")])
-        emptyProperties
+        noUnsubscribeProperties
     )
 
 -- | A SUBACK with this packet identifier and these codes.
-subAck :: Word -> [Word8] -> Input
+subAck :: Word -> NonEmpty Word8 -> Input
 subAck p codes =
   Received
     ( SubAckPacket
-        SubAck
-          { subAckPacketId = PacketId (fromIntegral p)
-          , subAckProperties = emptyProperties
-          , subAckReasons = map ReasonCode codes
+        SomeAck
+          { ackPacketId = PacketId (fromIntegral p)
+          , ackReason = fmap ReasonCode codes
+          , ackProperties = noAckProperties
           }
     )
 
 -- | An UNSUBACK with this packet identifier and these codes.
-unsubAck :: Word -> [Word8] -> Input
+unsubAck :: Word -> NonEmpty Word8 -> Input
 unsubAck p codes =
   Received
     ( UnsubAckPacket
-        UnsubAck
-          { unsubAckPacketId = PacketId (fromIntegral p)
-          , unsubAckProperties = emptyProperties
-          , unsubAckReasons = map ReasonCode codes
+        SomeAck
+          { ackPacketId = PacketId (fromIntegral p)
+          , ackReason = fmap ReasonCode codes
+          , ackProperties = noAckProperties
           }
     )
 
@@ -2168,10 +2190,10 @@ sharedNoLocalRefused =
     let noLocal = (plainOptions AtMostOnce) {subOptNoLocal = True}
         outputs =
           lastOutputs50
-            ( connected50 emptyProperties
+            ( connected50 noConnAckProperties
                 ++ [ subscribeWith
                        (Subscription (PlainFilter (TopicFilter "x")) (plainOptions AtMostOnce) :| [Subscription sharedA noLocal])
-                       emptyProperties
+                       noSubscribeProperties
                    ]
             )
      in outputs === [Complete (RequestId 7) (LocalFailure (InvalidRequest NoLocalOnSharedSubscription))]
@@ -2183,34 +2205,23 @@ sharedNoLocalAllowed =
   once $
     let noLocal = (plainOptions AtMostOnce) {subOptNoLocal = True}
         subscriptions = Subscription (PlainFilter (TopicFilter "x")) noLocal :| [Subscription sharedA (plainOptions AtLeastOnce)]
-        outputs = lastOutputs50 (connected50 emptyProperties ++ [subscribeWith subscriptions emptyProperties])
+        outputs = lastOutputs50 (connected50 noConnAckProperties ++ [subscribeWith subscriptions noSubscribeProperties])
      in counterexample (show outputs) $
           map subscribeSubscriptions (sentSubscribes outputs) === [subscriptions]
-
--- | A Subscription Identifier of 0 is a Protocol Error, as is one given more
--- than once; the largest is 268,435,455 (v5 §3.8.2.1.2). Each is refused
--- before sending, with 'InvalidRequest'.
-subIdRefused :: Property
-subIdRefused =
-  once $
-    let refused ids =
-          lastOutputs50 (connected50 emptyProperties ++ [subscribeWith (one "a") (withIds ids)])
-        expected = [Complete (RequestId 7) (LocalFailure (InvalidRequest (InvalidProperties "SUBSCRIBE Properties")))]
-     in map refused [[0], [268435456], [1, 2], [5, 5]] === replicate 4 expected
 
 -- | A valid Subscription Identifier is sent as given, in the SUBSCRIBE
 -- properties: property 0x0B and its Variable Byte Integer on the wire.
 subIdSent :: Property
 subIdSent =
   once $
-    let sent ids = sentSubscribes (lastOutputs50 (connected50 emptyProperties ++ [subscribeWith (one "a") (withIds ids)]))
-        wire ids = map (encodePacket MQTT50 . SubscribePacket) (sent ids)
+    let sent subId = sentSubscribes (lastOutputs50 (connected50 noConnAckProperties ++ [subscribeWith (one "a") (withId subId)]))
+        wire subId = map (encodePacket MQTT50 . SubscribePacket) (sent subId)
         hasId bytes = either (const False) (ByteString.isInfixOf (ByteString.pack bytes))
-     in counterexample (show (wire [1], wire [268435455])) $
-          map (propSubscriptionIdentifiers . subscribeProperties) (sent [1] ++ sent [268435455])
-            === [[1], [268435455]]
-            .&&. property (all (hasId [0x0B, 0x01]) (wire [1]))
-            .&&. property (all (hasId [0x0B, 0xFF, 0xFF, 0xFF, 0x7F]) (wire [268435455]))
+     in counterexample (show (wire 1, wire 268435455)) $
+          map (fmap getSubscriptionIdentifier . S.propSubscriptionIdentifier . subscribeProperties) (sent 1 ++ sent 268435455)
+            === [Just 1, Just 268435455]
+            .&&. property (all (hasId [0x0B, 0x01]) (wire 1))
+            .&&. property (all (hasId [0x0B, 0xFF, 0xFF, 0xFF, 0x7F]) (wire 268435455))
 
 -- | The specification puts no MUST NOT on the client when the CONNACK says
 -- wildcard subscriptions, Subscription Identifiers or shared subscriptions
@@ -2220,13 +2231,13 @@ availabilityNotRefused :: Property
 availabilityNotRefused =
   once $
     let unavailable =
-          emptyProperties
-            { propWildcardSubscriptionAvailable = Just False
-            , propSubscriptionIdentifierAvailable = Just False
-            , propSharedSubscriptionAvailable = Just False
+          noConnAckProperties
+            { CA.propWildcardSubscriptionAvailable = False
+            , CA.propSubscriptionIdentifierAvailable = False
+            , CA.propSharedSubscriptionAvailable = False
             }
         subscriptions = Subscription (PlainFilter (TopicFilter "a/+")) (plainOptions AtMostOnce) :| [Subscription sharedA (plainOptions AtMostOnce)]
-        (steps, final) = runVersion MQTT50 (connected50 unavailable ++ [subscribeWith subscriptions (withIds [9])])
+        (steps, final) = runVersion MQTT50 (connected50 unavailable ++ [subscribeWith subscriptions (withId 9)])
         negotiated = engineNegotiated final
      in counterexample (show (last steps)) $
           property
@@ -2241,11 +2252,11 @@ availabilityNotRefused =
 availabilityServerDisconnect :: Property
 availabilityServerDisconnect =
   once $
-    let disconnect = Disconnect {disconnectReason = ReasonCode 0xA2, disconnectProperties = emptyProperties}
+    let disconnect = Disconnect {disconnectReason = ReasonCode 0xA2, disconnectProperties = noDisconnectProperties}
         outputs =
           lastOutputs50
-            ( connected50 emptyProperties {propWildcardSubscriptionAvailable = Just False}
-                ++ [subscribeWith (one "a/#") emptyProperties, Received (DisconnectPacket disconnect)]
+            ( connected50 noConnAckProperties {CA.propWildcardSubscriptionAvailable = False}
+                ++ [subscribeWith (one "a/#") noSubscribeProperties, Received (DisconnectPacket disconnect)]
             )
      in counterexample (show outputs) $
           property
@@ -2274,7 +2285,7 @@ optionBits =
             + fromIntegral (fromEnum (subOptRetainHandling o)) * 0x10 :: Word8
         optionByte o =
           [ ByteString.last bytes
-          | s <- sentSubscribes (lastOutputs50 (connected50 emptyProperties ++ [subscribeWith (Subscription (PlainFilter (TopicFilter "a")) o :| []) emptyProperties]))
+          | s <- sentSubscribes (lastOutputs50 (connected50 noConnAckProperties ++ [subscribeWith (Subscription (PlainFilter (TopicFilter "a")) o :| []) noSubscribeProperties]))
           , Right bytes <- [encodePacket MQTT50 (SubscribePacket s)]
           ]
      in map optionByte combos === map (\o -> [expected o]) combos
@@ -2284,8 +2295,8 @@ optionBits =
 subAckPassThrough :: Property
 subAckPassThrough =
   once $
-    let outputs50 = lastOutputs50 (connected50 emptyProperties ++ [subscribeTwo, subAck 1 [0x8F, 0x01]])
-        outputs311 = lastOutputs (connected ++ [subscribeTwo, subAck 1 [0x80, 0x02]])
+    let outputs50 = lastOutputs50 (connected50 noConnAckProperties ++ [subscribeTwo, subAck 1 (0x8F :| [0x01])])
+        outputs311 = lastOutputs (connected ++ [subscribeTwo, subAck 1 (0x80 :| [0x02])])
      in (outputs50, outputs311)
           === ( [Complete (RequestId 7) (SubscribeResult [ReasonCode 0x8F, ReasonCode 0x01])]
               , [Complete (RequestId 7) (SubscribeResult [ReasonCode 0x80, ReasonCode 0x02])]
@@ -2293,10 +2304,10 @@ subAckPassThrough =
 
 -- | A 5.0 SUBACK whose number of codes differs from the SUBSCRIBE's filters
 -- is a Protocol Error: DISCONNECT 0x82, then close, and the request fails.
-subAckMismatch50 :: [Word8] -> Property
+subAckMismatch50 :: NonEmpty Word8 -> Property
 subAckMismatch50 codes =
   once $
-    let outputs = lastOutputs50 (connected50 emptyProperties ++ [subscribeTwo, subAck 1 codes])
+    let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [subscribeTwo, subAck 1 codes])
      in counterexample (show outputs) $
           property
             ( disconnectThenClose reasonProtocolError outputs
@@ -2308,7 +2319,7 @@ subAckMismatch50 codes =
 subAckMismatch311 :: Property
 subAckMismatch311 =
   once $
-    let outputs = lastOutputs (connected ++ [subscribeTwo, subAck 1 [1]])
+    let outputs = lastOutputs (connected ++ [subscribeTwo, subAck 1 (1 :| [])])
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
@@ -2321,31 +2332,32 @@ subAckMismatch311 =
 unsubAckPassThrough :: Property
 unsubAckPassThrough =
   once $
-    lastOutputs50 (connected50 emptyProperties ++ [unsubscribeTwo, unsubAck 1 [0x00, 0x11]])
+    lastOutputs50 (connected50 noConnAckProperties ++ [unsubscribeTwo, unsubAck 1 (0x00 :| [0x11])])
       === [Complete (RequestId 8) (UnsubscribeResult [ReasonCode 0x00, ReasonCode 0x11])]
 
 -- | A 5.0 UNSUBACK with the wrong number of codes is a Protocol Error.
 unsubAckMismatch50 :: Property
 unsubAckMismatch50 =
   once $
-    let outputs = lastOutputs50 (connected50 emptyProperties ++ [unsubscribeTwo, unsubAck 1 [0x00]])
+    let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [unsubscribeTwo, unsubAck 1 (0x00 :| [])])
      in counterexample (show outputs) (property (disconnectThenClose reasonProtocolError outputs))
 
 -- | A 3.1.1 UNSUBACK carries no reason codes (v3 §3.11.3), so the request
--- completes with none, whatever the number of filters.
+-- completes with none, whatever the number of filters. The codec decodes it
+-- with the single reason 0x00.
 unsubAck311 :: Property
 unsubAck311 =
   once $
-    lastOutputs (connected ++ [unsubscribeTwo, unsubAck 1 []])
+    lastOutputs (connected ++ [unsubscribeTwo, unsubAck 1 (0x00 :| [])])
       === [Complete (RequestId 8) (UnsubscribeResult [])]
 
 -- | One plain filter at QoS 0.
 one :: Text -> NonEmpty Subscription
 one f = Subscription (PlainFilter (TopicFilter f)) (plainOptions AtMostOnce) :| []
 
--- | SUBSCRIBE properties with these Subscription Identifiers.
-withIds :: [Word32] -> Properties
-withIds ids = emptyProperties {propSubscriptionIdentifiers = ids}
+-- | SUBSCRIBE properties with this Subscription Identifier.
+withId :: Word32 -> SubscribeProperties
+withId subId = noSubscribeProperties {S.propSubscriptionIdentifier = integralToSubscriptionIdentifier subId}
 
 -- Message Expiry helpers ------------------------------------------------------
 
@@ -2358,9 +2370,13 @@ expiring r qos interval =
       Command
         ( CmdPublish
             requestId
-            message {messageProperties = emptyProperties {propMessageExpiryInterval = interval}}
+            message {messageProperties = noPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval interval}}
         )
     other -> other
+
+-- | A message's Message Expiry Interval, if it has one.
+expiryOf :: Message PublishProperties -> Maybe Word32
+expiryOf = getMessageExpiryInterval . P.propMessageExpiryInterval . messageProperties
 
 -- | A 'Tick' at this many milliseconds.
 tickMs :: Word -> Input
@@ -2369,15 +2385,14 @@ tickMs ms = Tick (MonoTime (fromIntegral ms * 1000000))
 -- | The PUBLISHes sent, as (packet identifier, DUP, Message Expiry Interval).
 sentExpiries :: [Output] -> [(Maybe PacketId, Bool, Maybe Word32)]
 sentExpiries outputs =
-  [ (publishPacketId p, publishDup p, propMessageExpiryInterval (messageProperties (publishMessage p)))
+  [ (publishPacketId p, publishDup p, expiryOf (publishMessage p))
   | Send (PublishPacket p) <- outputs
   ]
 
 -- | The Message Expiry Intervals of the in-flight messages, as kept.
 keptExpiries :: Engine -> [Maybe Word32]
-keptExpiries engine = [interval p | inFlight <- toList (engineInFlight engine), Just p <- [publishOf inFlight]]
+keptExpiries engine = [expiryOf (publishMessage p) | inFlight <- toList (engineInFlight engine), Just p <- [publishOf inFlight]]
   where
-    interval = propMessageExpiryInterval . messageProperties . publishMessage
     publishOf (AwaitingPuback _ _ p _) = Just p
     publishOf (AwaitingPubrec _ _ p _) = Just p
     publishOf (AwaitingPubcomp _ _) = Nothing
@@ -2388,14 +2403,14 @@ keptExpiries engine = [interval p | inFlight <- toList (engineInFlight engine), 
 resumedAfter :: [Input] -> Word -> [Input]
 resumedAfter publishes ms =
   [ connectClean50 0 False persistent
-  , connAckPresent50 False emptyProperties
+  , connAckPresent50 False noConnAckProperties
   , tickMs 0
   ]
     ++ publishes
     ++ [ TransportFailed (userError "gone")
        , tickMs ms
        , connectClean50 9 False persistent
-       , connAckPresent50 True emptyProperties
+       , connAckPresent50 True noConnAckProperties
        ]
 
 -- 5.0 Message Expiry ----------------------------------------------------------
@@ -2422,7 +2437,7 @@ expiryWaitingExpired =
           property
             ( steps !! 5 == [Complete (RequestId 6) (LocalFailure MessageExpired)]
                 && not (any isSend outputs)
-                && null (engineInUse final)
+                && null (inUse final)
                 && null (engineWaiting final)
                 && null (engineInFlight final)
             )
@@ -2467,7 +2482,7 @@ expiryResendExpired =
             ( Complete (RequestId 5) (LocalFailure MessageExpired) `elem` resumed
                 && null (sentExpiries resumed)
                 && null (engineInFlight afterResume)
-                && toList (engineInUse afterResume) == [PacketId 1]
+                && inUse afterResume == [PacketId 1]
                 && sentPublishes (last steps) == [(pid 2, False)]
             )
 
@@ -2529,8 +2544,8 @@ expiryAbsent =
 expiryQoS0 :: Property
 expiryQoS0 =
   once $
-    let five = lastOutputs50 (connected50 emptyProperties ++ [tickMs 7000, expiring 5 AtMostOnce (Just 5)])
-        zero = lastOutputs50 (connected50 emptyProperties ++ [tickMs 7000, expiring 5 AtMostOnce (Just 0)])
+    let five = lastOutputs50 (connected50 noConnAckProperties ++ [tickMs 7000, expiring 5 AtMostOnce (Just 5)])
+        zero = lastOutputs50 (connected50 noConnAckProperties ++ [tickMs 7000, expiring 5 AtMostOnce (Just 0)])
      in counterexample (show (five, zero)) $
           property
             ( sentExpiries five == [(Nothing, False, Just 5)]
@@ -2550,9 +2565,9 @@ redirectDisconnect code =
     let disconnect =
           Disconnect
             { disconnectReason = ReasonCode code
-            , disconnectProperties = emptyProperties {propServerReference = Just "other:1883"}
+            , disconnectProperties = noDisconnectProperties {D.propServerReference = "other:1883"}
             }
-        (steps, final) = runVersion MQTT50 (connected50 emptyProperties ++ [Received (DisconnectPacket disconnect)])
+        (steps, final) = runVersion MQTT50 (connected50 noConnAckProperties ++ [Received (DisconnectPacket disconnect)])
         outputs = last steps
      in counterexample (show outputs) $
           property
@@ -2572,9 +2587,9 @@ redirectConnAck =
           ConnAck
             { connAckSessionPresent = False
             , connAckResult = ConnAckV50 (ReasonCode 0x9C)
-            , connAckProperties = emptyProperties {propServerReference = Just "a:1883 b:1883"}
+            , connAckProperties = noConnAckProperties {CA.propServerReference = "a:1883 b:1883"}
             }
-        (steps, final) = runVersion MQTT50 [connect50 0 emptyProperties, Received (ConnAckPacket refusal)]
+        (steps, final) = runVersion MQTT50 [connect50 0 noConnectProperties, Received (ConnAckPacket refusal)]
         outputs = last steps
      in counterexample (show outputs) $
           property
@@ -2613,9 +2628,13 @@ expiryTickBlocked =
 
 -- AUTH helpers ----------------------------------------------------------------
 
--- | Properties with this Authentication Method.
-withMethod :: Text -> Properties
-withMethod m = emptyProperties {propAuthenticationMethod = Just m}
+-- | CONNECT properties with this Authentication Method.
+withMethod :: Text -> ConnectProperties
+withMethod m = noConnectProperties {C.propAuthenticationMethod = m}
+
+-- | CONNACK properties with this Authentication Method.
+connAckWithMethod :: Text -> ConnAckProperties
+connAckWithMethod m = noConnAckProperties {CA.propAuthenticationMethod = m}
 
 -- | An AUTH with this reason code, Authentication Method and Authentication
 -- Data.
@@ -2623,7 +2642,7 @@ authOf :: Word8 -> Maybe Text -> ByteString.ByteString -> Auth
 authOf code m bytes =
   Auth
     { authReason = ReasonCode code
-    , authProperties = emptyProperties {propAuthenticationMethod = m, propAuthenticationData = Just bytes}
+    , authProperties = noAuthProperties {A.propAuthenticationMethod = fromMaybe "" m, A.propAuthenticationData = bytes}
     }
 
 -- | A server AUTH.
@@ -2636,7 +2655,7 @@ connectingAuth = [connect50 0 (withMethod "M")]
 
 -- | A 5.0 connection whose CONNECT and CONNACK carried method "M".
 connectedAuth :: [Input]
-connectedAuth = connectingAuth ++ [connAck50 0x00 (withMethod "M")]
+connectedAuth = connectingAuth ++ [connAck50 0x00 (connAckWithMethod "M")]
 
 -- | A re-authentication request.
 reauth :: Word -> Auth -> Input
@@ -2667,7 +2686,7 @@ authHappy =
           connectingAuth
             ++ [ Received (AuthPacket challenge)
                , AuthAnswer (authOf 0x00 (Just "M") "client-final")
-               , connAck50 0x00 (withMethod "M")
+               , connAck50 0x00 (connAckWithMethod "M")
                ]
         (steps, final) = runVersion MQTT50 inputs
         started = snd (runVersion MQTT50 connectingAuth)
@@ -2688,8 +2707,8 @@ authHappy =
 authNoMethod :: Property
 authNoMethod =
   once $
-    let connecting = lastOutputs50 [connect50 0 emptyProperties, serverAuth 0x18 (Just "M") "x"]
-        open = lastOutputs50 (connected50 emptyProperties ++ [serverAuth 0x18 (Just "M") "x"])
+    let connecting = lastOutputs50 [connect50 0 noConnectProperties, serverAuth 0x18 (Just "M") "x"]
+        open = lastOutputs50 (connected50 noConnAckProperties ++ [serverAuth 0x18 (Just "M") "x"])
      in counterexample (show (connecting, open)) $
           property
             ( silentProtocolError connecting
@@ -2721,9 +2740,9 @@ authSuccessBeforeConnAck =
 connAckNoMethod :: Property
 connAckNoMethod =
   once $
-    let missing = lastOutputs50 (connectingAuth ++ [connAck50 0x00 emptyProperties])
-        other = lastOutputs50 (connectingAuth ++ [connAck50 0x00 (withMethod "N")])
-        refused = lastOutputs50 (connectingAuth ++ [connAck50 0x87 emptyProperties])
+    let missing = lastOutputs50 (connectingAuth ++ [connAck50 0x00 noConnAckProperties])
+        other = lastOutputs50 (connectingAuth ++ [connAck50 0x00 (connAckWithMethod "N")])
+        refused = lastOutputs50 (connectingAuth ++ [connAck50 0x87 noConnAckProperties])
      in counterexample (show (missing, other, refused)) $
           property
             ( disconnectThenClose reasonProtocolError missing
@@ -2738,7 +2757,7 @@ connAckNoMethod =
 connAckUnexpectedMethod :: Property
 connAckUnexpectedMethod =
   once $
-    let outputs = lastOutputs50 [connect50 0 emptyProperties, connAck50 0x00 (withMethod "N")]
+    let outputs = lastOutputs50 [connect50 0 noConnectProperties, connAck50 0x00 (connAckWithMethod "N")]
      in counterexample (show outputs) $
           property
             ( disconnectThenClose reasonProtocolError outputs
@@ -2787,7 +2806,7 @@ authAnswerIgnored =
           ( check connectedAuth answer
               && check connectedAuth (AuthFailed "late")
               && check connectingAuth answer
-              && check (connected50 emptyProperties) (AuthFailed "late")
+              && check (connected50 noConnAckProperties) (AuthFailed "late")
               && check [] answer
           )
 
@@ -2801,7 +2820,7 @@ authAnswerAfterConnAck =
             MQTT50
             ( connectingAuth
                 ++ [ serverAuth 0x18 (Just "M") "s"
-                   , connAck50 0x00 (withMethod "M")
+                   , connAck50 0x00 (connAckWithMethod "M")
                    , AuthAnswer (authOf 0x18 (Just "M") "c")
                    ]
             )
@@ -2815,7 +2834,7 @@ authAnswerAfterConnAck =
 reauthNotAuthenticated :: Property
 reauthNotAuthenticated =
   once $
-    let outputs = lastOutputs50 (connected50 emptyProperties ++ [reauth 7 (authOf 0x19 (Just "M") "d")])
+    let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [reauth 7 (authOf 0x19 (Just "M") "d")])
      in outputs === [Complete (RequestId 7) (LocalFailure NotAuthenticated)]
 
 -- | 3.1.1 has no AUTH: a re-authentication always fails with
@@ -2918,7 +2937,7 @@ reauthFailed =
           lastOutputs50
             (connectedAuth ++ [reauth 7 (authOf 0x19 Nothing "a"), serverAuth 0x18 (Just "M") "s", AuthFailed "nope"])
      in outputs
-          === [ Send (DisconnectPacket Disconnect {disconnectReason = ReasonCode 0x80, disconnectProperties = emptyProperties})
+          === [ Send (DisconnectPacket Disconnect {disconnectReason = ReasonCode 0x80, disconnectProperties = noDisconnectProperties})
               , Complete (RequestId 7) (LocalFailure NotConnected)
               , Close (ClosedAuthFailed "nope")
               ]
@@ -2960,7 +2979,7 @@ authNoExchange =
 reauthServerDisconnect :: Property
 reauthServerDisconnect =
   once $
-    let disconnect = Disconnect {disconnectReason = ReasonCode 0x87, disconnectProperties = emptyProperties}
+    let disconnect = Disconnect {disconnectReason = ReasonCode 0x87, disconnectProperties = noDisconnectProperties}
         outputs =
           lastOutputs50
             (connectedAuth ++ [reauth 7 (authOf 0x19 Nothing "a"), Received (DisconnectPacket disconnect)])
@@ -2973,11 +2992,11 @@ reauthServerDisconnect =
 
 -- | A subscribe request for one plain filter, request identifier 7.
 plainSubscribe :: Text -> Input
-plainSubscribe f = subscribeWith (Subscription (PlainFilter (TopicFilter f)) (plainOptions AtMostOnce) :| []) emptyProperties
+plainSubscribe f = subscribeWith (Subscription (PlainFilter (TopicFilter f)) (plainOptions AtMostOnce) :| []) noSubscribeProperties
 
 -- | An unsubscribe request for one plain filter, request identifier 8.
 plainUnsubscribe :: Text -> Input
-plainUnsubscribe f = Command (CmdUnsubscribe (RequestId 8) (PlainFilter (TopicFilter f) :| []) emptyProperties)
+plainUnsubscribe f = Command (CmdUnsubscribe (RequestId 8) (PlainFilter (TopicFilter f) :| []) noUnsubscribeProperties)
 
 -- | On 5.0 the server reads a filter starting with @$share/@ as a shared
 -- subscription (v5 §4.8.2, [MQTT-4.8.2-1]), so a 'PlainFilter' with that
@@ -2987,8 +3006,8 @@ plainShareRefused :: Property
 plainShareRefused =
   once $
     let refusal r = [Complete (RequestId r) (LocalFailure (InvalidRequest (SharePrefixInPlainFilter "$share/g/a")))]
-        subscribed = lastOutputs50 (connected50 emptyProperties ++ [plainSubscribe "$share/g/a"])
-        unsubscribed = lastOutputs50 (connected50 emptyProperties ++ [plainUnsubscribe "$share/g/a"])
+        subscribed = lastOutputs50 (connected50 noConnAckProperties ++ [plainSubscribe "$share/g/a"])
+        unsubscribed = lastOutputs50 (connected50 noConnAckProperties ++ [plainUnsubscribe "$share/g/a"])
      in counterexample (show (subscribed, unsubscribed)) $
           property (subscribed == refusal 7 && unsubscribed == refusal 8)
 
@@ -3010,7 +3029,7 @@ plainShare311 =
 connAckSuccess :: Property
 connAckSuccess =
   once $
-    let (steps, engine) = runVersion MQTT50 [connect50 0 emptyProperties, connAck50 0x00 emptyProperties]
+    let (steps, engine) = runVersion MQTT50 [connect50 0 noConnectProperties, connAck50 0x00 noConnAckProperties]
      in counterexample (show steps) $
           property (engineConnState engine == Connected && not (any isSend (last steps)))
 
@@ -3021,7 +3040,7 @@ connAckSuccess =
 connAckReserved :: Property
 connAckReserved =
   once $
-    let inputs = [connect50 0 emptyProperties, connAck50 0x18 emptyProperties]
+    let inputs = [connect50 0 noConnectProperties, connAck50 0x18 noConnAckProperties]
         (steps, engine) = runVersion MQTT50 inputs
         outputs = last steps
      in counterexample (show outputs) $
@@ -3036,7 +3055,7 @@ connAckReserved =
 connAckRefusal :: Property
 connAckRefusal =
   once $
-    let outputs = lastOutputs50 [connect50 0 emptyProperties, connAck50 0x85 emptyProperties]
+    let outputs = lastOutputs50 [connect50 0 noConnectProperties, connAck50 0x85 noConnAckProperties]
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
@@ -3047,7 +3066,7 @@ connAckRefusal =
 -- configuration.
 lastOutputsWith :: Config -> [Input] -> [Output]
 lastOutputsWith config inputs =
-  case snd (mapAccumL (flip (step config)) (newEngine MQTT50 config) inputs) of
+  case snd (mapAccumL (flip (step config)) (newEngine MQTT50) inputs) of
     [] -> []
     steps -> last steps
 
@@ -3065,7 +3084,7 @@ utf8Publish payload =
                 , messagePayload = Payload payload
                 , messageQoS = AtMostOnce
                 , messageRetain = False
-                , messageProperties = emptyProperties {propPayloadFormatIndicator = Just True}
+                , messageProperties = noPublishProperties {P.propPayloadFormatIndicator = True}
                 }
           }
     )
@@ -3078,8 +3097,8 @@ payloadFormatChecked :: Property
 payloadFormatChecked =
   once $
     let config = testConfig {configCheckPayloadFormat = True}
-        bad = lastOutputsWith config (connected50 emptyProperties ++ [utf8Publish (ByteString.pack [0x61, 0xFF])])
-        good = lastOutputsWith config (connected50 emptyProperties ++ [utf8Publish "caf\195\169"])
+        bad = lastOutputsWith config (connected50 noConnAckProperties ++ [utf8Publish (ByteString.pack [0x61, 0xFF])])
+        good = lastOutputsWith config (connected50 noConnAckProperties ++ [utf8Publish "caf\195\169"])
      in counterexample (show (bad, good)) $
           property
             ( disconnectThenClose reasonPayloadFormatInvalid bad
@@ -3093,7 +3112,7 @@ payloadFormatUnchecked :: Property
 payloadFormatUnchecked =
   once $
     let config = testConfig {configCheckPayloadFormat = False}
-        outputs = lastOutputsWith config (connected50 emptyProperties ++ [utf8Publish (ByteString.pack [0x61, 0xFF])])
+        outputs = lastOutputsWith config (connected50 noConnAckProperties ++ [utf8Publish (ByteString.pack [0x61, 0xFF])])
      in counterexample (show outputs) $
           property (not (any isSend outputs) && length (delivered outputs) == 1)
 
@@ -3104,7 +3123,7 @@ payloadFormatUnchecked =
 pingRepeatsUntilTimeout :: Property
 pingRepeatsUntilTimeout =
   once $
-    let inputs = [connect50 1 emptyProperties, connAck50 0x00 emptyProperties] ++ ticksTo 6000
+    let inputs = [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties] ++ ticksTo 6000
         (steps, _) = runVersion MQTT50 inputs
         pings = pingTimes inputs steps
         closes = [t | (Tick (MonoTime t), outputs) <- zip inputs steps, Close ClosedPingTimeout <- outputs]
@@ -3136,9 +3155,9 @@ disconnectReasonCheck :: Property
 disconnectReasonCheck =
   once $
     let request code =
-          Command (CmdDisconnect (RequestId 9) Disconnect {disconnectReason = ReasonCode code, disconnectProperties = emptyProperties})
-        (refusedSteps, refusedEngine) = runVersion MQTT50 (connected50 emptyProperties ++ [request 0x87])
-        allowed = lastOutputs50 (connected50 emptyProperties ++ [request 0x04])
+          Command (CmdDisconnect (RequestId 9) Disconnect {disconnectReason = ReasonCode code, disconnectProperties = noDisconnectProperties})
+        (refusedSteps, refusedEngine) = runVersion MQTT50 (connected50 noConnAckProperties ++ [request 0x87])
+        allowed = lastOutputs50 (connected50 noConnAckProperties ++ [request 0x04])
      in counterexample (show (last refusedSteps, allowed)) $
           property
             ( last refusedSteps == [Complete (RequestId 9) (LocalFailure (InvalidDisconnectReason (ReasonCode 0x87)))]
@@ -3149,11 +3168,11 @@ disconnectReasonCheck =
 disconnectTooLarge :: Property
 disconnectTooLarge =
   once $
-    let limits = emptyProperties {propMaximumPacketSize = Just 10}
+    let limits = noConnAckProperties {CA.propMaximumPacketSize = PacketSize 10}
         before = snd (runVersion MQTT50 (connected50 limits))
         request d = Command (CmdDisconnect (RequestId 9) d)
-        large = Disconnect {disconnectReason = ReasonCode 0x00, disconnectProperties = emptyProperties {propReasonString = Just "far too long"}}
-        small = Disconnect {disconnectReason = ReasonCode 0x00, disconnectProperties = emptyProperties}
+        large = Disconnect {disconnectReason = ReasonCode 0x00, disconnectProperties = noDisconnectProperties {D.propReasonString = Just "far too long"}}
+        small = Disconnect {disconnectReason = ReasonCode 0x00, disconnectProperties = noDisconnectProperties}
         (refusedSteps, refusedEngine) = runVersion MQTT50 (connected50 limits ++ [request large])
         sentOutputs = lastOutputs50 (connected50 limits ++ [request small])
      in counterexample (show (last refusedSteps, sentOutputs)) $
@@ -3175,7 +3194,7 @@ qos1AfterPuback =
     let again = case qos1Publish 7 of
           Received (PublishPacket p) -> Received (PublishPacket p {publishDup = True})
           other -> other
-        (steps, _) = runVersion MQTT50 (connected50 emptyProperties ++ [qos1Publish 7, Enqueued (PacketId 7), again, Enqueued (PacketId 7)])
+        (steps, _) = runVersion MQTT50 (connected50 noConnAckProperties ++ [qos1Publish 7, Enqueued (PacketId 7), again, Enqueued (PacketId 7)])
         pubacks outputs = [ackPacketId a | Send (PubAckPacket a) <- outputs]
      in counterexample (show (drop 2 steps)) $
           property
@@ -3192,7 +3211,7 @@ qos2AfterPubcomp :: Property
 qos2AfterPubcomp =
   once $
     let inputs =
-          connected50 emptyProperties
+          connected50 noConnAckProperties
             ++ [ qos2Publish 7
                , Enqueued (PacketId 7)
                , Received (PubRelPacket (ack 7))
@@ -3219,7 +3238,7 @@ acksSuccessNoProperties :: Property
 acksSuccessNoProperties =
   once $
     let inputs =
-          connected50 emptyProperties
+          connected50 noConnAckProperties
             ++ [ qos1Publish 3
                , Enqueued (PacketId 3)
                , qos2Publish 4
@@ -3234,9 +3253,9 @@ acksSuccessNoProperties =
           PubRelPacket _ -> True
           _ -> False
         expected =
-          [ (PubAckPacket (Ack (PacketId 3) (ReasonCode 0) emptyProperties), [0x40, 0x04, 0x00, 0x03, 0x00, 0x00])
-          , (PubRecPacket (Ack (PacketId 4) (ReasonCode 0) emptyProperties), [0x50, 0x04, 0x00, 0x04, 0x00, 0x00])
-          , (PubRelPacket (Ack (PacketId 1) (ReasonCode 0) emptyProperties), [0x62, 0x04, 0x00, 0x01, 0x00, 0x00])
+          [ (PubAckPacket (SomeAck (PacketId 3) (ReasonCode 0) noAckProperties), [0x40, 0x04, 0x00, 0x03, 0x00, 0x00])
+          , (PubRecPacket (SomeAck (PacketId 4) (ReasonCode 0) noAckProperties), [0x50, 0x04, 0x00, 0x04, 0x00, 0x00])
+          , (PubRelPacket (SomeAck (PacketId 1) (ReasonCode 0) noAckProperties), [0x62, 0x04, 0x00, 0x01, 0x00, 0x00])
           ]
      in counterexample (show sent) $
           sent === map fst expected
@@ -3251,11 +3270,11 @@ sessionKeptWhileOpen :: Property
 sessionKeptWhileOpen =
   once $
     let inputs =
-          connected50 emptyProperties
+          connected50 noConnAckProperties
             ++ [ publishN 5 AtLeastOnce 1
                , subscribeN 6
-               , subAck 2 [1]
-               , Received (PublishPacket (Publish False Nothing (Message (TopicName "u") (Payload "y") AtMostOnce False emptyProperties)))
+               , subAck 2 (1 :| [])
+               , Received (PublishPacket (Publish False Nothing (Message (TopicName "u") (Payload "y") AtMostOnce False noPublishProperties)))
                , Received PingRespPacket
                ]
         (steps, final) = runVersion MQTT50 inputs
@@ -3280,11 +3299,11 @@ sessionKeptWhileOpen =
 authTooLarge :: Property
 authTooLarge =
   once $
-    let conn = [connect50 0 (withMethod "M"), connAck50 0x00 (withMethod "M") {propMaximumPacketSize = Just 40}]
+    let conn = [connect50 0 (withMethod "M"), connAck50 0x00 (connAckWithMethod "M") {CA.propMaximumPacketSize = PacketSize 40}]
         long = Text.replicate 50 "r"
         small = authOf 0x19 Nothing "a"
-        withReason a = a {authProperties = (authProperties a) {propReasonString = Just long}}
-        withUser a = a {authProperties = (authProperties a) {propUserProperties = [("k", long)]}}
+        withReason a = a {authProperties = (authProperties a) {A.propReasonString = Just long}}
+        withUser a = a {authProperties = (authProperties a) {A.propUserProperties = [("k", long)]}}
         before = snd (runVersion MQTT50 conn)
         (refusedSteps, refusedEngine) = runVersion MQTT50 (conn ++ [reauth 7 (withReason small)])
         fits = lastOutputs50 (conn ++ [reauth 7 small])

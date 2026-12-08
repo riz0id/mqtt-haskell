@@ -38,7 +38,9 @@ library
   hs-source-dirs: src
 
   build-depends:
+    async >=2.2.6 && <2.3,
     attoparsec >=0.14.4 && <0.15,
+    attoparsec-binary >=0.2 && <0.3,
     bytestring,
     containers,
     data-default,
@@ -59,12 +61,21 @@ library
     Network.MQTT.Codec.Primitive
     Network.MQTT.Codec.Property
     Network.MQTT.Engine
+    Network.MQTT.Engine.Auth
+    Network.MQTT.Engine.Close
+    Network.MQTT.Engine.Expiry
+    Network.MQTT.Engine.Inbound
     Network.MQTT.Engine.Config
+    Network.MQTT.Engine.Connect
     Network.MQTT.Engine.Input
+    Network.MQTT.Engine.Keepalive
     Network.MQTT.Engine.MonoTime
+    Network.MQTT.Engine.Outbound
     Network.MQTT.Engine.Outcome
     Network.MQTT.Engine.Output
     Network.MQTT.Engine.RequestId
+    Network.MQTT.Engine.Session
+    Network.MQTT.Engine.State
     Network.MQTT.Message
     Network.MQTT.Packet
     Network.MQTT.Packet.Ack

@@ -16,14 +16,26 @@ import Codec.Gen
 import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec
 import Network.MQTT.Packet
+import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
+import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
-import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet.Publish (Publish (..))
-import Network.MQTT.Property (Properties (..))
+import Network.MQTT.Packet.Publish qualified as Publish
+import Network.MQTT.Packet.Subscribe (Subscribe (..))
+import Network.MQTT.Packet.Subscribe qualified as Subscribe
+import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
+import Network.MQTT.Property
+  ( KeepAlive (..),
+    MessageExpiryInterval (..),
+    PacketSize (..),
+    ReceiveMaximum (..),
+    SessionExpiryInterval (..),
+    integralToSubscriptionIdentifier,
+  )
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
@@ -59,10 +71,10 @@ connectTests =
   concat
     [ both "v3.1.1 minimal" MQTT311
         ([0x10, 0x0E, 0x00, 0x04] ++ str "MQTT" ++ [0x04, 0x02, 0x00, 0x3C, 0x00, 0x02] ++ str "ab")
-        (ConnectPacket (Connect MQTT311 True 60 (ClientId "ab") Nothing Nothing Nothing noProps)),
+        (ConnectPacket (Connect MQTT311 True (KeepAlive 60) (ClientId "ab") Nothing Nothing Nothing noProps)),
       both "v5 minimal" MQTT50
         ([0x10, 0x0F, 0x00, 0x04] ++ str "MQTT" ++ [0x05, 0x02, 0x00, 0x3C, 0x00, 0x00, 0x02] ++ str "ab")
-        (ConnectPacket (Connect MQTT50 True 60 (ClientId "ab") Nothing Nothing Nothing noProps)),
+        (ConnectPacket (Connect MQTT50 True (KeepAlive 60) (ClientId "ab") Nothing Nothing Nothing noProps)),
       -- flags 0xEE: user, password, will retain, will QoS 1, will, clean
       both "v3.1.1 will, user name, password" MQTT311
         ( [0x10, 0x19, 0x00, 0x04] ++ str "MQTT"
@@ -70,14 +82,14 @@ connectTests =
             ++ [0x00, 0x01] ++ str "t" ++ [0x00, 0x01] ++ str "p"
             ++ [0x00, 0x01] ++ str "u" ++ [0x00, 0x01] ++ str "w"
         )
-        (ConnectPacket (Connect MQTT311 True 10 (ClientId "c") (Just (msg "t" "p" AtLeastOnce True)) (Just "u") (Just "w") noProps)),
+        (ConnectPacket (Connect MQTT311 True (KeepAlive 10) (ClientId "c") (Just (msg "t" "p" AtLeastOnce True)) (Just "u") (Just "w") noProps)),
       both "v5 will, user name, password" MQTT50
         ( [0x10, 0x1B, 0x00, 0x04] ++ str "MQTT"
             ++ [0x05, 0xEE, 0x00, 0x0A, 0x00, 0x00, 0x01] ++ str "c"
             ++ [0x00, 0x00, 0x01] ++ str "t" ++ [0x00, 0x01] ++ str "p"
             ++ [0x00, 0x01] ++ str "u" ++ [0x00, 0x01] ++ str "w"
         )
-        (ConnectPacket (Connect MQTT50 True 10 (ClientId "c") (Just (msg "t" "p" AtLeastOnce True)) (Just "u") (Just "w") noProps)),
+        (ConnectPacket (Connect MQTT50 True (KeepAlive 10) (ClientId "c") (Just (msg "t" "p" AtLeastOnce True)) (Just "u") (Just "w") noProps)),
       -- v5 §3.1.2.11 and §3.1.3.2. Remaining Length 57 = 10 (protocol name,
       -- level, flags, keep alive) + 19 (properties) + 3 (client id) + 13 (Will
       -- Properties) + 12 (Will Topic, Will Payload, user name, password).
@@ -96,26 +108,26 @@ connectTests =
             ++ [0x00, 0x01] ++ str "u" ++ [0x00, 0x01] ++ str "w"
         )
         ( ConnectPacket
-            ( Connect MQTT50 True 10 (ClientId "c")
-                (Just (msg "t" "p" AtLeastOnce True) {messageProperties = willProps})
+            ( Connect MQTT50 True (KeepAlive 10) (ClientId "c")
+                (Just (msgWith "t" "p" AtLeastOnce True willProps))
                 (Just "u") (Just "w") connectProps
             )
         )
     ]
   where
     connectProps =
-      noProps
-        { propSessionExpiryInterval = Just 60,
-          propRequestResponseInformation = Just True,
-          propReceiveMaximum = Just 20,
-          propTopicAliasMaximum = Just 5,
-          propMaximumPacketSize = Just 1024
+      (noProps :: Connect.ConnectProperties)
+        { Connect.propSessionExpiryInterval = SessionExpiryInterval 60,
+          Connect.propRequestResponseInformation = True,
+          Connect.propReceiveMaximum = ReceiveMaximum 20,
+          Connect.propTopicAliasMaximum = 5,
+          Connect.propMaximumPacketSize = PacketSize 1024
         }
     willProps =
-      noProps
-        { propPayloadFormatIndicator = Just True,
-          propMessageExpiryInterval = Just 30,
-          propWillDelayInterval = Just 5
+      (noProps :: Connect.WillProperties)
+        { Connect.propPayloadFormatIndicator = True,
+          Connect.propMessageExpiryInterval = MessageExpiryInterval (Just 30),
+          Connect.propWillDelayInterval = 5
         }
 
 connackTests :: [TestTree]
@@ -129,19 +141,20 @@ connackTests =
         (ConnAckPacket (ConnAck False (ConnAckV50 (ReasonCode 0)) noProps)),
       both "v5 not authorized 0x87" MQTT50 [0x20, 0x03, 0x00, 0x87, 0x00]
         (ConnAckPacket (ConnAck False (ConnAckV50 (ReasonCode 0x87)) noProps)),
-      -- v5 §3.2.2.3. Remaining Length 32 = 1 (flags) + 1 (reason) + 1
-      -- (Property Length) + 29 (properties). Properties in identifier order:
+      -- v5 §3.2.2.3. Remaining Length 30 = 1 (flags) + 1 (reason) + 1
+      -- (Property Length) + 27 (properties). Properties in identifier order:
       -- Assigned Client Identifier 0x12 = "id" (5), Server Keep Alive 0x13 =
       -- 30 (3), Receive Maximum 0x21 = 10 (3), Topic Alias Maximum 0x22 = 8
       -- (3), Maximum QoS 0x24 = 1 (2), Retain Available 0x25 = 0 (2), Maximum
       -- Packet Size 0x27 = 65536 (5), Wildcard Subscription Available 0x28 = 0
-      -- (2), Subscription Identifier Available 0x29 = 1 (2), Shared
-      -- Subscription Available 0x2A = 0 (2).
+      -- (2), Shared Subscription Available 0x2A = 0 (2). Subscription
+      -- Identifier Available 1 is its default and is not written (v5
+      -- §3.2.2.3.13).
       both "v5 session present, server limits" MQTT50
-        ( [0x20, 0x20, 0x01, 0x00, 0x1D]
+        ( [0x20, 0x1E, 0x01, 0x00, 0x1B]
             ++ [0x12, 0x00, 0x02] ++ str "id"
             ++ [0x13, 0x00, 0x1E, 0x21, 0x00, 0x0A, 0x22, 0x00, 0x08, 0x24, 0x01, 0x25, 0x00]
-            ++ [0x27, 0x00, 0x01, 0x00, 0x00, 0x28, 0x00, 0x29, 0x01, 0x2A, 0x00]
+            ++ [0x27, 0x00, 0x01, 0x00, 0x00, 0x28, 0x00, 0x2A, 0x00]
         )
         (ConnAckPacket (ConnAck True (ConnAckV50 (ReasonCode 0)) connAckProps)),
       -- A refusal with a Server Reference 0x1C = "s" (4) and Reason String
@@ -151,23 +164,22 @@ connackTests =
         ([0x20, 0x0B, 0x00, 0x9D, 0x08, 0x1C, 0x00, 0x01] ++ str "s" ++ [0x1F, 0x00, 0x01] ++ str "r")
         ( ConnAckPacket
             ( ConnAck False (ConnAckV50 (ReasonCode 0x9D))
-                noProps {propServerReference = Just "s", propReasonString = Just "r"}
+                (noProps :: ConnAck.ConnAckProperties) {ConnAck.propServerReference = "s", ConnAck.propReasonString = "r"}
             )
         )
     ]
   where
     connAckProps =
-      noProps
-        { propAssignedClientIdentifier = Just "id",
-          propServerKeepAlive = Just 30,
-          propReceiveMaximum = Just 10,
-          propTopicAliasMaximum = Just 8,
-          propMaximumQoS = Just True,
-          propRetainAvailable = Just False,
-          propMaximumPacketSize = Just 65536,
-          propWildcardSubscriptionAvailable = Just False,
-          propSubscriptionIdentifierAvailable = Just True,
-          propSharedSubscriptionAvailable = Just False
+      (noProps :: ConnAck.ConnAckProperties)
+        { ConnAck.propAssignedClientIdentifier = "id",
+          ConnAck.propServerKeepAlive = KeepAlive 30,
+          ConnAck.propReceiveMaximum = ReceiveMaximum 10,
+          ConnAck.propTopicAliasMaximum = 8,
+          ConnAck.propMaximumQoS = AtLeastOnce,
+          ConnAck.propRetainAvailable = False,
+          ConnAck.propMaximumPacketSize = PacketSize 65536,
+          ConnAck.propWildcardSubscriptionAvailable = False,
+          ConnAck.propSharedSubscriptionAvailable = False
         }
 
 publishTests :: [TestTree]
@@ -196,7 +208,7 @@ publishTests =
         )
         ( PublishPacket
             ( Publish False Nothing
-                ((msg "a" "" AtMostOnce False) {messageProperties = noProps {propUserProperties = [("\65279k", "\65279vv")]}})
+                (msgWith "a" "" AtMostOnce False (noProps :: Publish.PublishProperties) {Publish.propUserProperties = [("\65279k", "\65279vv")]})
             )
         ),
       -- Response Topic and Content Type are UTF-8 Encoded Strings (v5
@@ -211,34 +223,33 @@ publishTests =
     utf8Props =
       PublishPacket
         ( Publish False (Just (pid 3))
-            ( (msg "a/b" "hi" AtLeastOnce False)
-                { messageProperties =
-                    noProps
-                      { propResponseTopic = Just "r\233ponse/\26085\26412/\128512",
-                        propContentType = Just "text/plain; charset=\252tf-8 \8364"
-                      }
-                }
+            ( msgWith "a/b" "hi" AtLeastOnce False
+                ( (noProps :: Publish.PublishProperties)
+                    { Publish.propResponseTopic = Just "r\233ponse/\26085\26412/\128512",
+                      Publish.propContentType = Just "text/plain; charset=\252tf-8 \8364"
+                    }
+                )
             )
         )
 
 ackTests :: [TestTree]
 ackTests =
   concat
-    [ both "v3.1.1 PUBACK" MQTT311 [0x40, 0x02, 0x00, 0x0A] (PubAckPacket (Ack (pid 10) (ReasonCode 0) noProps)),
-      both "v3.1.1 PUBREC" MQTT311 [0x50, 0x02, 0x00, 0x01] (PubRecPacket (Ack (pid 1) (ReasonCode 0) noProps)),
+    [ both "v3.1.1 PUBACK" MQTT311 [0x40, 0x02, 0x00, 0x0A] (PubAckPacket (SomeAck (pid 10) (ReasonCode 0) noProps)),
+      both "v3.1.1 PUBREC" MQTT311 [0x50, 0x02, 0x00, 0x01] (PubRecPacket (SomeAck (pid 1) (ReasonCode 0) noProps)),
       -- PUBREL fixed flags 0010 (v3 [MQTT-3.6.1-1]; v5 [MQTT-3.6.1-1])
-      both "v3.1.1 PUBREL" MQTT311 [0x62, 0x02, 0x00, 0x01] (PubRelPacket (Ack (pid 1) (ReasonCode 0) noProps)),
-      both "v3.1.1 PUBCOMP" MQTT311 [0x70, 0x02, 0x00, 0x01] (PubCompPacket (Ack (pid 1) (ReasonCode 0) noProps)),
-      both "v5 PUBACK full form" MQTT50 [0x40, 0x04, 0x00, 0x0A, 0x00, 0x00] (PubAckPacket (Ack (pid 10) (ReasonCode 0) noProps)),
-      both "v5 PUBREC with reason 0x10" MQTT50 [0x50, 0x04, 0x00, 0x01, 0x10, 0x00] (PubRecPacket (Ack (pid 1) (ReasonCode 0x10) noProps)),
-      both "v5 PUBREL with reason 0x92" MQTT50 [0x62, 0x04, 0x00, 0x01, 0x92, 0x00] (PubRelPacket (Ack (pid 1) (ReasonCode 0x92) noProps)),
-      both "v5 PUBCOMP full form" MQTT50 [0x70, 0x04, 0x00, 0x01, 0x00, 0x00] (PubCompPacket (Ack (pid 1) (ReasonCode 0) noProps)),
+      both "v3.1.1 PUBREL" MQTT311 [0x62, 0x02, 0x00, 0x01] (PubRelPacket (SomeAck (pid 1) (ReasonCode 0) noProps)),
+      both "v3.1.1 PUBCOMP" MQTT311 [0x70, 0x02, 0x00, 0x01] (PubCompPacket (SomeAck (pid 1) (ReasonCode 0) noProps)),
+      both "v5 PUBACK full form" MQTT50 [0x40, 0x04, 0x00, 0x0A, 0x00, 0x00] (PubAckPacket (SomeAck (pid 10) (ReasonCode 0) noProps)),
+      both "v5 PUBREC with reason 0x10" MQTT50 [0x50, 0x04, 0x00, 0x01, 0x10, 0x00] (PubRecPacket (SomeAck (pid 1) (ReasonCode 0x10) noProps)),
+      both "v5 PUBREL with reason 0x92" MQTT50 [0x62, 0x04, 0x00, 0x01, 0x92, 0x00] (PubRelPacket (SomeAck (pid 1) (ReasonCode 0x92) noProps)),
+      both "v5 PUBCOMP full form" MQTT50 [0x70, 0x04, 0x00, 0x01, 0x00, 0x00] (PubCompPacket (SomeAck (pid 1) (ReasonCode 0) noProps)),
       -- Short forms (v5 §3.4.2.1; implementation-plan §8): parse, never emit.
-      [ decodeOnly "v5 PUBACK short form, Remaining Length 2" MQTT50 [0x40, 0x02, 0x00, 0x0A] (PubAckPacket (Ack (pid 10) (ReasonCode 0) noProps)),
-        decodeOnly "v5 PUBACK short form, Remaining Length 3" MQTT50 [0x40, 0x03, 0x00, 0x0A, 0x10] (PubAckPacket (Ack (pid 10) (ReasonCode 0x10) noProps)),
-        decodeOnly "v5 PUBREL short form, Remaining Length 2" MQTT50 [0x62, 0x02, 0x00, 0x01] (PubRelPacket (Ack (pid 1) (ReasonCode 0) noProps)),
-        decodeOnly "v5 PUBREC short form, Remaining Length 3" MQTT50 [0x50, 0x03, 0x00, 0x01, 0x80] (PubRecPacket (Ack (pid 1) (ReasonCode 0x80) noProps)),
-        decodeOnly "v5 PUBCOMP short form, Remaining Length 2" MQTT50 [0x70, 0x02, 0x00, 0x01] (PubCompPacket (Ack (pid 1) (ReasonCode 0) noProps))
+      [ decodeOnly "v5 PUBACK short form, Remaining Length 2" MQTT50 [0x40, 0x02, 0x00, 0x0A] (PubAckPacket (SomeAck (pid 10) (ReasonCode 0) noProps)),
+        decodeOnly "v5 PUBACK short form, Remaining Length 3" MQTT50 [0x40, 0x03, 0x00, 0x0A, 0x10] (PubAckPacket (SomeAck (pid 10) (ReasonCode 0x10) noProps)),
+        decodeOnly "v5 PUBREL short form, Remaining Length 2" MQTT50 [0x62, 0x02, 0x00, 0x01] (PubRelPacket (SomeAck (pid 1) (ReasonCode 0) noProps)),
+        decodeOnly "v5 PUBREC short form, Remaining Length 3" MQTT50 [0x50, 0x03, 0x00, 0x01, 0x80] (PubRecPacket (SomeAck (pid 1) (ReasonCode 0x80) noProps)),
+        decodeOnly "v5 PUBCOMP short form, Remaining Length 2" MQTT50 [0x70, 0x02, 0x00, 0x01] (PubCompPacket (SomeAck (pid 1) (ReasonCode 0) noProps))
       ]
     ]
 
@@ -275,7 +286,7 @@ subscribeTests =
       both "v5 SUBSCRIBE Subscription Identifier" MQTT50
         ([0x82, 0x0E, 0x00, 0x0A, 0x05, 0x0B, 0xFF, 0xFF, 0xFF, 0x7F, 0x00, 0x03] ++ str "a/b" ++ [0x00])
         ( SubscribePacket
-            (Subscribe (pid 10) noProps {propSubscriptionIdentifiers = [268435455]} (sub (plain "a/b") AtMostOnce :| []))
+            (Subscribe (pid 10) (noProps :: Subscribe.SubscribeProperties) {Subscribe.propSubscriptionIdentifier = integralToSubscriptionIdentifier (268435455 :: Int)} (sub (plain "a/b") AtMostOnce :| []))
         ),
       both "v5 SUBSCRIBE shared filter" MQTT50 ([0x82, 0x10, 0x00, 0x0A, 0x00, 0x00, 0x0A] ++ str "$share/g/a" ++ [0x00])
         ( SubscribePacket
@@ -284,9 +295,9 @@ subscribeTests =
       both "v3.1.1 SUBSCRIBE two filters" MQTT311 ([0x82, 0x0A, 0x00, 0x01, 0x00, 0x01] ++ str "a" ++ [0x00, 0x00, 0x01] ++ str "#" ++ [0x02])
         (SubscribePacket (Subscribe (pid 1) noProps (sub (plain "a") AtMostOnce :| [sub (plain "#") ExactlyOnce]))),
       both "v3.1.1 SUBACK" MQTT311 [0x90, 0x04, 0x00, 0x0A, 0x01, 0x80]
-        (SubAckPacket (SubAck (pid 10) noProps [ReasonCode 1, ReasonCode 0x80])),
+        (SubAckPacket (SomeAck (pid 10) (ReasonCode 1 :| [ReasonCode 0x80]) noProps)),
       both "v5 SUBACK" MQTT50 [0x90, 0x04, 0x00, 0x0A, 0x00, 0x02]
-        (SubAckPacket (SubAck (pid 10) noProps [ReasonCode 2]))
+        (SubAckPacket (SomeAck (pid 10) (ReasonCode 2 :| []) noProps))
     ]
 
 unsubscribeTests :: [TestTree]
@@ -297,11 +308,11 @@ unsubscribeTests =
       both "v5 UNSUBSCRIBE" MQTT50 ([0xA2, 0x08, 0x00, 0x0B, 0x00, 0x00, 0x03] ++ str "a/b")
         (UnsubscribePacket (Unsubscribe (pid 11) noProps (plain "a/b" :| []))),
       both "v3.1.1 UNSUBACK" MQTT311 [0xB0, 0x02, 0x00, 0x0B]
-        (UnsubAckPacket (UnsubAck (pid 11) noProps [])),
+        (UnsubAckPacket (SomeAck (pid 11) (ReasonCode 0 :| []) noProps)),
       both "v5 UNSUBACK" MQTT50 [0xB0, 0x04, 0x00, 0x0B, 0x00, 0x00]
-        (UnsubAckPacket (UnsubAck (pid 11) noProps [ReasonCode 0])),
+        (UnsubAckPacket (SomeAck (pid 11) (ReasonCode 0 :| []) noProps)),
       both "v5 UNSUBACK no subscription existed" MQTT50 [0xB0, 0x05, 0x00, 0x0B, 0x00, 0x00, 0x11]
-        (UnsubAckPacket (UnsubAck (pid 11) noProps [ReasonCode 0, ReasonCode 0x11]))
+        (UnsubAckPacket (SomeAck (pid 11) (ReasonCode 0 :| [ReasonCode 0x11]) noProps))
     ]
 
 miscTests :: [TestTree]

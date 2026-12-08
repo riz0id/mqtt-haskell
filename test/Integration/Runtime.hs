@@ -29,11 +29,48 @@ import Test.Tasty.QuickCheck (testProperty)
 
 import Network.MQTT
 import Network.MQTT.Codec (DecodeResult (..), decodePacket, encodePacket)
-import Network.MQTT.Packet (Ack (..), Packet (..))
+import Network.MQTT.Codec.Property
+  ( ackFromEntries,
+    authFromEntries,
+    connAckFromEntries,
+    connectFromEntries,
+    disconnectFromEntries,
+    publishFromEntries
+  )
+import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Packet.Ack (Ack, SomeAck (..))
+import Network.MQTT.Packet.Auth qualified as A
+import Network.MQTT.Packet.ConnAck qualified as CA
 import Network.MQTT.Packet.Connect (Connect (..))
+import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
+import Network.MQTT.Packet.Disconnect qualified as D
 import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.PacketId (PacketId (..))
+
+-- Empty properties ------------------------------------------------------------
+
+fromEntries :: Show e => Either e a -> a
+fromEntries = either (error . show) id
+
+noConnect :: ConnectProperties
+noConnect = fromEntries (connectFromEntries [])
+
+noConnAck :: ConnAckProperties
+noConnAck = fromEntries (connAckFromEntries [])
+
+noPublish :: PublishProperties
+noPublish = fromEntries (publishFromEntries [])
+
+noDisconnect :: DisconnectProperties
+noDisconnect = fromEntries (disconnectFromEntries [])
+
+noAuth :: AuthProperties
+noAuth = fromEntries (authFromEntries [])
+
+noAck :: AckProperties
+noAck = fromEntries (ackFromEntries [])
 
 -- Fake transport --------------------------------------------------------------
 
@@ -84,7 +121,7 @@ answering :: Bool -> ConnAckResult -> Packet -> [Packet]
 answering present result packet =
   case packet of
     ConnectPacket _ ->
-      [ConnAckPacket ConnAck {connAckSessionPresent = present, connAckResult = result, connAckProperties = emptyProperties}]
+      [ConnAckPacket ConnAck {connAckSessionPresent = present, connAckResult = result, connAckProperties = noConnAck}]
     _ -> []
 
 -- Tests -----------------------------------------------------------------------
@@ -154,7 +191,7 @@ options transport =
     , optionsWill = Nothing
     , optionsUserName = Nothing
     , optionsPassword = Nothing
-    , optionsProperties = emptyProperties
+    , optionsProperties = noConnect
     , optionsDeliveryCapacity = 8
     , optionsPingTimeout = 0
     , optionsConnectTimeout = Nothing
@@ -224,7 +261,7 @@ refused :: Property
 refused =
   once $ ioProperty $ do
     let result = ConnAckV311 ReturnIdentifierRejected
-        connAck = ConnAck {connAckSessionPresent = False, connAckResult = result, connAckProperties = emptyProperties}
+        connAck = ConnAck {connAckSessionPresent = False, connAckResult = result, connAckProperties = noConnAck}
     (transport, fake) <- fakeTransport MQTT311 (answering False result)
     outcome <- guarded (options transport)
     expectFailure "connect" (== ConnectRefused connAck) fake outcome
@@ -250,7 +287,7 @@ sentPackets version fake = do
   pure [packet | chunk <- reverse chunks, Decoded packet _ <- [decodePacket version chunk]]
 
 -- | A 5.0 server that accepts CONNECT with the given CONNACK properties.
-accepting50 :: Properties -> Packet -> [Packet]
+accepting50 :: ConnAckProperties -> Packet -> [Packet]
 accepting50 properties packet =
   case packet of
     ConnectPacket _ ->
@@ -271,9 +308,9 @@ assignedClientId :: Property
 assignedClientId =
   once $ ioProperty $ do
     let properties =
-          emptyProperties
-            { propAssignedClientIdentifier = Just "auto-1"
-            , propResponseInformation = Just "reply/"
+          noConnAck
+            { CA.propAssignedClientIdentifier = "auto-1"
+            , CA.propResponseInformation = "reply/"
             }
     (transport, fake) <- fakeTransport MQTT50 (accepting50 properties)
     result <-
@@ -294,8 +331,8 @@ assignedClientId =
     pure $
       counterexample ("CONNACK properties: " ++ show props ++ ", client ids sent: " ++ show clientIds) $
         property
-          ( (propAssignedClientIdentifier <$> props) == Just (Just "auto-1")
-              && (propResponseInformation <$> props) == Just (Just "reply/")
+          ( (CA.propAssignedClientIdentifier <$> props) == Just "auto-1"
+              && (CA.propResponseInformation <$> props) == Just "reply/"
               && clientIds == [""]
           )
 
@@ -304,22 +341,22 @@ assignedClientId =
 requestResponseInfo :: Property
 requestResponseInfo =
   once $ ioProperty $ do
-    (transport, fake) <- fakeTransport MQTT50 (accepting50 emptyProperties)
+    (transport, fake) <- fakeTransport MQTT50 (accepting50 noConnAck)
     result <-
       guarded
         (options transport)
           { optionsVersion = MQTT50
-          , optionsProperties = emptyProperties {propRequestResponseInformation = Just True}
+          , optionsProperties = noConnect {C.propRequestResponseInformation = True}
           }
     connected <-
       case result of
         Just (Right (client, _)) -> True <$ disconnect client
         _ -> pure False
     sent <- sentPackets MQTT50 fake
-    let requested = [propRequestResponseInformation (connectProperties c) | ConnectPacket c <- sent]
+    let requested = [C.propRequestResponseInformation (connectProperties c) | ConnectPacket c <- sent]
     pure $
       counterexample ("connected=" ++ show connected ++ ", requested: " ++ show requested) $
-        property (connected && requested == [Just True])
+        property (connected && requested == [True])
 
 -- | A 5.0 refusal with reason 0x9D, Server moved, is reported as
 -- 'ConnectRefused' with the whole CONNACK, so the Server Reference reaches the
@@ -331,7 +368,7 @@ refusedServerMoved =
           ConnAck
             { connAckSessionPresent = False
             , connAckResult = ConnAckV50 reasonServerMoved
-            , connAckProperties = emptyProperties {propServerReference = Just "other:1883"}
+            , connAckProperties = noConnAck {CA.propServerReference = "other:1883"}
             }
         script packet =
           case packet of
@@ -352,7 +389,7 @@ refusedUseAnotherServer =
           ConnAck
             { connAckSessionPresent = False
             , connAckResult = ConnAckV50 reasonUseAnotherServer
-            , connAckProperties = emptyProperties {propServerReference = Just "a:1883 b:1883"}
+            , connAckProperties = noConnAck {CA.propServerReference = "a:1883 b:1883"}
             }
         script packet =
           case packet of
@@ -381,9 +418,9 @@ redirectedMidSession =
           Disconnect
             { disconnectReason = reasonServerMoved
             , disconnectProperties =
-                emptyProperties
-                  { propServerReference = Just "other:1883"
-                  , propReasonString = Just "moved"
+                noDisconnect
+                  { D.propServerReference = "other:1883"
+                  , D.propReasonString = Just "moved"
                   }
             }
         message =
@@ -392,12 +429,12 @@ redirectedMidSession =
             , messagePayload = Payload "x"
             , messageQoS = AtMostOnce
             , messageRetain = False
-            , messageProperties = emptyProperties
+            , messageProperties = noPublish
             }
         script packet =
           case packet of
             PublishPacket _ -> [DisconnectPacket moved]
-            other -> accepting50 emptyProperties other
+            other -> accepting50 noConnAck other
     (transport, fake) <- fakeTransport MQTT50 script
     result <- guarded (options transport) {optionsVersion = MQTT50}
     reason <-
@@ -406,7 +443,7 @@ redirectedMidSession =
           _ <- publish client message
           -- 'receive' fails once the connection has closed, and no message
           -- arrives before that, so this waits for the close.
-          _ <- timeout 5000000 (try (receive client) :: IO (Either IOException Message))
+          _ <- timeout 5000000 (try (receive client) :: IO (Either IOException (Message PublishProperties)))
           closeReason client
         _ -> pure Nothing
     sent <- sentPackets MQTT50 fake
@@ -435,25 +472,25 @@ oversizedInbound =
             , messagePayload = Payload (ByteString.replicate size 0x78)
             , messageQoS = AtMostOnce
             , messageRetain = False
-            , messageProperties = emptyProperties
+            , messageProperties = noPublish
             }
         inbound size = PublishPacket Publish {publishDup = False, publishPacketId = Nothing, publishMessage = message size}
         script packet =
           case packet of
             PublishPacket _ -> [inbound 200, inbound 1]
-            other -> accepting50 emptyProperties other
+            other -> accepting50 noConnAck other
     (transport, fake) <- fakeTransport MQTT50 script
     result <-
       guarded
         (options transport)
           { optionsVersion = MQTT50
-          , optionsProperties = emptyProperties {propMaximumPacketSize = Just 64}
+          , optionsProperties = noConnect {C.propMaximumPacketSize = PacketSize 64}
           }
     observed <-
       case result of
         Just (Right (client, _)) -> do
           _ <- publish client (message 1)
-          received <- timeout 5000000 (try (receive client) :: IO (Either IOException Message))
+          received <- timeout 5000000 (try (receive client) :: IO (Either IOException (Message PublishProperties)))
           -- The close reason is recorded before the step's outputs are
           -- written; 'disconnect' on a closed client waits until the
           -- connection is fully closed, so every packet has been sent.
@@ -483,7 +520,7 @@ oversizedInbound =
 receiveMaximumOnWire :: Property
 receiveMaximumOnWire =
   once $ ioProperty $ do
-    (transport, fake) <- fakeTransport MQTT50 (accepting50 emptyProperties {propReceiveMaximum = Just 2})
+    (transport, fake) <- fakeTransport MQTT50 (accepting50 noConnAck {CA.propReceiveMaximum = ReceiveMaximum 2})
     result <- guarded (options transport) {optionsVersion = MQTT50}
     case result of
       Just (Right (client, _)) -> do
@@ -532,19 +569,19 @@ inboundAliasCase inbound = do
   let script packet =
         case packet of
           PublishPacket _ -> [PublishPacket inbound]
-          other -> accepting50 emptyProperties other
+          other -> accepting50 noConnAck other
   (transport, fake) <- fakeTransport MQTT50 script
   result <-
     guarded
       (options transport)
         { optionsVersion = MQTT50
-        , optionsProperties = emptyProperties {propTopicAliasMaximum = Just 2}
+        , optionsProperties = noConnect {C.propTopicAliasMaximum = 2}
         }
   reason <-
     case result of
       Just (Right (client, _)) -> do
         _ <- publish client (messageOf AtMostOnce (TopicName "t") "x")
-        _ <- timeout 5000000 (try (receive client) :: IO (Either IOException Message))
+        _ <- timeout 5000000 (try (receive client) :: IO (Either IOException (Message PublishProperties)))
         -- Waits until the connection is fully closed, so every packet has
         -- been sent.
         disconnect client
@@ -559,7 +596,7 @@ aliasedPublish topic alias =
   Publish
     { publishDup = False
     , publishPacketId = Nothing
-    , publishMessage = (messageOf AtMostOnce topic "in") {messageProperties = emptyProperties {propTopicAlias = Just alias}}
+    , publishMessage = (messageOf AtMostOnce topic "in") {messageProperties = noPublish {P.propTopicAlias = TopicAlias alias}}
     }
 
 -- | The close is a Protocol Error with this code, and a DISCONNECT with it is
@@ -604,19 +641,19 @@ sessionTakenOver =
     let takenOver =
           Disconnect
             { disconnectReason = reasonSessionTakenOver
-            , disconnectProperties = emptyProperties {propReasonString = Just "taken over"}
+            , disconnectProperties = noDisconnect {D.propReasonString = Just "taken over"}
             }
         script packet =
           case packet of
             PublishPacket _ -> [DisconnectPacket takenOver]
-            other -> accepting50 emptyProperties other
+            other -> accepting50 noConnAck other
     (transport, fake) <- fakeTransport MQTT50 script
     result <- guarded (options transport) {optionsVersion = MQTT50}
     reason <-
       case result of
         Just (Right (client, _)) -> do
           _ <- publish client (messageOf AtMostOnce (TopicName "t") "x")
-          _ <- timeout 5000000 (try (receive client) :: IO (Either IOException Message))
+          _ <- timeout 5000000 (try (receive client) :: IO (Either IOException (Message PublishProperties)))
           disconnect client
           closeReason client
         _ -> pure Nothing
@@ -640,7 +677,7 @@ authM :: Word8 -> ByteString -> Auth
 authM code bytes =
   Auth
     { authReason = ReasonCode code
-    , authProperties = emptyProperties {propAuthenticationMethod = Just "M", propAuthenticationData = Just bytes}
+    , authProperties = noAuth {A.propAuthenticationMethod = "M", A.propAuthenticationData = bytes}
     }
 
 -- | 5.0 options with Authentication Method "M" and this handler.
@@ -648,7 +685,7 @@ authOptions :: Transport -> Maybe AuthHandler -> ConnectOptions
 authOptions transport handler =
   (options transport)
     { optionsVersion = MQTT50
-    , optionsProperties = emptyProperties {propAuthenticationMethod = Just "M"}
+    , optionsProperties = noConnect {C.propAuthenticationMethod = "M"}
     , optionsAuth = handler
     }
 
@@ -673,7 +710,7 @@ authServer challengeConnect packet =
         ConnAck
           { connAckSessionPresent = False
           , connAckResult = ConnAckV50 reasonSuccess
-          , connAckProperties = emptyProperties {propAuthenticationMethod = Just "M"}
+          , connAckProperties = noConnAck {CA.propAuthenticationMethod = "M"}
           }
 
 -- | A handler that records each challenge and answers with method "M" and
@@ -747,7 +784,7 @@ authWithoutMethod =
   once $ ioProperty $ do
     (transport, fake) <- fakeTransport MQTT50 (authServer True)
     (handler, _) <- recording "x"
-    result <- guarded (authOptions transport (Just handler)) {optionsProperties = emptyProperties}
+    result <- guarded (authOptions transport (Just handler)) {optionsProperties = noConnect}
     failed <- expectFailure "connect" (== ConnectLocalFailure AuthMethodMissing) fake result
     sent <- readIORef (fakeSent fake)
     pure (failed .&&. counterexample ("bytes sent: " ++ show sent) (null sent))
@@ -772,7 +809,7 @@ reauthRoundTrip :: Property
 reauthRoundTrip =
   once $ ioProperty $ do
     (handler, seen) <- recording "reauth-answer"
-    let start = Auth {authReason = ReasonCode 0, authProperties = emptyProperties {propAuthenticationMethod = Just "other", propAuthenticationData = Just "first"}}
+    let start = Auth {authReason = ReasonCode 0, authProperties = noAuth {A.propAuthenticationMethod = "other", A.propAuthenticationData = "first"}}
     (outcome, fake) <-
       withAuthClient handler $ \client -> do
         result <- timeout 5000000 (reauthenticate client start)
@@ -838,7 +875,7 @@ persistent version transport =
     }
 
 -- | A CONNACK accepting with this Session Present flag and properties.
-accepted :: ProtocolVersion -> Bool -> Properties -> Packet
+accepted :: ProtocolVersion -> Bool -> ConnAckProperties -> Packet
 accepted version present properties =
   ConnAckPacket
     ConnAck
@@ -852,7 +889,7 @@ accepted version present properties =
 
 -- | A server that accepts CONNECT with this Session Present flag and
 -- properties, and answers nothing else.
-resuming :: ProtocolVersion -> Bool -> Properties -> Packet -> [Packet]
+resuming :: ProtocolVersion -> Bool -> ConnAckProperties -> Packet -> [Packet]
 resuming version present properties packet =
   case packet of
     ConnectPacket _ -> [accepted version present properties]
@@ -881,21 +918,21 @@ waitPending :: Client -> Int -> IO Bool
 waitPending client n = waitUntil ((== n) . length <$> readTVar (clientPending client))
 
 -- | Publish in another thread; the outcome lands in the MVar.
-forkPublish :: Client -> Message -> IO (MVar Outcome)
+forkPublish :: Client -> Message PublishProperties -> IO (MVar Outcome)
 forkPublish client message = do
   result <- newEmptyMVar
   _ <- forkIO (publish client message >>= putMVar result)
   pure result
 
 -- | A message with this QoS, topic and payload.
-messageOf :: QoS -> TopicName -> ByteString -> Message
+messageOf :: QoS -> TopicName -> ByteString -> Message PublishProperties
 messageOf qos topic payload =
   Message
     { messageTopic = topic
     , messagePayload = Payload payload
     , messageQoS = qos
     , messageRetain = False
-    , messageProperties = emptyProperties
+    , messageProperties = noPublish
     }
 
 -- | The PUBLISHes in a list of packets, as (identifier, DUP, QoS, payload).
@@ -908,7 +945,7 @@ publishes sent =
 
 -- | A successful acknowledgement for this identifier.
 ackFor :: Word16 -> Ack
-ackFor p = Ack {ackPacketId = PacketId p, ackReason = reasonSuccess, ackProperties = emptyProperties}
+ackFor p = SomeAck {ackPacketId = PacketId p, ackReason = reasonSuccess, ackProperties = noAck}
 
 -- | The identifier of a sent PUBLISH.
 pidOf :: Word16 -> Maybe PacketId
@@ -917,7 +954,7 @@ pidOf = Just . PacketId
 -- | A new transport, and the result of a reconnect over it that must fail.
 refusedReconnect :: Client -> ProtocolVersion -> ConnectError -> IO Property
 refusedReconnect old version expected = do
-  (transport, fake) <- fakeTransport version (resuming version True emptyProperties)
+  (transport, fake) <- fakeTransport version (resuming version True noConnAck)
   result <- guardedReconnect old (persistent version transport)
   failed <- expectFailure "reconnect" (== expected) fake result
   sent <- readIORef (fakeSent fake)
@@ -929,7 +966,7 @@ refusedReconnect old version expected = do
 reconnectWhileOpen :: Property
 reconnectWhileOpen =
   once $ ioProperty $ do
-    (old, oldFake) <- connectPersistent MQTT311 (resuming MQTT311 False emptyProperties)
+    (old, oldFake) <- connectPersistent MQTT311 (resuming MQTT311 False noConnAck)
     refusal <- refusedReconnect old MQTT311 (ConnectLocalFailure AlreadyConnected)
     open <- isNothing <$> closeReason old
     oldClosed <- readMVar (fakeClosed oldFake)
@@ -947,7 +984,7 @@ reconnectAfterDeath =
           case packet of
             DisconnectPacket _ -> throwIO ThreadKilled
             _ -> pure ()
-    (transport, _) <- fakeTransportHooked MQTT311 hook (resuming MQTT311 False emptyProperties)
+    (transport, _) <- fakeTransportHooked MQTT311 hook (resuming MQTT311 False noConnAck)
     result <- guarded (persistent MQTT311 transport)
     case result of
       Just (Right (old, _)) -> do
@@ -964,10 +1001,10 @@ reconnectAfterDeath =
 reconnectVersionChanged :: Property
 reconnectVersionChanged =
   once $ ioProperty $ do
-    (old, _) <- connectPersistent MQTT311 (resuming MQTT311 False emptyProperties)
+    (old, _) <- connectPersistent MQTT311 (resuming MQTT311 False noConnAck)
     disconnect old
     refusal <- refusedReconnect old MQTT50 (ConnectLocalFailure VersionChanged)
-    (transport, _) <- fakeTransport MQTT311 (resuming MQTT311 True emptyProperties)
+    (transport, _) <- fakeTransport MQTT311 (resuming MQTT311 True noConnAck)
     retried <- guardedReconnect old (persistent MQTT311 transport)
     ok <-
       case retried of
@@ -984,14 +1021,14 @@ reconnectVersionChanged =
 reconnectClientIdChanged :: Property
 reconnectClientIdChanged =
   once $ ioProperty $ do
-    (old, _) <- connectPersistent MQTT311 (resuming MQTT311 False emptyProperties)
+    (old, _) <- connectPersistent MQTT311 (resuming MQTT311 False noConnAck)
     disconnect old
-    (refusedTransport, refusedFake) <- fakeTransport MQTT311 (resuming MQTT311 True emptyProperties)
+    (refusedTransport, refusedFake) <- fakeTransport MQTT311 (resuming MQTT311 True noConnAck)
     refusedResult <-
       guardedReconnect old (persistent MQTT311 refusedTransport) {optionsClientId = ClientId "other"}
     failed <- expectFailure "reconnect" (== ConnectLocalFailure ClientIdChanged) refusedFake refusedResult
     refusedSent <- readIORef (fakeSent refusedFake)
-    (transport, _) <- fakeTransport MQTT311 (resuming MQTT311 True emptyProperties)
+    (transport, _) <- fakeTransport MQTT311 (resuming MQTT311 True noConnAck)
     retried <- guardedReconnect old (persistent MQTT311 transport)
     ok <-
       case retried of
@@ -1009,13 +1046,13 @@ reconnectClientIdChanged =
 reconnectAssignedClientId :: Property
 reconnectAssignedClientId =
   once $ ioProperty $ do
-    let assigned = emptyProperties {propAssignedClientIdentifier = Just "X"}
+    let assigned = noConnAck {CA.propAssignedClientIdentifier = "X"}
     (firstTransport, _) <- fakeTransport MQTT50 (resuming MQTT50 False assigned)
     first <- guarded (persistent MQTT50 firstTransport) {optionsClientId = ClientId ""}
     case first of
       Just (Right (old, _)) -> do
         disconnect old
-        (transport, fake) <- fakeTransport MQTT50 (resuming MQTT50 True emptyProperties)
+        (transport, fake) <- fakeTransport MQTT50 (resuming MQTT50 True noConnAck)
         retried <- guardedReconnect old (persistent MQTT50 transport) {optionsClientId = ClientId ""}
         sent <- sentPackets MQTT50 fake
         let sentIds = [connectClientId c | ConnectPacket c <- sent]
@@ -1061,7 +1098,7 @@ storeResumes :: ProtocolVersion -> Property
 storeResumes version =
   once $ ioProperty $ do
     (store, ref) <- memoryStore
-    (transport, _) <- fakeTransport version (resuming version False emptyProperties)
+    (transport, _) <- fakeTransport version (resuming version False noConnAck)
     result <- guarded (storedOptions version store transport)
     case result of
       Just (Right (old, _)) -> do
@@ -1071,7 +1108,7 @@ storeResumes version =
         finished <- waitFinished old
         outcome <- timeout 5000000 (readMVar first)
         stored <- readIORef ref
-        (transport2, fake) <- fakeTransport version (resuming version True emptyProperties)
+        (transport2, fake) <- fakeTransport version (resuming version True noConnAck)
         retried <- guarded (storedOptions version store transport2)
         ok <-
           case retried of
@@ -1094,14 +1131,14 @@ storeResumesEmpty :: ProtocolVersion -> Property
 storeResumesEmpty version =
   once $ ioProperty $ do
     (store, ref) <- memoryStore
-    (transport, _) <- fakeTransport version (resuming version False emptyProperties)
+    (transport, _) <- fakeTransport version (resuming version False noConnAck)
     result <- guarded (storedOptions version store transport)
     case result of
       Just (Right (old, _)) -> do
         disconnect old
         finished <- waitFinished old
         stored <- readIORef ref
-        (transport2, fake) <- fakeTransport version (resuming version True emptyProperties)
+        (transport2, fake) <- fakeTransport version (resuming version True noConnAck)
         retried <- guarded (storedOptions version store transport2)
         ok <-
           case retried of
@@ -1122,7 +1159,7 @@ storeKeptOnRefusal :: Property
 storeKeptOnRefusal =
   once $ ioProperty $ do
     (store, ref) <- memoryStore
-    (transport, _) <- fakeTransport MQTT50 (resuming MQTT50 False emptyProperties)
+    (transport, _) <- fakeTransport MQTT50 (resuming MQTT50 False noConnAck)
     result <- guarded (storedOptions MQTT50 store transport)
     case result of
       Just (Right (old, _)) -> do
@@ -1148,7 +1185,7 @@ storeKeptOnRefusal =
               ConnAck
                 { connAckSessionPresent = False
                 , connAckResult = ConnAckV50 (ReasonCode 0x87)
-                , connAckProperties = emptyProperties
+                , connAckProperties = noConnAck
                 }
           ]
         _ -> []
@@ -1160,14 +1197,14 @@ storeCleanDeletes :: ProtocolVersion -> Property
 storeCleanDeletes version =
   once $ ioProperty $ do
     (store, ref) <- memoryStore
-    (transport, _) <- fakeTransport version (resuming version False emptyProperties)
+    (transport, _) <- fakeTransport version (resuming version False noConnAck)
     result <- guarded (storedOptions version store transport)
     case result of
       Just (Right (old, _)) -> do
         disconnect old
         finished <- waitFinished old
         before <- readIORef ref
-        (transport2, _) <- fakeTransport version (resuming version False emptyProperties)
+        (transport2, _) <- fakeTransport version (resuming version False noConnAck)
         cleaned <- guarded ((storedOptions version store transport2) {optionsSession = CleanSession})
         after <- readIORef ref
         connected <-
@@ -1188,7 +1225,7 @@ storeCleanDeletes version =
 connectNoSession :: ProtocolVersion -> Property
 connectNoSession version =
   once $ ioProperty $ do
-    (transport, fake) <- fakeTransport version (resuming version True emptyProperties)
+    (transport, fake) <- fakeTransport version (resuming version True noConnAck)
     result <- guarded (persistent version transport)
     failed <- expectFailure "connect" isProtocolError fake result
     sent <- sentPackets version fake
@@ -1210,9 +1247,9 @@ connectNoSession version =
 reconnectSessionPresent :: ProtocolVersion -> Property
 reconnectSessionPresent version =
   once $ ioProperty $ do
-    (old, _) <- connectPersistent version (resuming version False emptyProperties)
+    (old, _) <- connectPersistent version (resuming version False noConnAck)
     disconnect old
-    (transport, _) <- fakeTransport version (resuming version True emptyProperties)
+    (transport, _) <- fakeTransport version (resuming version True noConnAck)
     result <- guardedReconnect old (persistent version transport)
     case result of
       Just (Right (new, connAck)) -> do
@@ -1234,7 +1271,7 @@ reconnectSessionPresent version =
 reconnectResend :: ProtocolVersion -> Property
 reconnectResend version =
   once $ ioProperty $ do
-    (old, oldFake) <- connectPersistent version (resuming version False emptyProperties)
+    (old, oldFake) <- connectPersistent version (resuming version False noConnAck)
     first <- forkPublish old (messageOf AtLeastOnce (TopicName "t") "one")
     _ <- waitPending old 1
     second <- forkPublish old (messageOf ExactlyOnce (TopicName "t") "two")
@@ -1243,7 +1280,7 @@ reconnectResend version =
     outcomes <- mapM (timeout 5000000 . readMVar) [first, second]
     let script packet =
           case packet of
-            ConnectPacket _ -> [accepted version True emptyProperties]
+            ConnectPacket _ -> [accepted version True noConnAck]
             PublishPacket p
               | Just (PacketId n) <- publishPacketId p ->
                   case messageQoS (publishMessage p) of
@@ -1291,7 +1328,7 @@ reconnectResend version =
 reconnectDiscarded :: ProtocolVersion -> Property
 reconnectDiscarded version =
   once $ ioProperty $ do
-    (old, _) <- connectPersistent version (resuming version False emptyProperties)
+    (old, _) <- connectPersistent version (resuming version False noConnAck)
     first <- forkPublish old (messageOf AtLeastOnce (TopicName "t") "one")
     _ <- waitPending old 1
     second <- forkPublish old (messageOf ExactlyOnce (TopicName "t") "two")
@@ -1300,7 +1337,7 @@ reconnectDiscarded version =
     outcomes <- mapM (timeout 5000000 . readMVar) [first, second]
     let script packet =
           case packet of
-            ConnectPacket _ -> [accepted version False emptyProperties]
+            ConnectPacket _ -> [accepted version False noConnAck]
             PublishPacket p | Just (PacketId n) <- publishPacketId p -> [PubAckPacket (ackFor n)]
             _ -> []
     (transport, fake) <- fakeTransport version script
@@ -1332,7 +1369,7 @@ reconnectDiscarded version =
 reconnectQuotaAliases :: Property
 reconnectQuotaAliases =
   once $ ioProperty $ do
-    let limits n = emptyProperties {propReceiveMaximum = Just n, propTopicAliasMaximum = Just 5}
+    let limits n = noConnAck {CA.propReceiveMaximum = ReceiveMaximum n, CA.propTopicAliasMaximum = 5}
     (old, oldFake) <- connectPersistent MQTT50 (resuming MQTT50 False (limits 1))
     first <- forkPublish old (messageOf AtLeastOnce (TopicName "a") "one")
     _ <- waitPending old 1
@@ -1350,7 +1387,7 @@ reconnectQuotaAliases =
     oldSent <- sentPackets MQTT50 oldFake
     sent <- sentPackets MQTT50 fake
     let aliased packets =
-          [ (publishPacketId p, publishDup p, messageTopic m, propTopicAlias (messageProperties m))
+          [ (publishPacketId p, publishDup p, messageTopic m, P.propTopicAlias (messageProperties m))
           | PublishPacket p <- packets
           , let m = publishMessage p
           ]
@@ -1359,10 +1396,10 @@ reconnectQuotaAliases =
         property
           ( connected
               && outcomes == [Just (LocalFailure NotConnected), Just (LocalFailure NotConnected)]
-              && aliased oldSent == [(pidOf 1, False, TopicName "a", Just 1)]
+              && aliased oldSent == [(pidOf 1, False, TopicName "a", TopicAlias 1)]
               && aliased sent
-                == [ (pidOf 1, True, TopicName "a", Just 1)
-                   , (pidOf 2, False, TopicName "", Just 1)
+                == [ (pidOf 1, True, TopicName "a", TopicAlias 1)
+                   , (pidOf 2, False, TopicName "", TopicAlias 1)
                    ]
           )
 
@@ -1387,7 +1424,7 @@ reconnectNoLoss =
               }
         firstScript packet =
           case packet of
-            ConnectPacket _ -> [accepted MQTT311 False emptyProperties, inbound False 1 "m1", inbound False 2 "m2"]
+            ConnectPacket _ -> [accepted MQTT311 False noConnAck, inbound False 1 "m1", inbound False 2 "m2"]
             _ -> []
     pubrec <- newEmptyMVar
     let hook packet =
@@ -1407,7 +1444,7 @@ reconnectNoLoss =
             script packet =
               case packet of
                 ConnectPacket _ ->
-                  [accepted MQTT311 True emptyProperties, inbound True 2 "m2", PubRelPacket (ackFor 1)]
+                  [accepted MQTT311 True noConnAck, inbound True 2 "m2", PubRelPacket (ackFor 1)]
                 PubRecPacket a -> [PubRelPacket a]
                 PubCompPacket a | ackPacketId a == PacketId 2 -> [sentinel]
                 _ -> []
@@ -1420,7 +1457,7 @@ reconnectNoLoss =
               disconnect new
               pure (messagePayload <$> message)
             _ -> pure Nothing
-        let next = timeout 5000000 (try (receive old) :: IO (Either IOException Message))
+        let next = timeout 5000000 (try (receive old) :: IO (Either IOException (Message PublishProperties)))
         oldMessages <- sequence [next, next, next]
         oldSent <- sentPackets MQTT311 oldFake
         sent <- sentPackets MQTT311 fake
@@ -1452,11 +1489,11 @@ reconnectNoLoss =
 reconnectRequestIds :: Property
 reconnectRequestIds =
   once $ ioProperty $ do
-    (old, _) <- connectPersistent MQTT311 (resuming MQTT311 False emptyProperties)
+    (old, _) <- connectPersistent MQTT311 (resuming MQTT311 False noConnAck)
     _ <- publish old (messageOf AtMostOnce (TopicName "t") "x")
     disconnect old
     before <- readTVarIO (clientNextRequest old)
-    (transport, _) <- fakeTransport MQTT311 (resuming MQTT311 True emptyProperties)
+    (transport, _) <- fakeTransport MQTT311 (resuming MQTT311 True noConnAck)
     result <- guardedReconnect old (persistent MQTT311 transport)
     case result of
       Just (Right (new, _)) -> do
@@ -1480,7 +1517,7 @@ reconnectRequestIds =
 -- 'NotConnected'.
 inFlightThenClosed :: ProtocolVersion -> IO (Client, Maybe Outcome)
 inFlightThenClosed version = do
-  (old, _) <- connectPersistent version (resuming version False emptyProperties)
+  (old, _) <- connectPersistent version (resuming version False noConnAck)
   first <- forkPublish old (messageOf AtLeastOnce (TopicName "t") "one")
   _ <- waitPending old 1
   disconnect old
@@ -1496,7 +1533,7 @@ inFlightThenClosed version = do
 resumingAcking :: ProtocolVersion -> Packet -> [Packet]
 resumingAcking version packet =
   case packet of
-    ConnectPacket _ -> [accepted version True emptyProperties]
+    ConnectPacket _ -> [accepted version True noConnAck]
     PublishPacket p
       | not (publishDup p)
       , Just (PacketId n) <- publishPacketId p ->
@@ -1539,9 +1576,9 @@ reconnectFailedAfterDiscard =
     closing packet =
       case packet of
         ConnectPacket _ ->
-          [ accepted MQTT50 False emptyProperties
+          [ accepted MQTT50 False noConnAck
           , DisconnectPacket
-              Disconnect {disconnectReason = reasonNormalDisconnection, disconnectProperties = emptyProperties}
+              Disconnect {disconnectReason = reasonNormalDisconnection, disconnectProperties = noDisconnect}
           ]
         _ -> []
 
@@ -1575,7 +1612,7 @@ reconnectFailedAfterRefusal =
   once $ ioProperty $ do
     (old, outcome) <- inFlightThenClosed MQTT311
     let refusal = ConnAckV311 ReturnIdentifierRejected
-        connAck = ConnAck {connAckSessionPresent = False, connAckResult = refusal, connAckProperties = emptyProperties}
+        connAck = ConnAck {connAckSessionPresent = False, connAckResult = refusal, connAckProperties = noConnAck}
     (transport, fake) <- fakeTransport MQTT311 (answering False refusal)
     result <- guardedReconnect old (persistent MQTT311 transport)
     failed <- expectFailure "first reconnect" (== ConnectRefused connAck) fake result

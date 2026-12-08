@@ -69,6 +69,7 @@ import Engine.Scenario
     runScenario,
     shrinkScenario,
     showScenario,
+    noDisconnectProperties,
     testConfig
   )
 import Network.MQTT.Engine (Engine (..), InFlight (..), Negotiated (..), SubRequest (..))
@@ -76,27 +77,31 @@ import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Codec (encodePacket)
-import Network.MQTT.Codec.Property (emptyProperties)
 import Network.MQTT.Engine.Outcome (Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message (..))
-import Network.MQTT.Packet
-  ( Ack (..),
-    Packet (..),
-    SubAck (..),
-    Subscribe (..),
-    UnsubAck (..),
-    Unsubscribe (..)
-  )
+import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.Auth qualified as A
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck qualified as CA
 import Network.MQTT.Packet.Connect (Connect (..))
+import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
-import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish qualified as P
+import Network.MQTT.Packet.Subscribe (Subscribe (..))
+import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.PacketId (PacketId (..))
-import Network.MQTT.Property (Properties (..))
+import Network.MQTT.Property
+  ( MessageExpiryInterval (..),
+    SessionExpiryInterval (..),
+    TopicAlias (..),
+    packetSizeToWord32
+  )
+import Network.MQTT.Property qualified as Property
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..), reasonProtocolError)
@@ -336,9 +341,9 @@ data Conn
 
 -- | Why an outbound packet identifier is in use.
 data Stage
-  = AwaitPuback Message
+  = AwaitPuback (Message PublishProperties)
     -- ^ QoS 1 PUBLISH sent
-  | AwaitPubrec Message
+  | AwaitPubrec (Message PublishProperties)
     -- ^ QoS 2 PUBLISH sent, PUBREL not yet sent
   | AwaitPubcomp
     -- ^ QoS 2 PUBREL sent
@@ -374,7 +379,7 @@ observe model trace =
 -- | Record the Message Expiry Interval of a publish request.
 request :: Input -> Model -> Model
 request (Command (CmdPublish r m)) model =
-  model {modelRequested = (r, propMessageExpiryInterval (messageProperties m)) : modelRequested model}
+  model {modelRequested = (r, getMessageExpiryInterval (P.propMessageExpiryInterval (messageProperties m))) : modelRequested model}
 request _ model = model
 
 isConnAck :: Input -> Bool
@@ -393,15 +398,15 @@ input (Received packet) model =
     (AwaitingConnAck clean, ConnAckPacket ca)
       | accepted (connAckResult ca)
           && not (connAckSessionPresent ca && (clean || not (modelHasSession model)))
-          && all (\m -> propAuthenticationMethod (connAckProperties ca) == Just m) (modelAuthMethod model) ->
+          && textToMaybe (CA.propAuthenticationMethod (connAckProperties ca)) == modelAuthMethod model ->
           let props = connAckProperties ca
               opened =
                 model
                   { modelConn = Open
-                  , modelReceiveMax = maybe 65535 fromIntegral (propReceiveMaximum props)
-                  , modelMaxPacket = toInteger <$> propMaximumPacketSize props
+                  , modelReceiveMax = fromIntegral (Property.getReceiveMaximum (CA.propReceiveMaximum props))
+                  , modelMaxPacket = toInteger <$> packetSizeToWord32 (CA.propMaximumPacketSize props)
                   , modelQuotaHeld = []
-                  , modelAliasMax = maybe 0 fromIntegral (propTopicAliasMaximum props)
+                  , modelAliasMax = fromIntegral (CA.propTopicAliasMaximum props)
                   , modelAliases = []
                   , modelHasSession = True
                   }
@@ -425,8 +430,8 @@ input (Received packet) model =
         { modelPubrelOrder = filter (/= ackPacketId a) (modelPubrelOrder model)
         , modelPubrelSent = filter (/= ackPacketId a) (modelPubrelSent model)
         }
-    (Open, SubAckPacket s) -> release (subAckPacketId s) isSuback model
-    (Open, UnsubAckPacket u) -> release (unsubAckPacketId u) isUnsuback model
+    (Open, SubAckPacket s) -> release (ackPacketId s) isSuback model
+    (Open, UnsubAckPacket u) -> release (ackPacketId u) isUnsuback model
     _ -> model
   where
     isPuback (AwaitPuback _) = True
@@ -500,7 +505,7 @@ closed model =
 -- §3.1.2.4).
 connectOutlives :: Connect -> Bool
 connectOutlives c
-  | connectVersion c == MQTT50 = fromMaybe 0 (propSessionExpiryInterval (connectProperties c)) > 0
+  | connectVersion c == MQTT50 = C.propSessionExpiryInterval (connectProperties c) > SessionEndsOnClose
   | otherwise = not (connectCleanStart c)
 
 -- | Resolve the topic alias of a sent PUBLISH against the model's alias
@@ -515,11 +520,11 @@ resolveAliases model packet =
           props = messageProperties msg
           topic = messageTopic msg
           empty = Text.null (getTopicName topic)
-          resolve t = PublishPacket p {publishMessage = msg {messageTopic = t, messageProperties = props {propTopicAlias = Nothing}}}
-       in case propTopicAlias props of
-            Nothing ->
+          resolve t = PublishPacket p {publishMessage = msg {messageTopic = t, messageProperties = props {P.propTopicAlias = NoTopicAlias}}}
+       in case P.propTopicAlias props of
+            NoTopicAlias ->
               (model, [(TopicAliases, "empty Topic Name with no Topic Alias (v5 §3.3.2.1)") | empty], packet)
-            Just alias ->
+            TopicAlias alias ->
               let range =
                     [ ( TopicAliases
                       , "Topic Alias "
@@ -574,7 +579,7 @@ sent packet model =
         , modelMaxPacket = Nothing
         , modelAliasMax = 0
         , modelAliases = []
-        , modelAuthMethod = propAuthenticationMethod (connectProperties c)
+        , modelAuthMethod = textToMaybe (C.propAuthenticationMethod (connectProperties c))
         }
     DisconnectPacket _ -> closed model
     PublishPacket p
@@ -700,7 +705,7 @@ checkSend resume version model packet =
 
     -- A redelivery carries the seconds left of the interval, so it may
     -- differ from the first send there (see 'MessageExpiry').
-    withoutExpiry m = m {messageProperties = (messageProperties m) {propMessageExpiryInterval = Nothing}}
+    withoutExpiry m = m {messageProperties = (messageProperties m) {P.propMessageExpiryInterval = NoMessageExpiryInterval}}
 
     -- AckOrder. PUBRELs follow PUBREC arrival order, whether they are first
     -- sends or resends on a resumed session (v5 [MQTT-4.6.0-4]): the first
@@ -757,7 +762,7 @@ checkAuth version model packet =
            | getReasonCode (authReason a) `notElem` [0x18, 0x19]
            ]
       where
-        sentMethod = propAuthenticationMethod (authProperties a)
+        sentMethod = textToMaybe (A.propAuthenticationMethod (authProperties a))
     _ -> []
 
 -- | The flow-control and packet-size limits of the connection, checked on a
@@ -830,7 +835,7 @@ disconnectOnError conn connAckStep engine outputs =
           | not (null disconnects)
           ]
     check _ _ = []
-    matches code d = disconnectReason d == code && disconnectProperties d == emptyProperties
+    matches code d = disconnectReason d == code && disconnectProperties d == noDisconnectProperties
 
 -- | The 'ReasonCounts' rule, checked over one step: the model before the
 -- step, and the step. Only a SUBACK or UNSUBACK that answers a request the
@@ -841,11 +846,13 @@ reasonCounts :: Model -> ProtocolVersion -> Trace -> [(Invariant, String)]
 reasonCounts model version trace =
   case (modelConn model, traceInput trace) of
     (Open, Received (SubAckPacket s))
-      | Just (AwaitSuback n) <- lookup (subAckPacketId s) (modelOut model) ->
-          answer "SUBACK" n (subAckReasons s) subResults (null unsubResults)
+      | Just (AwaitSuback n) <- lookup (ackPacketId s) (modelOut model) ->
+          answer "SUBACK" n (toList (ackReason s)) subResults (null unsubResults)
     (Open, Received (UnsubAckPacket u))
-      | Just (AwaitUnsuback n) <- lookup (unsubAckPacketId u) (modelOut model) ->
-          answer "UNSUBACK" (if version == MQTT50 then n else 0) (unsubAckReasons u) unsubResults (null subResults)
+      | Just (AwaitUnsuback n) <- lookup (ackPacketId u) (modelOut model) ->
+          case version of
+            MQTT50 -> answer "UNSUBACK" n (toList (ackReason u)) unsubResults (null subResults)
+            MQTT311 -> answer "UNSUBACK" 0 [] unsubResults (null subResults)
     _ ->
       [ (ReasonCounts, "request completed without the acknowledgement that answers it")
       | not (null subResults && null unsubResults)
@@ -882,7 +889,7 @@ messageExpiry model trace =
   concat [check p | Send (PublishPacket p) <- traceOutputs trace]
   where
     check p =
-      let sentInterval = propMessageExpiryInterval (messageProperties (publishMessage p))
+      let sentInterval = getMessageExpiryInterval (P.propMessageExpiryInterval (messageProperties (publishMessage p)))
        in case requestOf p of
             Nothing -> [(MessageExpiry, "PUBLISH " ++ show (publishPacketId p) ++ " with no request")]
             Just r ->
@@ -1009,3 +1016,9 @@ accepted (ConnAckV50 code) = getReasonCode code == 0x00
 
 pidText :: PacketId -> String
 pidText (PacketId p) = show p
+
+-- | A text property, with the empty text for an absent one.
+textToMaybe :: Text -> Maybe Text
+textToMaybe t
+  | Text.null t = Nothing
+  | otherwise = Just t

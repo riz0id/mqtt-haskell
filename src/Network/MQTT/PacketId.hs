@@ -3,7 +3,7 @@ module Network.MQTT.PacketId
     PacketId (..),
     -- ** Basic Operations
     integralToPacketId,
-    word32ToPacketId,
+    word16ToPacketId,
   )
 where
 
@@ -34,8 +34,8 @@ instance Enum PacketId where
 -- PacketId - Basic Operations -------------------------------------------------
 
 integralToPacketId :: (Alternative m, Bits a, Integral a) => a -> m PacketId
-integralToPacketId = maybe empty word32ToPacketId . toIntegralSized
+integralToPacketId = maybe empty word16ToPacketId . toIntegralSized
 
-word32ToPacketId :: Alternative m => Word16 -> m PacketId
-word32ToPacketId 0 = empty
-word32ToPacketId n = pure PacketId { getPacketId = n }
+word16ToPacketId :: Alternative m => Word16 -> m PacketId
+word16ToPacketId 0 = empty
+word16ToPacketId n = pure PacketId { getPacketId = n }

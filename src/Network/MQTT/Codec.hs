@@ -11,6 +11,7 @@ module Network.MQTT.Codec
     -- * EncodeError
     EncodeError (..),
     encodePacket,
+    encodedLength,
     -- * Framing
     frameSize
   )
@@ -22,4 +23,4 @@ import Network.MQTT.Codec.Error
     EncodeError (..),
     ErrorClass (..)
   )
-import Network.MQTT.Codec.Packet (decodePacket, encodePacket, frameSize)
+import Network.MQTT.Codec.Packet (decodePacket, encodedLength, encodePacket, frameSize)

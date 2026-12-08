@@ -22,7 +22,18 @@ module Engine.Scenario
     -- * Trace
     Trace (..),
     runScenario,
-    testConfig
+    testConfig,
+    -- * Default properties
+    fromEntries,
+    noConnectProperties,
+    noWillProperties,
+    noConnAckProperties,
+    noPublishProperties,
+    noSubscribeProperties,
+    noUnsubscribeProperties,
+    noDisconnectProperties,
+    noAuthProperties,
+    noAckProperties
   )
 where
 
@@ -30,12 +41,22 @@ import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
-import Data.Word (Word16, Word64, Word8)
+import Data.Word (Word32, Word64, Word8)
 import Test.QuickCheck
 
 import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeError (..), ErrorClass (..))
-import Network.MQTT.Codec.Property (emptyProperties)
+import Network.MQTT.Codec.Property
+  ( ackFromEntries,
+    authFromEntries,
+    connAckFromEntries,
+    connectFromEntries,
+    disconnectFromEntries,
+    publishFromEntries,
+    subscribeFromEntries,
+    unsubscribeFromEntries,
+    willFromEntries
+  )
 import Network.MQTT.Engine
   ( AuthExchange (..),
     ConnState (..),
@@ -53,20 +74,31 @@ import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.Output (Output)
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..), Payload (..))
-import Network.MQTT.Packet
-  ( Ack (..),
-    Packet (..),
-    SubAck (..),
-    UnsubAck (..)
-  )
-import Network.MQTT.Packet.Auth (Auth (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..))
-import Network.MQTT.Packet.ConnAck (ConnAckResult (..), ConnectReturnCode (..))
-import Network.MQTT.Packet.Connect (Connect (..))
-import Network.MQTT.Packet.Disconnect (Disconnect (..))
-import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Packet.Ack (Ack, AckProperties, SomeAck (..))
+import Network.MQTT.Packet.Auth (Auth (..), AuthProperties)
+import Network.MQTT.Packet.Auth qualified as A
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck qualified as CA
+import Network.MQTT.Packet.Connect (Connect (..), ConnectProperties, WillProperties)
+import Network.MQTT.Packet.Connect qualified as C
+import Network.MQTT.Packet.Disconnect (Disconnect (..), DisconnectProperties)
+import Network.MQTT.Packet.Disconnect qualified as D
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish qualified as P
+import Network.MQTT.Packet.Subscribe (SubscribeProperties)
+import Network.MQTT.Packet.Subscribe qualified as S
+import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
 import Network.MQTT.PacketId (PacketId (..))
-import Network.MQTT.Property (Properties (..))
+import Network.MQTT.Property
+  ( KeepAlive (..),
+    MessageExpiryInterval (..),
+    PacketSize (..),
+    ReceiveMaximum (..),
+    SessionExpiryInterval (..),
+    TopicAlias (..),
+    integralToSubscriptionIdentifier
+  )
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
@@ -101,6 +133,41 @@ testConfig =
     , configCheckPayloadFormat = False
     }
 
+-- Default properties ----------------------------------------------------------
+
+-- | The decoded value, or an error naming the decode failure.
+fromEntries :: Show e => Either e a -> a
+fromEntries = either (error . show) id
+
+-- | Each packet type's properties with every property absent, as the codec
+-- decodes them.
+noConnectProperties :: ConnectProperties
+noConnectProperties = fromEntries (connectFromEntries [])
+
+noWillProperties :: WillProperties
+noWillProperties = fromEntries (willFromEntries [])
+
+noConnAckProperties :: ConnAckProperties
+noConnAckProperties = fromEntries (connAckFromEntries [])
+
+noPublishProperties :: PublishProperties
+noPublishProperties = fromEntries (publishFromEntries [])
+
+noSubscribeProperties :: SubscribeProperties
+noSubscribeProperties = fromEntries (subscribeFromEntries [])
+
+noUnsubscribeProperties :: UnsubscribeProperties
+noUnsubscribeProperties = fromEntries (unsubscribeFromEntries [])
+
+noDisconnectProperties :: DisconnectProperties
+noDisconnectProperties = fromEntries (disconnectFromEntries [])
+
+noAuthProperties :: AuthProperties
+noAuthProperties = fromEntries (authFromEntries [])
+
+noAckProperties :: AckProperties
+noAckProperties = fromEntries (ackFromEntries [])
+
 -- | Up to 80 inputs, scaled by the QuickCheck size. One scenario in three is
 -- dense: every 'Tick' moves time forward by at most 'configPingLead' of
 -- 'testConfig', as the runtime's ticks do, so that the keep-alive gap
@@ -110,7 +177,7 @@ genScenario = do
   version <- elements [MQTT311, MQTT50]
   dense <- frequency [(2, pure False), (1, pure True)]
   len <- sized (\size -> choose (0, min 80 (size + 5)))
-  inputs <- go len dense version (newEngine version testConfig) 0 1
+  inputs <- go len dense version (newEngine version) 0 1
   pure (Scenario version inputs)
   where
     go :: Int -> Bool -> ProtocolVersion -> Engine -> Word64 -> Word64 -> Gen [Input]
@@ -143,14 +210,14 @@ renderInput input =
     Command (CmdConnect r c) ->
       "connect " ++ req r ++ " clean=" ++ show (connectCleanStart c)
         ++ " keepAlive=" ++ show (connectKeepAlive c)
-        ++ " receiveMax=" ++ show (propReceiveMaximum (connectProperties c))
-        ++ " maxPacket=" ++ show (propMaximumPacketSize (connectProperties c))
-        ++ " aliasMax=" ++ show (propTopicAliasMaximum (connectProperties c))
-        ++ " method=" ++ show (propAuthenticationMethod (connectProperties c))
+        ++ " receiveMax=" ++ show (C.propReceiveMaximum (connectProperties c))
+        ++ " maxPacket=" ++ show (C.propMaximumPacketSize (connectProperties c))
+        ++ " aliasMax=" ++ show (C.propTopicAliasMaximum (connectProperties c))
+        ++ " method=" ++ show (C.propAuthenticationMethod (connectProperties c))
     Command (CmdPublish r m) -> "publish " ++ req r ++ " " ++ renderMessage m
     Command (CmdSubscribe r subs props) ->
       "subscribe " ++ req r ++ " " ++ show (map renderSubscription (toList subs))
-        ++ " ids=" ++ show (propSubscriptionIdentifiers props)
+        ++ " id=" ++ show (S.propSubscriptionIdentifier props)
     Command (CmdUnsubscribe r filters _) -> "unsubscribe " ++ req r ++ " " ++ show (length filters) ++ " filters"
     Command (CmdDisconnect r _) -> "disconnect " ++ req r
     Command (CmdReauthenticate r a) -> "reauthenticate " ++ req r ++ " " ++ renderAuth a
@@ -171,15 +238,15 @@ renderPacket packet =
   case packet of
     ConnAckPacket ca ->
       "CONNACK sp=" ++ show (connAckSessionPresent ca) ++ " " ++ show (connAckResult ca)
-        ++ " receiveMax=" ++ show (propReceiveMaximum (connAckProperties ca))
-        ++ " maxQoS=" ++ show (propMaximumQoS (connAckProperties ca))
-        ++ " retain=" ++ show (propRetainAvailable (connAckProperties ca))
-        ++ " maxPacket=" ++ show (propMaximumPacketSize (connAckProperties ca))
-        ++ " aliasMax=" ++ show (propTopicAliasMaximum (connAckProperties ca))
-        ++ " wildcard=" ++ show (propWildcardSubscriptionAvailable (connAckProperties ca))
-        ++ " subId=" ++ show (propSubscriptionIdentifierAvailable (connAckProperties ca))
-        ++ " shared=" ++ show (propSharedSubscriptionAvailable (connAckProperties ca))
-        ++ " method=" ++ show (propAuthenticationMethod (connAckProperties ca))
+        ++ " receiveMax=" ++ show (CA.propReceiveMaximum (connAckProperties ca))
+        ++ " maxQoS=" ++ show (CA.propMaximumQoS (connAckProperties ca))
+        ++ " retain=" ++ show (CA.propRetainAvailable (connAckProperties ca))
+        ++ " maxPacket=" ++ show (CA.propMaximumPacketSize (connAckProperties ca))
+        ++ " aliasMax=" ++ show (CA.propTopicAliasMaximum (connAckProperties ca))
+        ++ " wildcard=" ++ show (CA.propWildcardSubscriptionAvailable (connAckProperties ca))
+        ++ " subId=" ++ show (CA.propSubscriptionIdentifierAvailable (connAckProperties ca))
+        ++ " shared=" ++ show (CA.propSharedSubscriptionAvailable (connAckProperties ca))
+        ++ " method=" ++ show (CA.propAuthenticationMethod (connAckProperties ca))
     PublishPacket p ->
       "PUBLISH dup=" ++ show (publishDup p) ++ " id=" ++ maybe "-" pidText (publishPacketId p)
         ++ " " ++ renderMessage (publishMessage p)
@@ -187,8 +254,8 @@ renderPacket packet =
     PubRecPacket a -> "PUBREC " ++ ack a
     PubRelPacket a -> "PUBREL " ++ ack a
     PubCompPacket a -> "PUBCOMP " ++ ack a
-    SubAckPacket s -> "SUBACK " ++ pidText (subAckPacketId s) ++ " " ++ show (map getReasonCode (subAckReasons s))
-    UnsubAckPacket u -> "UNSUBACK " ++ pidText (unsubAckPacketId u) ++ " " ++ show (map getReasonCode (unsubAckReasons u))
+    SubAckPacket s -> "SUBACK " ++ pidText (ackPacketId s) ++ " " ++ show (map getReasonCode (toList (ackReason s)))
+    UnsubAckPacket u -> "UNSUBACK " ++ pidText (ackPacketId u) ++ " " ++ show (map getReasonCode (toList (ackReason u)))
     PingRespPacket -> "PINGRESP"
     DisconnectPacket d -> "DISCONNECT " ++ show (getReasonCode (disconnectReason d))
     AuthPacket a -> "AUTH " ++ renderAuth a
@@ -212,14 +279,14 @@ renderSubscription (Subscription filt o) =
 renderAuth :: Auth -> String
 renderAuth a =
   "rc=" ++ show (getReasonCode (authReason a))
-    ++ " method=" ++ show (propAuthenticationMethod (authProperties a))
+    ++ " method=" ++ show (A.propAuthenticationMethod (authProperties a))
 
-renderMessage :: Message -> String
+renderMessage :: Message PublishProperties -> String
 renderMessage m =
   show (getTopicName (messageTopic m)) ++ " " ++ show (messageQoS m)
     ++ (if messageRetain m then " retain" else "")
-    ++ maybe "" ((" alias=" ++) . show) (propTopicAlias (messageProperties m))
-    ++ maybe "" ((" expiry=" ++) . show) (propMessageExpiryInterval (messageProperties m))
+    ++ (case P.propTopicAlias (messageProperties m) of NoTopicAlias -> ""; TopicAlias a -> " alias=" ++ show a)
+    ++ maybe "" ((" expiry=" ++) . show) (getMessageExpiryInterval (P.propMessageExpiryInterval (messageProperties m)))
 
 pidText :: PacketId -> String
 pidText (PacketId p) = show p
@@ -238,7 +305,7 @@ data Trace = Trace
 
 -- | Thread a fresh engine through 'step' and collect every output.
 runScenario :: Scenario -> [Trace]
-runScenario (Scenario version inputs) = go (newEngine version testConfig) inputs
+runScenario (Scenario version inputs) = go (newEngine version) inputs
   where
     go _ [] = []
     go engine (input : rest) =
@@ -330,7 +397,7 @@ genInput dense version engine now requestId =
     awaitingEnqueue =
       [pendingPacketId a | a <- toList (engineAckQueue engine), pendingAwaiting a]
 
-    disconnect = Disconnect {disconnectReason = ReasonCode 0, disconnectProperties = emptyProperties}
+    disconnect = Disconnect {disconnectReason = ReasonCode 0, disconnectProperties = noDisconnectProperties}
 
     genPubRec = do
       a <- genAck awaitingPubrec
@@ -343,26 +410,29 @@ genInput dense version engine now requestId =
       pure a {ackReason = ReasonCode code}
 
     -- One reason code per filter most of the time, sometimes one too few or
-    -- one too many, which is a Protocol Error (plan §5.3). The codes mix
-    -- grants and failures, 0x8F, 0x9E, 0xA1 and 0xA2 included (v5 §3.9.3).
+    -- one too many, which is a Protocol Error (plan §5.3). A SUBACK has at
+    -- least one (v5 [MQTT-3.9.3-1]). The codes mix grants and failures, 0x8F,
+    -- 0x9E, 0xA1 and 0xA2 included (v5 §3.9.3).
     genSubAck = do
       (p, n) <- pickRequest awaitingSuback
-      count <- genCount n
-      reasons <- vectorOf count (ReasonCode <$> elements [0x00, 0x01, 0x02, 0x80, 0x87, 0x8F, 0x9E, 0xA1, 0xA2])
-      pure (SubAckPacket SubAck {subAckPacketId = p, subAckProperties = emptyProperties, subAckReasons = reasons})
+      reasons <- genReasons n [0x00, 0x01, 0x02, 0x80, 0x87, 0x8F, 0x9E, 0xA1, 0xA2]
+      pure (SubAckPacket SomeAck {ackPacketId = p, ackReason = reasons, ackProperties = noAckProperties})
 
-    -- A 3.1.1 UNSUBACK has no reason codes (v3 §3.11.3); a 5.0 one has one per
-    -- filter, with the same off-by-one mistakes as SUBACK (v5 §3.11.3).
+    -- A 3.1.1 UNSUBACK has no reason codes (v3 §3.11.3), so it carries the
+    -- single 0x00 the codec decodes it with; a 5.0 one has one per filter,
+    -- with the same off-by-one mistakes as SUBACK (v5 §3.11.3).
     genUnsubAck = do
       (p, n) <- pickRequest awaitingUnsuback
       reasons <- case version of
-        MQTT311 -> pure []
-        MQTT50 -> do
-          count <- genCount n
-          vectorOf count (ReasonCode <$> elements [0x00, 0x11, 0x80, 0x87, 0x8F])
-      pure (UnsubAckPacket UnsubAck {unsubAckPacketId = p, unsubAckProperties = emptyProperties, unsubAckReasons = reasons})
+        MQTT311 -> pure (ReasonCode 0 :| [])
+        MQTT50 -> genReasons n [0x00, 0x11, 0x80, 0x87, 0x8F]
+      pure (UnsubAckPacket SomeAck {ackPacketId = p, ackReason = reasons, ackProperties = noAckProperties})
 
-    genCount n = frequency [(6, pure n), (1, pure (max 0 (n - 1))), (1, pure (n + 1))]
+    genReasons n codes = do
+      count <- frequency [(6, pure n), (1, pure (max 1 (n - 1))), (1, pure (n + 1))]
+      (:|) <$> code <*> vectorOf (count - 1) code
+      where
+        code = ReasonCode <$> elements codes
 
 -- | A pending request's packet identifier and filter count most of the time,
 -- otherwise any small identifier with one to three filters.
@@ -382,7 +452,7 @@ anyId = PacketId <$> choose (1, 4)
 genAck :: [PacketId] -> Gen Ack
 genAck candidates = do
   p <- pickId candidates
-  pure Ack {ackPacketId = p, ackReason = ReasonCode 0, ackProperties = emptyProperties}
+  pure SomeAck {ackPacketId = p, ackReason = ReasonCode 0, ackProperties = noAckProperties}
 
 -- | Time moves forward, mostly by 0 to 1.5 seconds, sometimes by up to 6
 -- seconds, so that Message Expiry Intervals of a few seconds run out while a
@@ -404,25 +474,25 @@ genTick dense now = do
 genConnect :: ProtocolVersion -> RequestId -> Gen Command
 genConnect version requestId = do
   clean <- arbitrary
-  keepAlive <- elements [0, 1, 2 :: Word16]
+  keepAlive <- KeepAlive <$> elements [0, 1, 2]
   properties <-
     case version of
-      MQTT311 -> pure emptyProperties
+      MQTT311 -> pure noConnectProperties
       MQTT50 -> do
-        receiveMaximum <- frequency [(2, pure Nothing), (1, Just <$> choose (1, 4))]
-        maximumPacketSize <- frequency [(2, pure Nothing), (1, Just <$> choose (16, 4096))]
-        topicAliasMaximum <- frequency [(1, pure Nothing), (2, Just <$> choose (0, 3))]
-        method <- frequency [(1, pure Nothing), (1, pure (Just "M"))]
+        receiveMaximum <- frequency [(2, pure (C.propReceiveMaximum noConnectProperties)), (1, ReceiveMaximum <$> choose (1, 4))]
+        maximumPacketSize <- frequency [(2, pure PacketSizeUnspecified), (1, PacketSize <$> choose (16, 4096))]
+        topicAliasMaximum <- frequency [(1, pure 0), (2, choose (0, 3))]
+        method <- elements ["", "M"]
         -- Mostly a session that outlives the connection, so resumes are common;
-        -- sometimes none or zero, so the session ends with the connection.
-        sessionExpiry <- frequency [(1, pure Nothing), (1, pure (Just 0)), (3, Just <$> choose (1, 600))]
+        -- sometimes none, so the session ends with the connection.
+        sessionExpiry <- frequency [(2, pure SessionEndsOnClose), (3, SessionExpiryInterval <$> choose (1, 600))]
         pure
-          emptyProperties
-            { propReceiveMaximum = receiveMaximum
-            , propMaximumPacketSize = maximumPacketSize
-            , propTopicAliasMaximum = topicAliasMaximum
-            , propAuthenticationMethod = method
-            , propSessionExpiryInterval = sessionExpiry
+          noConnectProperties
+            { C.propReceiveMaximum = receiveMaximum
+            , C.propMaximumPacketSize = maximumPacketSize
+            , C.propTopicAliasMaximum = topicAliasMaximum
+            , C.propAuthenticationMethod = method
+            , C.propSessionExpiryInterval = sessionExpiry
             }
   pure
     ( CmdConnect
@@ -448,19 +518,19 @@ genPublish requestId = do
   message <- genMessage
   callerAlias <- frequency [(15, pure False), (1, pure True)]
   expiry <- frequency [(2, pure Nothing), (1, Just <$> choose (0, 5))]
-  let properties = (messageProperties message) {propMessageExpiryInterval = expiry}
+  let properties = (messageProperties message) {P.propMessageExpiryInterval = MessageExpiryInterval expiry}
   pure
     ( CmdPublish
         requestId
         message
           { messageProperties =
-              if callerAlias then properties {propTopicAlias = Just 1} else properties
+              if callerAlias then properties {P.propTopicAlias = TopicAlias 1} else properties
           }
     )
 
 -- | A message on one of three topics, so that a small Topic Alias Maximum
 -- runs out of aliases.
-genMessage :: Gen Message
+genMessage :: Gen (Message PublishProperties)
 genMessage = do
   qos <- elements [AtMostOnce, AtLeastOnce, ExactlyOnce]
   topic <- elements ["a", "b/c", "d/e/f"]
@@ -471,29 +541,25 @@ genMessage = do
       , messagePayload = Payload ""
       , messageQoS = qos
       , messageRetain = retain
-      , messageProperties = emptyProperties
+      , messageProperties = noPublishProperties
       }
 
 -- | A subscribe request with one to three filters. On 5.0 the options are
 -- random (v5 §3.8.3.1), a filter is sometimes shared, and the properties
--- sometimes carry a Subscription Identifier: mostly a valid one, sometimes 0,
--- two of them, or one above 268,435,455, which the engine refuses (v5
--- §3.8.2.1.2). A shared filter with No Local is refused too (v5
+-- sometimes carry a Subscription Identifier from 1 to 268,435,455 (v5
+-- §3.8.2.1.2). A shared filter with No Local is refused (v5
 -- [MQTT-3.8.3-4]). On 3.1.1 No Local is rarely set, and refused.
 genSubscribe :: ProtocolVersion -> RequestId -> Gen Command
 genSubscribe version requestId = do
   n <- choose (0, 2)
   subscriptions <- (:|) <$> genSubscription <*> vectorOf n genSubscription
   properties <- case version of
-    MQTT311 -> pure emptyProperties
+    MQTT311 -> pure noSubscribeProperties
     MQTT50 ->
-      (\ids -> emptyProperties {propSubscriptionIdentifiers = ids})
+      (\subId -> noSubscribeProperties {S.propSubscriptionIdentifier = subId})
         <$> frequency
-          [ (6, pure [])
-          , (4, (: []) <$> choose (1, 268435455))
-          , (1, pure [0])
-          , (1, pure [1, 2])
-          , (1, pure [268435456])
+          [ (6, pure Nothing)
+          , (4, integralToSubscriptionIdentifier <$> choose (1, 268435455 :: Word32))
           ]
   pure (CmdSubscribe requestId subscriptions properties)
   where
@@ -519,7 +585,7 @@ genUnsubscribe version requestId = do
         MQTT311 -> plainFilters
         MQTT50 -> sharedA : plainFilters
   filters <- (:|) <$> elements pool <*> vectorOf n (elements pool)
-  pure (CmdUnsubscribe requestId filters emptyProperties)
+  pure (CmdUnsubscribe requestId filters noUnsubscribeProperties)
 
 -- | Plain filters, with and without wildcards.
 plainFilters :: [SubscriptionFilter]
@@ -544,13 +610,13 @@ genConnAck :: ProtocolVersion -> Engine -> Gen Packet
 genConnAck version engine = do
   limits <-
     case version of
-      MQTT311 -> pure emptyProperties
-      MQTT50 -> frequency [(1, pure emptyProperties), (3, genServerLimits)]
+      MQTT311 -> pure noConnAckProperties
+      MQTT50 -> frequency [(1, pure noConnAckProperties), (3, genServerLimits)]
   method <-
     case negotiatedAuthMethod (engineNegotiated engine) of
-      Nothing -> pure Nothing
-      Just m -> frequency [(6, pure (Just m)), (1, pure Nothing)]
-  let properties = limits {propAuthenticationMethod = method}
+      Nothing -> pure ""
+      Just m -> frequency [(6, pure m), (1, pure "")]
+  let properties = limits {CA.propAuthenticationMethod = method}
   ok <- frequency [(8, pure True), (1, pure False)]
   present <-
     if engineCleanStart engine || not (engineHasSession engine)
@@ -577,44 +643,45 @@ genConnAck version engine = do
 -- Maximum is small, so the send quota runs out; Maximum Packet Size is
 -- sometimes small enough to refuse some of the generated PUBLISH and
 -- SUBSCRIBE packets (8 bytes and up), but never below the 6 bytes of the
--- largest acknowledgement or DISCONNECT the engine sends. The wildcard,
--- Subscription Identifier and shared subscription availability flags are 0
--- or 1 when present (v5 §3.2.2.3.11 to §3.2.2.3.13); the engine sends every
--- SUBSCRIBE regardless.
-genServerLimits :: Gen Properties
+-- largest acknowledgement or DISCONNECT the engine sends. Maximum QoS is 0
+-- or 1 when present (v5 §3.2.2.3.4). The wildcard, Subscription Identifier
+-- and shared subscription availability flags are 0 or 1 when present (v5
+-- §3.2.2.3.11 to §3.2.2.3.13); the engine sends every SUBSCRIBE regardless.
+genServerLimits :: Gen ConnAckProperties
 genServerLimits = do
-  receiveMaximum <- frequency [(1, pure Nothing), (3, Just <$> choose (1, 3))]
-  maximumQoS <- maybeOf arbitrary
-  retainAvailable <- maybeOf arbitrary
-  keepAlive <- maybeOf (elements [0, 1, 2])
-  topicAliasMaximum <- maybeOf (choose (0, 4))
-  maximumPacketSize <- maybeOf (oneof [choose (8, 12), choose (64, 4096)])
-  wildcardAvailable <- maybeOf arbitrary
-  subIdAvailable <- maybeOf arbitrary
-  sharedAvailable <- maybeOf arbitrary
+  receiveMaximum <- frequency [(1, pure (CA.propReceiveMaximum noConnAckProperties)), (3, ReceiveMaximum <$> choose (1, 3))]
+  maximumQoS <- orAbsent ExactlyOnce (elements [AtMostOnce, AtLeastOnce])
+  retainAvailable <- orAbsent True arbitrary
+  keepAlive <- orAbsent KeepAliveDisabled (KeepAlive <$> elements [1, 2])
+  topicAliasMaximum <- orAbsent 0 (choose (1, 4))
+  maximumPacketSize <- orAbsent PacketSizeUnspecified (PacketSize <$> oneof [choose (8, 12), choose (64, 4096)])
+  wildcardAvailable <- orAbsent True arbitrary
+  subIdAvailable <- orAbsent True arbitrary
+  sharedAvailable <- orAbsent True arbitrary
   pure
-    emptyProperties
-      { propReceiveMaximum = receiveMaximum
-      , propMaximumQoS = maximumQoS
-      , propRetainAvailable = retainAvailable
-      , propServerKeepAlive = keepAlive
-      , propTopicAliasMaximum = topicAliasMaximum
-      , propMaximumPacketSize = maximumPacketSize
-      , propWildcardSubscriptionAvailable = wildcardAvailable
-      , propSubscriptionIdentifierAvailable = subIdAvailable
-      , propSharedSubscriptionAvailable = sharedAvailable
+    noConnAckProperties
+      { CA.propReceiveMaximum = receiveMaximum
+      , CA.propMaximumQoS = maximumQoS
+      , CA.propRetainAvailable = retainAvailable
+      , CA.propServerKeepAlive = keepAlive
+      , CA.propTopicAliasMaximum = topicAliasMaximum
+      , CA.propMaximumPacketSize = maximumPacketSize
+      , CA.propWildcardSubscriptionAvailable = wildcardAvailable
+      , CA.propSubscriptionIdentifierAvailable = subIdAvailable
+      , CA.propSharedSubscriptionAvailable = sharedAvailable
       }
   where
-    maybeOf :: Gen a -> Gen (Maybe a)
-    maybeOf gen = frequency [(1, pure Nothing), (1, Just <$> gen)]
+    -- The property's default, which the codec decodes an absent one to, or
+    -- a value from the generator.
+    orAbsent :: a -> Gen a -> Gen a
+    orAbsent absent gen = frequency [(1, pure absent), (1, gen)]
 
 -- | A PUBLISH from the server at any QoS. QoS 2 identifiers repeat pending
 -- ones often, to exercise the duplicate rule. DUP is random: the engine must
 -- not copy it.
 --
 -- On 5.0 about half carry a Topic Alias (v5 §3.3.2.3.4): mostly within our
--- Topic Alias Maximum, sometimes one above it, and rarely 0, which the codec
--- would reject but the engine must handle too. An aliased PUBLISH has an
+-- Topic Alias Maximum, sometimes one above it. An aliased PUBLISH has an
 -- empty topic half the time, so it uses a mapping the server may or may not
 -- have defined.
 genInboundPublish :: Engine -> Gen Packet
@@ -627,7 +694,6 @@ genInboundPublish engine = do
           [ (4, pure Nothing)
           , (4, Just <$> choose (1, max 1 ourMax))
           , (1, pure (Just (ourMax + 1)))
-          , (1, pure (Just 0))
           ]
       else pure Nothing
   emptyTopic <- arbitrary
@@ -636,7 +702,7 @@ genInboundPublish engine = do
         Just a ->
           plain
             { messageTopic = if emptyTopic then TopicName "" else messageTopic plain
-            , messageProperties = emptyProperties {propTopicAlias = Just a}
+            , messageProperties = noPublishProperties {P.propTopicAlias = TopicAlias a}
             }
   dup <- arbitrary
   packetId <- case messageQoS message of
@@ -658,10 +724,10 @@ genInboundPublish engine = do
 genServerDisconnect :: Gen Packet
 genServerDisconnect = do
   code <- elements [0x00, 0x8E, 0x9C, 0x9D :: Word8]
-  reference <- elements [Nothing, Just "other:1883"]
+  reference <- elements ["", "other:1883"]
   let properties
-        | code >= 0x9C = emptyProperties {propServerReference = reference}
-        | otherwise = emptyProperties
+        | code >= 0x9C = noDisconnectProperties {D.propServerReference = reference}
+        | otherwise = noDisconnectProperties
   pure (DisconnectPacket Disconnect {disconnectReason = ReasonCode code, disconnectProperties = properties})
 
 -- | A re-authentication request. Its method is any, since the engine puts
@@ -696,7 +762,7 @@ authWith :: Word8 -> Maybe Text -> Auth
 authWith code method =
   Auth
     { authReason = ReasonCode code
-    , authProperties = emptyProperties {propAuthenticationMethod = method, propAuthenticationData = Just "d"}
+    , authProperties = noAuthProperties {A.propAuthenticationMethod = fromMaybe "" method, A.propAuthenticationData = "d"}
     }
 
 genDecodeError :: Gen DecodeError

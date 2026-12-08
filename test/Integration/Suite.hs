@@ -32,6 +32,7 @@ import qualified Data.ByteString as ByteString
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word8)
@@ -54,8 +55,20 @@ import Integration.Broker
   )
 import Network.MQTT
 import Network.MQTT.Codec (DecodeResult (..), decodePacket)
+import Network.MQTT.Codec.Property
+  ( connectFromEntries,
+    publishFromEntries,
+    subscribeFromEntries,
+    unsubscribeFromEntries,
+    willFromEntries
+  )
 import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Packet.ConnAck qualified as CA
+import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish qualified as P
+import Network.MQTT.Packet.Subscribe qualified as S
+import Network.MQTT.Property (integralToSubscriptionIdentifier)
 
 -- CheckFailed -----------------------------------------------------------------
 
@@ -156,6 +169,24 @@ features50 =
 
 -- Helpers ---------------------------------------------------------------------
 
+fromEntries :: Show e => Either e a -> a
+fromEntries = either (error . show) id
+
+noConnect :: ConnectProperties
+noConnect = fromEntries (connectFromEntries [])
+
+noWill :: WillProperties
+noWill = fromEntries (willFromEntries [])
+
+noPublish :: PublishProperties
+noPublish = fromEntries (publishFromEntries [])
+
+noSubscribe :: SubscribeProperties
+noSubscribe = fromEntries (subscribeFromEntries [])
+
+noUnsubscribe :: UnsubscribeProperties
+noUnsubscribe = fromEntries (unsubscribeFromEntries [])
+
 -- | Options for a test client; tests override fields as needed.
 baseOptions :: ProtocolVersion -> Text -> Transport -> ConnectOptions
 baseOptions version clientId transport =
@@ -167,7 +198,7 @@ baseOptions version clientId transport =
     , optionsWill = Nothing
     , optionsUserName = Nothing
     , optionsPassword = Nothing
-    , optionsProperties = emptyProperties
+    , optionsProperties = noConnect
     , optionsDeliveryCapacity = 64
     , optionsPingTimeout = 5000000000
     , optionsConnectTimeout = Just 5000000000
@@ -214,18 +245,18 @@ within what action = do
   maybe (failWith (what ++ ": no result within 5 s")) pure result
 
 -- | Wait for the next message, at most five seconds.
-receiveNext :: Client -> IO Message
+receiveNext :: Client -> IO (Message PublishProperties)
 receiveNext client = within "receive" (receive client)
 
 -- | A message with no properties and the retain flag clear.
-message :: Text -> ByteString -> QoS -> Message
+message :: Text -> ByteString -> QoS -> Message PublishProperties
 message topic payload qos =
   Message
     { messageTopic = TopicName topic
     , messagePayload = Payload payload
     , messageQoS = qos
     , messageRetain = False
-    , messageProperties = emptyProperties
+    , messageProperties = noPublish
     }
 
 -- | A plain filter at the given maximum QoS.
@@ -252,10 +283,10 @@ granted qos =
 
 -- | Subscribe and check that every filter is granted the QoS asked for.
 subscribeAll :: Client -> NonEmpty Subscription -> IO ()
-subscribeAll client = subscribeWith client emptyProperties
+subscribeAll client = subscribeWith client noSubscribe
 
 -- | 'subscribeAll' with SUBSCRIBE properties.
-subscribeWith :: Client -> Properties -> NonEmpty Subscription -> IO ()
+subscribeWith :: Client -> SubscribeProperties -> NonEmpty Subscription -> IO ()
 subscribeWith client properties subscriptions = do
   outcome <- within "subscribe" (subscribe client subscriptions properties)
   expectEq
@@ -266,7 +297,7 @@ subscribeWith client properties subscriptions = do
     toList (x :| xs) = x : xs
 
 -- | Publish and check the outcome expected for the message's QoS.
-publishOk :: Client -> Message -> IO ()
+publishOk :: Client -> Message PublishProperties -> IO ()
 publishOk client msg = do
   outcome <- within "publish" (publish client msg)
   case messageQoS msg of
@@ -274,7 +305,7 @@ publishOk client msg = do
     _ -> expectEq "acknowledged publish" (PublishAcknowledged reasonSuccess) outcome
 
 -- | Check a received message's topic and payload.
-expectMessage :: Text -> ByteString -> Message -> IO ()
+expectMessage :: Text -> ByteString -> Message PublishProperties -> IO ()
 expectMessage topic payload received = do
   expectEq "topic" (TopicName topic) (messageTopic received)
   expectEq "payload" (Payload payload) (messagePayload received)
@@ -287,7 +318,7 @@ scoped version name =
 -- | Publish a message that no subscription matches. A QoS 1 or 2 publish is
 -- acknowledged with 0x00 on 3.1.1, which has no other code, and with 0x10, No
 -- matching subscribers, on 5.0 (v5 §3.4.2.1, §3.5.2.1).
-publishUnmatched :: ProtocolVersion -> Client -> Message -> IO ()
+publishUnmatched :: ProtocolVersion -> Client -> Message PublishProperties -> IO ()
 publishUnmatched version client msg = do
   outcome <- within "publish" (publish client msg)
   expectEq "publish with no matching subscriber" expected outcome
@@ -330,7 +361,7 @@ withOptions :: (SubscribeOptions -> SubscribeOptions) -> Subscription -> Subscri
 withOptions change s = s {subscriptionOptions = change (subscriptionOptions s)}
 
 -- | A message with the retain flag set.
-retained :: Text -> ByteString -> QoS -> Message
+retained :: Text -> ByteString -> QoS -> Message PublishProperties
 retained topic payload qos = (message topic payload qos) {messageRetain = True}
 
 -- | Remove the retained message on a topic: a retained message with an empty
@@ -395,7 +426,7 @@ unsubscribeStops :: ProtocolVersion -> IO ()
 unsubscribeStops version =
   withClient (baseOptions version (scoped version "unsub")) $ \client -> do
     subscribeAll client (subscription gone AtLeastOnce :| [subscription kept AtLeastOnce])
-    outcome <- within "unsubscribe" (unsubscribe client (PlainFilter (TopicFilter gone) :| []) emptyProperties)
+    outcome <- within "unsubscribe" (unsubscribe client (PlainFilter (TopicFilter gone) :| []) noUnsubscribe)
     case (version, outcome) of
       (MQTT311, UnsubscribeResult []) -> pure ()
       (MQTT50, UnsubscribeResult [code]) -> expectEq "UNSUBACK" reasonSuccess code
@@ -423,7 +454,7 @@ willOnAbruptClose version =
     within "disconnect after abrupt close" (disconnect dying)
   where
     topic = scoped version "will/t"
-    will = message topic "gone" AtLeastOnce
+    will = (message topic "gone" AtLeastOnce) {messageProperties = noWill}
 
 -- | Connect with 'PersistentSession', subscribe, disconnect, and 'reconnect'
 -- the same client in the same process, which keeps its session state. The
@@ -505,7 +536,7 @@ refusedConnection version = do
       within "connect" $
         connect
           (baseOptions version (scoped version "refused") transport)
-            { optionsProperties = emptyProperties {propAuthenticationMethod = Just "mqtt-haskell-unsupported"}
+            { optionsProperties = noConnect {C.propAuthenticationMethod = "mqtt-haskell-unsupported"}
             }
   case result of
     Left (ConnectRefused connAck) -> expectEq "connect refusal" expected (connAckResult connAck)
@@ -586,8 +617,8 @@ assignedIdentifier version =
 -- | Fail unless the CONNACK carries a non-empty Assigned Client Identifier.
 expectAssigned :: ConnAck -> IO ()
 expectAssigned connAck =
-  case propAssignedClientIdentifier (connAckProperties connAck) of
-    Just assigned | not (Text.null assigned) -> pure ()
+  case CA.propAssignedClientIdentifier (connAckProperties connAck) of
+    assigned | not (Text.null assigned) -> pure ()
     other -> failWith ("Assigned Client Identifier: " ++ show other)
 
 -- | Unlike 3.1.1 ('refusedConnection'), 5.0 lets a client send an empty
@@ -615,8 +646,8 @@ connAckProperties50 version =
   withConnected (baseOptions version (scoped version "connack")) $ \(_, connAck) -> do
     let properties = connAckProperties connAck
     expectEq "CONNACK result" (ConnAckV50 reasonSuccess) (connAckResult connAck)
-    expectEq "Receive Maximum" (Just (fromIntegral brokerInflight)) (propReceiveMaximum properties)
-    expectEq "Topic Alias Maximum" (Just (fromIntegral brokerTopicAliasMaximum)) (propTopicAliasMaximum properties)
+    expectEq "Receive Maximum" (ReceiveMaximum (fromIntegral brokerInflight)) (CA.propReceiveMaximum properties)
+    expectEq "Topic Alias Maximum" (fromIntegral brokerTopicAliasMaximum) (CA.propTopicAliasMaximum properties)
 
 -- | 'PersistentSession' 2 sends Session Expiry Interval 2 (v5
 -- §3.1.2.11.2). The session survives an immediate 'reconnect' of the same
@@ -671,7 +702,7 @@ willDelay version =
   where
     dyingId = scoped version "willdelay-pub"
     topic = scoped version "willdelay/t"
-    will = (message topic "gone" AtLeastOnce) {messageProperties = emptyProperties {propWillDelayInterval = Just 3}}
+    will = (message topic "gone" AtLeastOnce) {messageProperties = noWill {C.propWillDelayInterval = 3}}
 
 -- | Two members of @$share/g/...@ and six QoS 1 messages: each message is
 -- delivered to exactly one member, so the two together receive each one once
@@ -777,17 +808,18 @@ retainHandling version =
 subscriptionIdentifier :: ProtocolVersion -> IO ()
 subscriptionIdentifier version =
   withClient (baseOptions version (scoped version "subid")) $ \client -> do
-    subscribeWith client emptyProperties {propSubscriptionIdentifiers = [42]} (subscription tagged AtLeastOnce :| [])
+    subscribeWith client noSubscribe {S.propSubscriptionIdentifier = tag} (subscription tagged AtLeastOnce :| [])
     subscribeAll client (subscription plain AtLeastOnce :| [])
     publishOk client (message tagged "tagged" AtLeastOnce)
     first <- receiveNext client
     expectMessage tagged "tagged" first
-    expectEq "Subscription Identifiers" [42] (propSubscriptionIdentifiers (messageProperties first))
+    expectEq "Subscription Identifiers" (maybeToList tag) (P.propSubscriptionIdentifiers (messageProperties first))
     publishOk client (message plain "plain" AtLeastOnce)
     second <- receiveNext client
     expectMessage plain "plain" second
-    expectEq "Subscription Identifiers without one" [] (propSubscriptionIdentifiers (messageProperties second))
+    expectEq "Subscription Identifiers without one" [] (P.propSubscriptionIdentifiers (messageProperties second))
   where
+    tag = integralToSubscriptionIdentifier (42 :: Int)
     tagged = scoped version "subid/tagged"
     plain = scoped version "subid/plain"
 
@@ -806,8 +838,8 @@ retainedExpiry version =
           publishOk publisher (message marker "marker" AtLeastOnce)
           first <- receiveNext client
           expectMessage long "60" first
-          case propMessageExpiryInterval (messageProperties first) of
-            Just remaining | remaining >= 1 && remaining <= 58 -> pure ()
+          case P.propMessageExpiryInterval (messageProperties first) of
+            MessageExpiryInterval (Just remaining) | remaining >= 1 && remaining <= 58 -> pure ()
             other -> failWith ("Message Expiry Interval after 2.5 s: expected 1 to 58, got " ++ show other)
           receiveNext client >>= expectMessage marker "marker"
     )
@@ -819,7 +851,7 @@ retainedExpiry version =
     marker = prefix <> "/marker"
     expiring topic seconds =
       (retained topic (ByteString.pack (map (fromIntegral . fromEnum) (show seconds))) AtLeastOnce)
-        { messageProperties = emptyProperties {propMessageExpiryInterval = Just seconds}
+        { messageProperties = noPublish {P.propMessageExpiryInterval = MessageExpiryInterval (Just seconds)}
         }
 
 -- | The broker's Topic Alias Maximum lets the publisher alias its topic: the
@@ -835,18 +867,18 @@ topicAliasRoundTrip version =
       publishOk publisher (message topic "one" AtLeastOnce)
       publishOk publisher (message topic "two" AtLeastOnce)
       onWire <- map aliasForm <$> sentPublishes sent
-      expectEq "PUBLISHes on the wire (topic, alias)" [(TopicName topic, Just 1), (TopicName "", Just 1)] onWire
+      expectEq "PUBLISHes on the wire (topic, alias)" [(TopicName topic, TopicAlias 1), (TopicName "", TopicAlias 1)] onWire
     forM_ ["one", "two"] $ \payload -> do
       received <- receiveNext subscriber
       expectMessage topic payload received
-      expectEq "Topic Alias on delivery" Nothing (propTopicAlias (messageProperties received))
+      expectEq "Topic Alias on delivery" NoTopicAlias (P.propTopicAlias (messageProperties received))
   where
     topic = scoped version "alias/a-long-topic-name-worth-aliasing"
     subscriberOptions transport =
       (baseOptions version (scoped version "alias-sub") transport)
-        { optionsProperties = emptyProperties {propTopicAliasMaximum = Just 4}
+        { optionsProperties = noConnect {C.propTopicAliasMaximum = 4}
         }
-    aliasForm p = (messageTopic (publishMessage p), propTopicAlias (messageProperties (publishMessage p)))
+    aliasForm p = (messageTopic (publishMessage p), P.propTopicAlias (messageProperties (publishMessage p)))
 
 -- | Payload Format Indicator, Content Type, Response Topic, Correlation Data
 -- and User Properties, in order and with a repeated name, reach the
@@ -858,21 +890,21 @@ propertiesRoundTrip version =
     subscribeAll client (subscription topic AtLeastOnce :| [])
     publishOk client (message topic "{}" AtLeastOnce) {messageProperties = sentProperties}
     received <- messageProperties <$> receiveNext client
-    expectEq "Payload Format Indicator" (Just True) (propPayloadFormatIndicator received)
-    expectEq "Content Type" (Just "application/json") (propContentType received)
-    expectEq "Response Topic" (Just (scoped version "props/reply")) (propResponseTopic received)
-    expectEq "Correlation Data" (Just "\0\1\2corr") (propCorrelationData received)
-    expectEq "User Properties" users (propUserProperties received)
+    expectEq "Payload Format Indicator" True (P.propPayloadFormatIndicator received)
+    expectEq "Content Type" (Just "application/json") (P.propContentType received)
+    expectEq "Response Topic" (Just (scoped version "props/reply")) (P.propResponseTopic received)
+    expectEq "Correlation Data" (Just "\0\1\2corr") (P.propCorrelationData received)
+    expectEq "User Properties" users (P.propUserProperties received)
   where
     topic = scoped version "props/t"
     users = [("k", "1"), ("other", "x"), ("k", "2")]
     sentProperties =
-      emptyProperties
-        { propPayloadFormatIndicator = Just True
-        , propContentType = Just "application/json"
-        , propResponseTopic = Just (scoped version "props/reply")
-        , propCorrelationData = Just "\0\1\2corr"
-        , propUserProperties = users
+      noPublish
+        { P.propPayloadFormatIndicator = True
+        , P.propContentType = Just "application/json"
+        , P.propResponseTopic = Just (scoped version "props/reply")
+        , P.propCorrelationData = Just "\0\1\2corr"
+        , P.propUserProperties = users
         }
 
 -- | The CONNACK's Receive Maximum, from the broker's @max_inflight_messages@,
@@ -898,8 +930,8 @@ receiveMaximum version = do
   released <- newIORef False
   let releaseOnce = readIORef released >>= \done -> unless done (writeIORef released True >> release)
   flip finally (releaseOnce >> within "disconnect" (disconnect client)) $ do
-    let limit = fromIntegral <$> propReceiveMaximum (connAckProperties connAck)
-    expectEq "Receive Maximum" (Just brokerInflight) limit
+    let limit = fromIntegral (getReceiveMaximum (CA.propReceiveMaximum (connAckProperties connAck)))
+    expectEq "Receive Maximum" brokerInflight limit
     writeIORef holding True
     results <- forM payloads $ \p -> do
       result <- newEmptyMVar

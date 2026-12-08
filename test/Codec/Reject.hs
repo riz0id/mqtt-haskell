@@ -1,6 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Packets the encoder must refuse, and some it must accept next to them.
 module Codec.Reject
   ( tests,
   )
@@ -13,15 +12,21 @@ import qualified Data.Text as Text
 import Test.Tasty (TestTree, testGroup)
 
 import Codec.Gen
-import Network.MQTT.ClientId (ClientId (..), ClientIdError (..))
+import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet
+import Network.MQTT.Packet.Ack (SomeAck (..))
+import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Connect (Connect (..))
+import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..))
-import Network.MQTT.PacketId (PacketIdError (..))
-import Network.MQTT.Property (Properties (..))
+import Network.MQTT.Packet.Publish qualified as Publish
+import Network.MQTT.Packet.Subscribe (Subscribe (..))
+import Network.MQTT.Packet.Subscribe qualified as Subscribe
+import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
+import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..))
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
@@ -29,43 +34,55 @@ import Network.MQTT.Subscription (RetainHandling (..), SubscribeOptions (..), Su
 import Network.MQTT.SubscriptionFilter
 import Network.MQTT.TopicName (TopicNameError (..))
 
--- | The encoder's result with success reduced to 'Right ()', so the error
--- compares by constructor and fields.
 rejects :: String -> ProtocolVersion -> Packet -> EncodeError -> TestTree
 rejects name v p e = eq name (void (encodePacket v p)) (Left e)
 
--- | The encoder accepts the packet.
 accepts :: String -> ProtocolVersion -> Packet -> TestTree
 accepts name v p = eq name (void (encodePacket v p)) (Right ())
 
-publish :: Message -> Packet
+publish :: Message Publish.PublishProperties -> Packet
 publish m = PublishPacket (Publish False Nothing m)
 
 connectWith :: ProtocolVersion -> Connect
-connectWith v = Connect v True 0 (ClientId "c") Nothing Nothing Nothing noProps
+connectWith v = Connect v True KeepAliveDisabled (ClientId "c") Nothing Nothing Nothing noProps
+
+connectProps :: Connect.ConnectProperties
+connectProps = noProps
+
+willProps :: Connect.WillProperties
+willProps = noProps
+
+publishProps :: Publish.PublishProperties
+publishProps = noProps
+
+subscribeProps :: Subscribe.SubscribeProperties
+subscribeProps = noProps
+
+-- | A QoS 0 message to topic "t" with the given properties.
+withProps :: p -> Message p
+withProps = msgWith "t" "" AtMostOnce False
 
 tests :: TestTree
 tests =
   testGroup
     "Encoder rejections"
-    [ -- v3.1.1 has no properties (v5 §2.2.2).
+    [
       rejects "property in 3.1.1 PUBLISH" MQTT311
-        (publish ((msg "t" "" AtMostOnce False) {messageProperties = noProps {propContentType = Just "x"}}))
+        (publish (withProps publishProps {Publish.propContentType = Just "x"}))
         (PropertiesInV311 "PUBLISH Properties"),
       rejects "property in 3.1.1 CONNECT" MQTT311
-        (ConnectPacket (connectWith MQTT311) {connectProperties = noProps {propSessionExpiryInterval = Just 1}})
+        (ConnectPacket (connectWith MQTT311) {connectProperties = connectProps {Connect.propSessionExpiryInterval = SessionExpiryInterval 1}})
         (PropertiesInV311 "CONNECT Properties"),
       rejects "property in 3.1.1 PUBACK" MQTT311
-        (PubAckPacket (Ack (pid 1) (ReasonCode 0) noProps {propReasonString = Just "r"}))
+        (PubAckPacket (SomeAck (pid 1) (ReasonCode 0) (noProps :: Ack.AckProperties) {Ack.propReasonString = Just "r"}))
         (PropertiesInV311 "PUBACK Properties"),
       rejects "AUTH in 3.1.1" MQTT311 (AuthPacket (Auth (ReasonCode 0) noProps)) (UnsupportedInV311 "AUTH packet"),
       rejects "non-zero reason code in 3.1.1 PUBACK" MQTT311
-        (PubAckPacket (Ack (pid 1) (ReasonCode 0x10) noProps))
+        (PubAckPacket (SomeAck (pid 1) (ReasonCode 0x10) noProps))
         (UnsupportedInV311 "PUBACK Reason Code"),
       rejects "CONNECT version differs from the encoding version" MQTT50
         (ConnectPacket (connectWith MQTT311))
         (VersionMismatch "CONNECT protocol version"),
-      -- Strings (v3 §1.5.3; v5 [MQTT-1.5.4-3]).
       rejects "string of 65,536 bytes" MQTT311
         (ConnectPacket (connectWith MQTT311) {connectUserName = Just (Text.replicate 65536 "a")})
         (StringTooLong "User Name" 65536),
@@ -77,7 +94,7 @@ tests =
         (StringTooLong "User Name" 65536),
       rejects "client identifier over 65,535 bytes" MQTT311
         (ConnectPacket (connectWith MQTT311) {connectClientId = ClientId (Text.replicate 65536 "a")})
-        (InvalidClientId (ClientIdTooLong 65536)),
+        (StringTooLong "Client Identifier" 65536),
       rejects "U+0000 in a string" MQTT311
         (ConnectPacket (connectWith MQTT311) {connectUserName = Just "a\0b"})
         (StringContainsNull "User Name"),
@@ -87,7 +104,6 @@ tests =
       rejects "password without user name in 3.1.1" MQTT311
         (ConnectPacket (connectWith MQTT311) {connectPassword = Just "p"})
         (UnsupportedInV311 "Password without User Name"),
-      -- Topic names (v3 §4.7.3; v5 [MQTT-3.3.2-2], [MQTT-4.7.3-1]).
       rejects "topic name with +" MQTT311
         (publish (msg "a/+" "" AtMostOnce False)) (InvalidTopicName TopicNameContainsWildcard),
       rejects "topic name with #" MQTT50
@@ -103,9 +119,8 @@ tests =
       rejects "Will topic with a wildcard" MQTT311
         (ConnectPacket (connectWith MQTT311) {connectWill = Just (msg "a/#" "" AtMostOnce False)})
         (InvalidTopicName TopicNameContainsWildcard),
-      -- PUBLISH (v5 [MQTT-3.3.4-6]; v3 [MQTT-3.3.1-2]; v5 [MQTT-2.2.1-2]).
       rejects "PUBLISH with a Subscription Identifier" MQTT50
-        (publish ((msg "t" "" AtMostOnce False) {messageProperties = noProps {propSubscriptionIdentifiers = [1]}}))
+        (publish (withProps publishProps {Publish.propSubscriptionIdentifiers = [SubscriptionIdentifier 1]}))
         SubscriptionIdentifierInPublish,
       rejects "PUBLISH QoS 0 with a packet identifier" MQTT311
         (PublishPacket (Publish False (Just (pid 1)) (msg "t" "" AtMostOnce False)))
@@ -116,18 +131,11 @@ tests =
       rejects "PUBLISH DUP with QoS 0" MQTT311
         (PublishPacket (Publish True Nothing (msg "t" "" AtMostOnce False)))
         DupWithQoS0,
-      rejects "5.0 PUBLISH with a property not allowed there" MQTT50
-        (publish ((msg "t" "" AtMostOnce False) {messageProperties = noProps {propSessionExpiryInterval = Just 1}}))
-        (InvalidProperties "PUBLISH Properties"),
-      -- A property value the decoder would refuse is not encoded either (v5
-      -- §3.1.2.11.3).
       rejects "5.0 CONNECT with Receive Maximum 0" MQTT50
-        (ConnectPacket ((connectWith MQTT50) {connectProperties = noProps {propReceiveMaximum = Just 0}}))
+        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propReceiveMaximum = ReceiveMaximum 0}}))
         (InvalidProperties "CONNECT Properties"),
-      -- Packet identifiers (v3 [MQTT-2.3.1-1]; v5 [MQTT-2.2.1-3]).
       rejects "packet identifier 0" MQTT311
-        (PubAckPacket (Ack (pid 0) (ReasonCode 0) noProps)) (InvalidPacketId PacketIdZero),
-      -- Filters (v3 §4.7.1; v5 §4.8.2).
+        (PubAckPacket (SomeAck (pid 0) (ReasonCode 0) noProps)) PacketIdZero,
       rejects "topic filter with # not last" MQTT311
         (UnsubscribePacket (Unsubscribe (pid 1) noProps (plain "a/#/b" :| [])))
         (InvalidTopicFilter TopicFilterHashNotLast),
@@ -140,24 +148,15 @@ tests =
       rejects "3.1.1 subscription with No Local" MQTT311
         (SubscribePacket (Subscribe (pid 1) noProps (Subscription (plain "a") (SubscribeOptions AtMostOnce True False SendRetainedOnSubscribe) :| [])))
         (UnsupportedInV311 "Subscription Options"),
-      -- SUBSCRIBE (v5 §3.8.2.1.2, [MQTT-3.8.3-4]).
       rejects "shared subscription with No Local" MQTT50
         (SubscribePacket (Subscribe (pid 1) noProps (Subscription (SharedSubscription (SharedFilter "g" (TopicFilter "a"))) (SubscribeOptions AtMostOnce True False SendRetainedOnSubscribe) :| [])))
         NoLocalOnSharedSubscription,
       rejects "Subscription Identifier 0 in SUBSCRIBE" MQTT50
-        (SubscribePacket (Subscribe (pid 1) noProps {propSubscriptionIdentifiers = [0]} (sub (plain "a") AtMostOnce :| [])))
+        (SubscribePacket (Subscribe (pid 1) subscribeProps {Subscribe.propSubscriptionIdentifier = Just (SubscriptionIdentifier 0)} (sub (plain "a") AtMostOnce :| [])))
         (InvalidProperties "SUBSCRIBE Properties"),
       rejects "Subscription Identifier above 268,435,455 in SUBSCRIBE" MQTT50
-        (SubscribePacket (Subscribe (pid 1) noProps {propSubscriptionIdentifiers = [268435456]} (sub (plain "a") AtMostOnce :| [])))
+        (SubscribePacket (Subscribe (pid 1) subscribeProps {Subscribe.propSubscriptionIdentifier = Just (SubscriptionIdentifier 268435456)} (sub (plain "a") AtMostOnce :| [])))
         (InvalidProperties "SUBSCRIBE Properties"),
-      rejects "two Subscription Identifiers in SUBSCRIBE" MQTT50
-        (SubscribePacket (Subscribe (pid 1) noProps {propSubscriptionIdentifiers = [1, 2]} (sub (plain "a") AtMostOnce :| [])))
-        (InvalidProperties "SUBSCRIBE Properties"),
-      rejects "3.1.1 UNSUBACK with reason codes" MQTT311
-        (UnsubAckPacket (UnsubAck (pid 1) noProps [ReasonCode 0]))
-        (UnsupportedInV311 "UNSUBACK Reason Codes"),
-      -- A plain filter starting with $share/ is a shared subscription on 5.0
-      -- (v5 §4.8.2, [MQTT-4.8.2-1], [MQTT-4.8.2-2], [MQTT-3.8.3-4]).
       rejects "5.0 SUBSCRIBE with a plain $share/ filter" MQTT50
         (SubscribePacket (Subscribe (pid 1) noProps (sub (plain "$share/g/a") AtMostOnce :| [])))
         (SharePrefixInPlainFilter "$share/g/a"),
@@ -168,25 +167,22 @@ tests =
         (SubscribePacket (Subscribe (pid 1) noProps (sub (plain "$share/g/a") AtMostOnce :| []))),
       accepts "3.1.1 UNSUBSCRIBE with a plain $share/ filter is an ordinary filter" MQTT311
         (UnsubscribePacket (Unsubscribe (pid 1) noProps (plain "$share/g/a" :| []))),
-      -- Response Topic (v5 [MQTT-3.3.2-14], §3.1.3.2.6).
       rejects "PUBLISH Response Topic with +" MQTT50
-        (publish ((msg "t" "" AtMostOnce False) {messageProperties = noProps {propResponseTopic = Just "r/+"}}))
+        (publish (withProps publishProps {Publish.propResponseTopic = Just "r/+"}))
         (WildcardInResponseTopic "PUBLISH Properties"),
       rejects "Will Response Topic with #" MQTT50
-        (ConnectPacket (connectWith MQTT50) {connectWill = Just ((msg "w" "" AtMostOnce False) {messageProperties = noProps {propResponseTopic = Just "r/#"}})})
+        (ConnectPacket (connectWith MQTT50) {connectWill = Just (msgWith "w" "" AtMostOnce False willProps {Connect.propResponseTopic = Just "r/#"})})
         (WildcardInResponseTopic "Will Properties"),
       accepts "PUBLISH Response Topic without wildcards" MQTT50
-        (publish ((msg "t" "" AtMostOnce False) {messageProperties = noProps {propResponseTopic = Just "r/s"}})),
-      -- Payload Format Indicator 1 needs a UTF-8 payload (v5 §3.3.2.3.2,
-      -- §3.1.3.2.3).
+        (publish (withProps publishProps {Publish.propResponseTopic = Just "r/s"})),
       rejects "PUBLISH Payload Format Indicator 1 with a payload that is not UTF-8" MQTT50
-        (publish ((msg "t" (ByteString.pack [0x61, 0xFF]) AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just True}}))
+        (publish (msgWith "t" (ByteString.pack [0x61, 0xFF]) AtMostOnce False publishProps {Publish.propPayloadFormatIndicator = True}))
         (PayloadNotUtf8 "Payload"),
       rejects "Will Payload Format Indicator 1 with a payload that is not UTF-8" MQTT50
-        (ConnectPacket (connectWith MQTT50) {connectWill = Just ((msg "w" (ByteString.pack [0xC0, 0x80]) AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just True}})})
+        (ConnectPacket (connectWith MQTT50) {connectWill = Just (msgWith "w" (ByteString.pack [0xC0, 0x80]) AtMostOnce False willProps {Connect.propPayloadFormatIndicator = True})})
         (PayloadNotUtf8 "Will Payload"),
       accepts "PUBLISH Payload Format Indicator 1 with a UTF-8 payload" MQTT50
-        (publish ((msg "t" "caf\195\169" AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just True}})),
+        (publish (msgWith "t" "caf\195\169" AtMostOnce False publishProps {Publish.propPayloadFormatIndicator = True})),
       accepts "PUBLISH Payload Format Indicator 0 with a payload that is not UTF-8" MQTT50
-        (publish ((msg "t" (ByteString.pack [0xFF]) AtMostOnce False) {messageProperties = noProps {propPayloadFormatIndicator = Just False}}))
+        (publish (msgWith "t" (ByteString.pack [0xFF]) AtMostOnce False publishProps {Publish.propPayloadFormatIndicator = False}))
     ]

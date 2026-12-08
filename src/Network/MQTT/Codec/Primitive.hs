@@ -9,6 +9,8 @@ module Network.MQTT.Codec.Primitive
     parseWord8,
     parseWord16,
     parseWord32,
+    encodeWord16,
+    encodeWord32,
     -- * Variable Byte Integer
     maxVarInt,
     encodeVarInt,
@@ -35,6 +37,7 @@ where
 
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Except (ExceptT, runExceptT)
+import Data.Attoparsec.Binary (anyWord16be, anyWord32be)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
@@ -99,17 +102,19 @@ parseWord8 = lift AP.anyWord8
 
 -- | Two bytes, big-endian.
 parseWord16 :: Parser Word16
-parseWord16 = do
-  hi <- parseWord8
-  lo <- parseWord8
-  pure (fromIntegral hi `shiftL` 8 .|. fromIntegral lo)
+parseWord16 = lift anyWord16be
 
 -- | Four bytes, big-endian.
 parseWord32 :: Parser Word32
-parseWord32 = do
-  hi <- parseWord16
-  lo <- parseWord16
-  pure (fromIntegral hi `shiftL` 16 .|. fromIntegral lo)
+parseWord32 = lift anyWord32be
+
+-- | Two bytes, big-endian.
+encodeWord16 :: Word16 -> ByteString
+encodeWord16 n = ByteString.pack [fromIntegral (n `shiftR` 8), fromIntegral n]
+
+-- | Four bytes, big-endian.
+encodeWord32 :: Word32 -> ByteString
+encodeWord32 n = encodeWord16 (fromIntegral (n `shiftR` 16)) <> encodeWord16 (fromIntegral n)
 
 -- Variable Byte Integer -------------------------------------------------------
 
