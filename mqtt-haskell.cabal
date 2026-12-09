@@ -107,12 +107,6 @@ test-suite mqtt-haskell-test
   main-is:          Main.hs
   other-modules:
     Client.Phase
-    Codec.Gen
-    Codec.Golden
-    Codec.Malformed
-    Codec.Reject
-    Codec.RoundTrip
-    Codec.VarInt
     Engine.Cases
     Engine.Invariants
     Engine.Scenario
@@ -120,20 +114,25 @@ test-suite mqtt-haskell-test
     Integration.Broker
     Integration.Runtime
     Integration.Suite
-    Property.Bounds
-    Test.Gen
+    MQTT.Codec
+    MQTT.Codec.Packet
+    MQTT.Codec.Primitive
+    MQTT.Codec.Property
+    MQTT.Core
+    MQTT.Property
+    MQTT.ReasonCode
+    MQTT.Subscription
+    MQTT.Topic
     Test.Gen.Core
     Test.Gen.Packet
     Test.Gen.Property
     Test.Gen.Topic
     Test.Laws
-    Test.Laws.Bounded
-    Test.Laws.Eq
-    Test.Laws.Ord
     Test.Tree
-    Topic.Match
-    Topic.Parse
-    Topic.Reference
+    Test.Vectors
+    Test.Vectors.Golden
+    Test.Vectors.Malformed
+    Test.Vectors.Rejected
 
   build-depends:
     attoparsec >=0.14.4 && <0.15,

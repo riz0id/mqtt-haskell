@@ -3,7 +3,7 @@
 -- | Malformed Packet and Protocol Error cases on the decoder. Where
 -- implementation-plan §8 has no row, the class is the one the cited spec rule
 -- names, and cases where the spec names no class are listed in the report.
-module Codec.Malformed
+module Test.Vectors.Malformed
   ( tests,
   )
 where
@@ -11,18 +11,11 @@ where
 import Data.Word (Word8)
 import Test.Tasty (TestTree, testGroup)
 
-import Codec.Gen (bytes, eq, str)
 import Network.MQTT.Codec
 import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Publish (Publish (..))
-
-failsWith :: String -> ProtocolVersion -> ErrorClass -> [Word8] -> TestTree
-failsWith name v cls bs = eq name (classOf (decodePacket v (bytes bs))) (Just cls)
-
-classOf :: DecodeResult -> Maybe ErrorClass
-classOf (DecodeFailed e) = Just (decodeErrorClass e)
-classOf _ = Nothing
+import Test.Vectors (bytes, eq, failsWith, str)
 
 -- Run a case under both versions.
 bothV :: String -> ErrorClass -> [Word8] -> [TestTree]
@@ -37,7 +30,7 @@ forV name cls f =
 
 -- A QoS 0 PUBLISH with DUP set, topic "a/b" and payload "hi", for a version.
 dupQoS0 :: ProtocolVersion -> [Word8]
-dupQoS0 v = frame 0x38 ([0x00, 0x03] ++ str "a/b" ++ noProps v ++ [0x68, 0x69])
+dupQoS0 v = frame 0x38 ([0x00, 0x03] ++ str "a/b" ++ emptyProps v ++ [0x68, 0x69])
 
 -- The DUP flag of the decoded packet, if it decodes as a PUBLISH.
 publishDupOf :: ProtocolVersion -> Maybe Bool
@@ -47,9 +40,9 @@ publishDupOf v =
     _ -> Nothing
 
 -- An empty property set, which only 5.0 writes.
-noProps :: ProtocolVersion -> [Word8]
-noProps MQTT311 = []
-noProps MQTT50 = [0x00]
+emptyProps :: ProtocolVersion -> [Word8]
+emptyProps MQTT311 = []
+emptyProps MQTT50 = [0x00]
 
 -- A fixed header and body; the body is shorter than 128 bytes.
 frame :: Word8 -> [Word8] -> [Word8]
@@ -58,26 +51,16 @@ frame hdr body = hdr : fromIntegral (length body) : body
 -- CONNECT with the given flags and the payload after the keep-alive and properties.
 connect :: Word8 -> [Word8] -> ProtocolVersion -> [Word8]
 connect flags rest v =
-  frame 0x10 ([0x00, 0x04] ++ str "MQTT" ++ [level, flags, 0x00, 0x3C] ++ noProps v ++ rest)
+  frame 0x10 ([0x00, 0x04] ++ str "MQTT" ++ [level, flags, 0x00, 0x3C] ++ emptyProps v ++ rest)
   where
     level = if v == MQTT311 then 4 else 5
 
 tests :: TestTree
 tests =
   testGroup
-    "Malformed and protocol errors"
+    "malformed"
     ( concat
-        [ -- Fixed header flags (v3 Table 2.2; v5 Table 2-2).
-          bothV "reserved packet type 0" MalformedPacket [0x00, 0x00],
-          bothV "CONNECT with flags 0001 [MQTT-2.2.2-2]" MalformedPacket [0x11, 0x00],
-          bothV "PUBACK with flags 0001 [MQTT-2.2.2-2]" MalformedPacket [0x41, 0x02, 0x00, 0x01],
-          bothV "PUBREL with flags 0000 [MQTT-3.6.1-1]" MalformedPacket [0x60, 0x02, 0x00, 0x01],
-          bothV "SUBSCRIBE with flags 0000 [MQTT-3.8.1-1]" MalformedPacket ([0x80, 0x08, 0x00, 0x0A, 0x00, 0x03] ++ str "a/b" ++ [0x01]),
-          bothV "UNSUBSCRIBE with flags 0000 [MQTT-3.10.1-1]" MalformedPacket ([0xA0, 0x07, 0x00, 0x0B, 0x00, 0x03] ++ str "a/b"),
-          bothV "PINGREQ with flags 0001 [MQTT-2.2.2-2]" MalformedPacket [0xC1, 0x00],
-          bothV "DISCONNECT with flags 0010 [MQTT-2.2.2-2]" MalformedPacket [0xE2, 0x00],
-          -- v3 Table 2.1: type 15 is reserved in 3.1.1.
-          [failsWith "AUTH type is reserved in 3.1.1" MQTT311 MalformedPacket [0xF0, 0x00]],
+        [ -- Fixed header flags are checked by Codec.Packet.reservedFlags.
           -- PUBLISH QoS 3 [MQTT-3.3.1-4].
           bothV "PUBLISH with QoS 3 [MQTT-3.3.1-4]" MalformedPacket ([0x36, 0x07, 0x00, 0x03] ++ str "a/b" ++ [0x00, 0x01]),
           -- DUP set on a QoS 0 PUBLISH is a sender error ([MQTT-3.3.1-2]). The
@@ -93,7 +76,7 @@ tests =
           bothV "overlong UTF-8 in topic" MalformedPacket [0x30, 0x04, 0x00, 0x02, 0xC0, 0xAF],
           bothV "UTF-16 surrogate in topic" MalformedPacket [0x30, 0x05, 0x00, 0x03, 0xED, 0xA0, 0x80],
           bothV "U+0000 in topic" MalformedPacket [0x30, 0x05, 0x00, 0x03, 0x61, 0x00, 0x62],
-          forV "U+0000 in topic filter" MalformedPacket (\v -> frame 0xA2 ([0x00, 0x0B] ++ noProps v ++ [0x00, 0x03, 0x61, 0x00, 0x62])),
+          forV "U+0000 in topic filter" MalformedPacket (\v -> frame 0xA2 ([0x00, 0x0B] ++ emptyProps v ++ [0x00, 0x03, 0x61, 0x00, 0x62])),
           forV "invalid UTF-8 in client identifier" MalformedPacket (connect 0x02 [0x00, 0x02, 0xC3, 0x28]),
           forV "U+0000 in client identifier" MalformedPacket (connect 0x02 [0x00, 0x02, 0x61, 0x00]),
           bothV "string length overruns the body" MalformedPacket [0x30, 0x03, 0x00, 0x05, 0x61],
@@ -101,7 +84,7 @@ tests =
           bothV "PUBACK with packet identifier 0" ProtocolError [0x40, 0x02, 0x00, 0x00],
           bothV "PUBREL with packet identifier 0" ProtocolError [0x62, 0x02, 0x00, 0x00],
           bothV "PUBLISH QoS 1 with packet identifier 0" ProtocolError ([0x32, 0x07, 0x00, 0x03] ++ str "a/b" ++ [0x00, 0x00]),
-          forV "SUBSCRIBE with packet identifier 0" ProtocolError (\v -> frame 0x82 ([0x00, 0x00] ++ noProps v ++ [0x00, 0x03] ++ str "a/b" ++ [0x01])),
+          forV "SUBSCRIBE with packet identifier 0" ProtocolError (\v -> frame 0x82 ([0x00, 0x00] ++ emptyProps v ++ [0x00, 0x03] ++ str "a/b" ++ [0x01])),
           bothV "UNSUBACK with packet identifier 0" ProtocolError [0xB0, 0x02, 0x00, 0x00],
           -- Bodies.
           bothV "PINGREQ with a body" MalformedPacket [0xC0, 0x01, 0x00],
@@ -112,7 +95,7 @@ tests =
           forV "CONNECT Will QoS 3 [MQTT-3.1.2-14]" MalformedPacket (connect 0x1E ([0x00, 0x02] ++ str "ab")),
           forV "CONNECT Will QoS 1 without Will Flag [MQTT-3.1.2-13]" MalformedPacket (connect 0x0A ([0x00, 0x02] ++ str "ab")),
           forV "CONNECT Will Retain without Will Flag [MQTT-3.1.2-15]" MalformedPacket (connect 0x22 ([0x00, 0x02] ++ str "ab")),
-          forV "CONNECT wrong Protocol Name" ProtocolError (\v -> frame 0x10 ([0x00, 0x04] ++ str "MQTX" ++ [if v == MQTT311 then 4 else 5, 0x02, 0x00, 0x3C] ++ noProps v ++ [0x00, 0x02] ++ str "ab")),
+          forV "CONNECT wrong Protocol Name" ProtocolError (\v -> frame 0x10 ([0x00, 0x04] ++ str "MQTX" ++ [if v == MQTT311 then 4 else 5, 0x02, 0x00, 0x3C] ++ emptyProps v ++ [0x00, 0x02] ++ str "ab")),
           [ failsWith "CONNECT password without user name (3.1.1) [MQTT-3.1.2-22]" MQTT311 MalformedPacket
               (connect 0x42 ([0x00, 0x02] ++ str "ab" ++ [0x00, 0x01] ++ str "w") MQTT311)
           ],
@@ -121,7 +104,7 @@ tests =
             failsWith "CONNACK reserved acknowledge flag (5.0)" MQTT50 MalformedPacket [0x20, 0x03, 0x02, 0x00, 0x00]
           ],
           -- SUBSCRIBE (v3 §3.8.3; v5 §3.8.3.1).
-          forV "SUBSCRIBE without a filter [MQTT-3.8.3-3]" ProtocolError (\v -> frame 0x82 ([0x00, 0x0A] ++ noProps v)),
+          forV "SUBSCRIBE without a filter [MQTT-3.8.3-3]" ProtocolError (\v -> frame 0x82 ([0x00, 0x0A] ++ emptyProps v)),
           [ failsWith "SUBSCRIBE option reserved bits set (3.1.1) [MQTT-3-8.3-4]" MQTT311 MalformedPacket
               ([0x82, 0x08, 0x00, 0x0A, 0x00, 0x03] ++ str "a/b" ++ [0x04]),
             failsWith "SUBSCRIBE Maximum QoS 3 (3.1.1)" MQTT311 MalformedPacket

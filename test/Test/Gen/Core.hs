@@ -4,6 +4,7 @@ module Test.Gen.Core
   ( -- * Enumerations
     enumerated,
     boundedWord,
+    genAround,
     -- * Core types
     genVersion,
     genQoS,
@@ -48,6 +49,15 @@ boundedWord =
     lo = fromEnum (minBound :: a)
     hi = fromEnum (maxBound :: a)
 
+-- | An integer near one of the given values, or anywhere in a wide range, so
+-- the edges of a smart constructor's domain are tried every run.
+genAround :: [Integer] -> Gen Integer
+genAround edges =
+  Gen.choice
+    [ (+) <$> Gen.element edges <*> Gen.integral (Range.linearFrom 0 (-2) 2),
+      Gen.integral (Range.exponentialFrom 0 (-(2 ^ (40 :: Int))) (2 ^ (40 :: Int)))
+    ]
+
 genVersion :: Gen ProtocolVersion
 genVersion = enumerated
 
@@ -80,7 +90,7 @@ genSmallText :: Gen Text
 genSmallText = genText (Range.linear 0 6)
 
 genBytes :: Range Int -> Gen ByteString
-genBytes range = Gen.bytes range
+genBytes = Gen.bytes
 
 genSmallBytes :: Gen ByteString
 genSmallBytes = genBytes (Range.linear 0 8)

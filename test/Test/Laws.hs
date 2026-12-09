@@ -1,3 +1,6 @@
+{- HLINT ignore "Redundant compare" -}
+{- HLINT ignore "Use <=" -}
+
 -- | Class laws over a generator, as test groups named after the type.
 module Test.Laws
   ( -- * Groups
