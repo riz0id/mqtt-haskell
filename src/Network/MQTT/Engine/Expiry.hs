@@ -6,6 +6,7 @@ module Network.MQTT.Engine.Expiry
   )
 where
 
+import Data.Coerce (coerce)
 import Data.Word (Word32)
 
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
@@ -17,14 +18,14 @@ import Network.MQTT.Property (MessageExpiryInterval (..))
 --------------------------------------------------------------------------------
 
 expiryInterval :: Message PublishProperties -> Maybe Word32
-expiryInterval = getMessageExpiryInterval . propMessageExpiryInterval . messageProperties
+expiryInterval = coerce (propMessageExpiryInterval . messageProperties)
 
 withExpiry :: Integer -> Message PublishProperties -> Message PublishProperties
 withExpiry seconds message =
   message
     { messageProperties =
         (messageProperties message)
-          {propMessageExpiryInterval = MessageExpiryInterval (Just (fromInteger seconds))}
+          {propMessageExpiryInterval = MessageExpiryInterval { getMessageExpiryInterval = Just (fromInteger seconds) }}
     }
 
 -- | When a message requested at this clock reading expires. 'Nothing' when
@@ -33,7 +34,7 @@ expiryDeadline :: Maybe MonoTime -> Message PublishProperties -> Maybe MonoTime
 expiryDeadline clock message = do
   MonoTime now <- clock
   interval <- expiryInterval message
-  pure (MonoTime (now + fromIntegral interval * nanosPerSecond))
+  pure MonoTime { getMonoTime = now + fromIntegral interval * nanosPerSecond }
 
 -- | The seconds left before the deadline, rounded up and never more than the
 -- interval; zero once the deadline has passed. With no deadline or no clock,
@@ -53,7 +54,8 @@ remainingExpiry engine deadline interval =
 ageMessage ::
   -- | Whether the PUBLISH is awaiting PUBREC, which keeps at least one second.
   Bool ->
-  -- | The seconds left for an expiry interval in seconds; zero or less means expired.
+  -- | The seconds left for an expiry interval in seconds; zero or less means
+  -- expired.
   (Word32 -> Integer) ->
   -- | The message to age.
   Message PublishProperties ->

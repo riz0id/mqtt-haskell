@@ -9,7 +9,9 @@ module Network.MQTT.Topic
 where
 
 import Control.Applicative (optional)
+import Control.Monad.Except (MonadError (..), liftEither, modifyError)
 import Data.Attoparsec.Text qualified as AP
+import Data.Bifunctor (first)
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -44,20 +46,25 @@ data SubscriptionFilterError
 -- (implementation-plan §8, row "Shared subscription @$share/g/#@ and
 -- @$@-topics"): the prefix is parsed here, and the inner filter is matched
 -- like any other.
-parseSubscriptionFilter :: Text -> Either SubscriptionFilterError SubscriptionFilter
-parseSubscriptionFilter txt =
-  case AP.parseOnly shapeParser txt of
-    -- The shape parser fails only for a shared subscription with no filter
-    -- after its group name.
-    Left _ -> Left SubscriptionFilterShareWithoutFilter
-    Right (Plain t) -> PlainFilter <$> plain t
-    Right (Shared name t) -> do
+parseSubscriptionFilter ::
+  MonadError SubscriptionFilterError m =>
+  Text ->
+  m SubscriptionFilter
+parseSubscriptionFilter txt = do
+  -- The shape parser fails only for a shared subscription with no filter
+  -- after its group name.
+  shape <-
+    liftEither
+      (first (const SubscriptionFilterShareWithoutFilter) (AP.parseOnly shapeParser txt))
+  case shape of
+    Plain t -> PlainFilter <$> plain t
+    Shared name t -> do
       filt <- plain t
-      shared <- either (Left . SubscriptionFilterInvalidShareName) Right
-                  (mkSharedFilter name filt)
+      shared <- modifyError SubscriptionFilterInvalidShareName (mkSharedFilter name filt)
       pure (SharedSubscription shared)
   where
-    plain t = either (Left . SubscriptionFilterInvalidFilter) Right (mkTopicFilter t)
+    plain :: MonadError SubscriptionFilterError n => Text -> n TopicFilter
+    plain t = modifyError SubscriptionFilterInvalidFilter (mkTopicFilter t)
 
 -- The shape of a filter, before its parts are checked: a shared subscription
 -- with its group name and filter, or a plain filter. The group name runs to the

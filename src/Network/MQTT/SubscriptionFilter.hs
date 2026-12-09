@@ -16,10 +16,13 @@ module Network.MQTT.SubscriptionFilter
   )
 where
 
+import Control.Monad.Except (MonadError (..))
+
 import Data.ByteString qualified as ByteString
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
+import Control.Monad (when)
 
 -- SubscriptionFilter ----------------------------------------------------------
 
@@ -45,19 +48,29 @@ data SharedFilter = SharedFilter
 -- | Build a shared subscription from a group name and a filter. The group
 -- must be non-empty and must not contain @/@, @+@ or @#@ (v5 §4.8.2,
 -- MQTT-4.8.2-2). The filter is taken as given.
-mkSharedFilter :: Text -> TopicFilter -> Either SharedFilterError SharedFilter
-mkSharedFilter group filt
-  | Text.null group = Left SharedGroupEmpty
-  | Text.any (\c -> c == '/' || c == '+' || c == '#') group =
-      Left SharedGroupInvalidChar
-  | otherwise = Right (SharedFilter group filt)
+mkSharedFilter ::
+  MonadError SharedFilterError m =>
+  -- | The group name; must be non-empty and contain no @/@, @+@ or @#@.
+  Text ->
+  -- | The filter the group subscribes to.
+  TopicFilter ->
+  -- | Returns a 'SharedFilter' that can be used in a 'SubscriptionFilter', or
+  -- an error if the group name is invalid.
+  m SharedFilter
+mkSharedFilter group filt = do
+  when (Text.null group) (throwError SharedGroupEmpty)
+  when (Text.any invalidChar group) (throwError SharedGroupInvalidChar)
+  pure (SharedFilter group filt)
+  where
+    invalidChar :: Char -> Bool
+    invalidChar c = c == '/' || c == '+' || c == '#'
 
 -- TopicFilter -----------------------------------------------------------------
 
 -- | Topic filter, which may contain @+@ and @#@ (v3 §4.7.1).
 newtype TopicFilter = TopicFilter
   { getTopicFilter :: Text }
-  deriving stock (Eq, Ord, Show)
+  deriving newtype (Eq, Ord, Show)
 
 -- TopicFilter - Basic Operations ----------------------------------------------
 
@@ -65,24 +78,27 @@ newtype TopicFilter = TopicFilter
 -- encode to at most 65,535 bytes of UTF-8. @+@ must occupy a whole level, and
 -- @#@ must occupy a whole level and be the last one (v3 §4.7.1; v5
 -- MQTT-4.7.1-1, MQTT-4.7.1-2, MQTT-4.7.3-1 to MQTT-4.7.3-3).
-mkTopicFilter :: Text -> Either TopicFilterError TopicFilter
-mkTopicFilter txt
-  | Text.null txt = Left TopicFilterEmpty
-  | Text.any (== '\0') txt = Left TopicFilterContainsNull
-  | n > 65535 = Left (TopicFilterTooLong n)
-  | otherwise = go (Text.splitOn (Text.singleton '/') txt)
+mkTopicFilter :: MonadError TopicFilterError m => Text -> m TopicFilter
+mkTopicFilter txt = do
+  when (Text.null txt) (throwError TopicFilterEmpty)
+  when (Text.any (== '\0') txt) (throwError TopicFilterContainsNull)
+  when (len > 65535) (throwError (TopicFilterTooLong len))
+  checkLevels (Text.splitOn (Text.singleton '/') txt)
+  pure TopicFilter { getTopicFilter = txt }
   where
-    n = ByteString.length (Text.encodeUtf8 txt)
+    len :: Int
+    len = ByteString.length (Text.encodeUtf8 txt)
 
-    go [] = Right (TopicFilter txt)
-    go (level : rest)
-      | Text.any (== '+') level && level /= Text.singleton '+' =
-          Left TopicFilterPlusNotWholeLevel
-      | Text.any (== '#') level && level /= Text.singleton '#' =
-          Left TopicFilterHashNotWholeLevel
-      | level == Text.singleton '#' && not (null rest) =
-          Left TopicFilterHashNotLast
-      | otherwise = go rest
+    checkLevels :: MonadError TopicFilterError n => [Text] -> n ()
+    checkLevels [] = pure ()
+    checkLevels (level : rest) = do
+      when (Text.any (== '+') level && level /= Text.singleton '+')
+        (throwError TopicFilterPlusNotWholeLevel)
+      when (Text.any (== '#') level && level /= Text.singleton '#')
+        (throwError TopicFilterHashNotWholeLevel)
+      when (level == Text.singleton '#' && not (null rest))
+        (throwError TopicFilterHashNotLast)
+      checkLevels rest
 
 -- TopicFilterError ------------------------------------------------------------
 

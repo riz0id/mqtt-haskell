@@ -1,17 +1,31 @@
 {-# LANGUAGE DisambiguateRecordFields #-}
 
 module Network.MQTT.Engine.State
-  (
+  ( -- * Engine
     Engine (..),
-    newEngine,
+    -- ** Basic Operations
+    defaultEngine,
+    -- * ConnState
     ConnState (..),
+    -- ** Basic Operations
+    defaultConnState,
+    -- * AuthExchange
     AuthExchange (..),
+    -- ** Basic Operations
+    defaultAuthExchange,
+    -- * AuthKind
     AuthKind (..),
+    -- * AuthTurn
     AuthTurn (..),
+    -- * Negotiated
     Negotiated (..),
+    -- ** Basic Operations
     defaultNegotiated,
+    -- * essionState
     SessionState (..),
+    -- ** Basic Operations
     defaultSession,
+    -- * InFlight
     InFlight (..),
     Stage (..),
     StageKind (..),
@@ -91,31 +105,22 @@ data Engine = Engine
   , engineClock :: Maybe MonoTime
   , engineAuthExchange :: AuthExchange
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
--- | A transition reads the configuration, reads and changes the engine, and
--- emits the outputs for the runtime, in order.
-type Transition = RWS Config [Output] Engine
+--
+-- | Implemented via 'defaultEngine'.
+--
+-- @since 1.0.0
+instance Default Engine where
+  def = defaultEngine
 
--- | Complete a request, with the outcome the caller is waiting for.
-complete :: RequestId -> Outcome -> Transition ()
-complete requestId outcome = tell [Complete requestId outcome]
+-- Engine - Basic Operations ---------------------------------------------------
 
--- | Send a packet to the server.
-send :: Packet -> Transition ()
-send packet = tell [Send packet]
-
--- | Change the engine, forcing the new state.
-update :: (Engine -> Engine) -> Transition ()
-update f = do
-  engine <- get
-  put $! f engine
-
-newEngine :: ProtocolVersion -> Engine
-newEngine version =
+defaultEngine :: Engine
+defaultEngine =
   Engine
-    { engineVersion = version
-    , engineConnState = Idle
+    { engineVersion = def
+    , engineConnState = def
     , engineNegotiated = def
     , engineInFlight = mempty
     , engineWaiting = mempty
@@ -124,12 +129,12 @@ newEngine version =
     , engineAckQueue = mempty
     , engineAliasSend = mempty
     , engineAliasReceive = mempty
-    , engineLastSent = Nothing
-    , enginePingSent = Nothing
-    , engineConnectRequest = Nothing
+    , engineLastSent = def
+    , enginePingSent = def
+    , engineConnectRequest = def
     , engineSession = def
-    , engineClock = Nothing
-    , engineAuthExchange = NoExchange
+    , engineClock = def
+    , engineAuthExchange = def
     }
 
 -- ConnState -------------------------------------------------------------------
@@ -141,19 +146,41 @@ data ConnState
   | Disconnecting
   deriving stock (Bounded, Enum, Eq, Ord, Show)
 
+-- | Implemented via 'defaultConnState'.
+--
+-- @since 1.0.0
+instance Default ConnState where
+  def = defaultConnState
+
+-- ConnState - Basic Operations ------------------------------------------------
+
+defaultConnState :: ConnState
+defaultConnState = Idle
+
 -- AuthExchange ----------------------------------------------------------------
 
 data AuthExchange
   = NoExchange
   | Exchange AuthKind AuthTurn
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
+
+-- | Implemented via 'defaultAuthExchange'.
+--
+-- @since 1.0.0
+instance Default AuthExchange where
+  def = defaultAuthExchange
+
+-- AuthExchange - Basic Operations ---------------------------------------------
+
+defaultAuthExchange :: AuthExchange
+defaultAuthExchange = NoExchange
 
 -- AuthKind --------------------------------------------------------------------
 
 data AuthKind
   = ConnectAuth
   | Reauth RequestId
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- AuthTurn --------------------------------------------------------------------
 
@@ -162,7 +189,7 @@ data AuthKind
 data AuthTurn
   = ServerTurn
   | HandlerTurn
-  deriving stock (Bounded, Enum, Eq, Show)
+  deriving stock (Bounded, Enum, Eq, Ord, Show)
 
 -- Negotiated ------------------------------------------------------------------
 
@@ -182,7 +209,7 @@ data Negotiated = Negotiated
   , negotiatedServerReceiveMax :: Word16
   , negotiatedProblemInfoOff :: Bool
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- | Implemented via 'defaultSession'.
 --
@@ -222,7 +249,7 @@ data SessionState = SessionState
   , sessionExpiry :: Word32
   , sessionAccepted :: Bool
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- | Implemented via 'defaultSession'.
 --
@@ -253,7 +280,7 @@ data InFlight = InFlight
   , flightStage :: Stage
   , flightHoldsQuota :: Bool
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- StageKind -------------------------------------------------------------------
 
@@ -275,7 +302,7 @@ data Stage
   | AwaitingPubcomp
   | AwaitingSuback Int
   | AwaitingUnsuback Int
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- Stage - Basic Operations ----------------------------------------------------
 
@@ -305,7 +332,7 @@ data Waiting
   = WaitingPublish RequestId (Message PublishProperties) (Maybe MonoTime)
   | WaitingSubscribe RequestId (NonEmpty Subscription) SubscribeProperties
   | WaitingUnsubscribe RequestId (NonEmpty SubscriptionFilter) UnsubscribeProperties
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 waitingRequestId :: Waiting -> RequestId
 waitingRequestId (WaitingPublish requestId _ _) = requestId
@@ -321,7 +348,7 @@ data PendingAck = PendingAck
   , pendingQoS :: QoS
   , pendingAwaiting :: Bool
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 live :: Engine -> Bool
 live engine = engineConnState engine `elem` [Connecting, Connected]
@@ -384,3 +411,21 @@ textToMaybe text
 
 nanosPerSecond :: Word64
 nanosPerSecond = 1000000000
+
+-- | A transition reads the configuration, reads and changes the engine, and
+-- emits the outputs for the runtime, in order.
+type Transition = RWS Config [Output] Engine
+
+-- | Complete a request, with the outcome the caller is waiting for.
+complete :: RequestId -> Outcome -> Transition ()
+complete requestId outcome = tell [Complete requestId outcome]
+
+-- | Send a packet to the server.
+send :: Packet -> Transition ()
+send packet = tell [Send packet]
+
+-- | Change the engine, forcing the new state.
+update :: (Engine -> Engine) -> Transition ()
+update f = do
+  engine <- get
+  put $! f engine

@@ -1,8 +1,12 @@
 module Network.MQTT.ProtocolVersion
   ( -- * ProtocolVersion
-    ProtocolVersion (..)
+    ProtocolVersion (..),
+    -- ** Basic Operations
+    defaultProtocolVersion,
   )
 where
+
+import Data.Default (Default (..))
 
 -- ProtocolVersion -------------------------------------------------------------
 
@@ -13,3 +17,14 @@ data ProtocolVersion
   | MQTT50
     -- ^ MQTT protocol 5.0
   deriving stock (Bounded, Enum, Eq, Ord, Show)
+
+-- | Implemented via 'ProtocolVersion'
+--
+-- @since 1.0.0
+instance Default ProtocolVersion where
+  def = defaultProtocolVersion
+
+-- ProtocolVersion - Basic Operations ------------------------------------------
+
+defaultProtocolVersion :: ProtocolVersion
+defaultProtocolVersion = MQTT50

@@ -1,12 +1,15 @@
 module Network.MQTT.Message
   ( -- * Payload
     Payload (..),
+    -- ** Basic Operations
+    defaultPayload,
     -- * Message
     Message (..)
   )
 where
 
 import Data.ByteString (ByteString)
+import Data.Default (Default (..))
 
 import Network.MQTT.QoS (QoS)
 import Network.MQTT.TopicName (TopicName)
@@ -16,7 +19,19 @@ import Network.MQTT.TopicName (TopicName)
 -- | Application message body. May be empty.
 newtype Payload = Payload
   { getPayload :: ByteString }
-  deriving stock (Eq, Show)
+  deriving newtype (Eq, Ord, Show)
+
+-- | Implemented via 'defaultPayload'.
+--
+-- @since 1.0.0
+instance Default Payload where
+  def = defaultPayload
+
+
+-- Payload - Basic Operations --------------------------------------------------
+
+defaultPayload :: Payload
+defaultPayload = Payload { getPayload = mempty }
 
 -- Message ---------------------------------------------------------------------
 
@@ -33,4 +48,4 @@ data Message props = Message
   , messageProperties :: props
     -- ^ the properties of the packet the message travels in
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)

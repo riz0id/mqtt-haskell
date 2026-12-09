@@ -8,6 +8,8 @@ module Network.MQTT.Property
     word32ToPacketSize,
     -- * SessionExpiryInterval
     SessionExpiryInterval (SessionEndsOnClose, SessionNeverExpires, ..),
+    -- ** Basic Operations
+    defaultSessionExpiryInterval,
     -- * KeepAlive
     KeepAlive (KeepAliveDisabled, ..),
     -- * MessageExpiryInterval
@@ -81,6 +83,9 @@ newtype SessionExpiryInterval = SessionExpiryInterval
   { getSessionExpiryInterval :: Word32 }
   deriving newtype (Bounded, Enum, Eq, Ord)
 
+instance Default SessionExpiryInterval where
+  def = defaultSessionExpiryInterval
+
 -- | @since 1.0.0
 instance Show SessionExpiryInterval where
   showsPrec _ SessionEndsOnClose = showString "SessionEndsOnClose"
@@ -94,6 +99,11 @@ pattern SessionNeverExpires :: SessionExpiryInterval
 pattern SessionNeverExpires = SessionExpiryInterval { getSessionExpiryInterval = 0xFFFFFFFF }
 
 {-# COMPLETE SessionEndsOnClose, SessionNeverExpires, SessionExpiryInterval #-}
+
+-- SessionExpiryInterval - Basic Operations ------------------------------------
+
+defaultSessionExpiryInterval :: SessionExpiryInterval
+defaultSessionExpiryInterval = SessionEndsOnClose
 
 -- KeepAlive -------------------------------------------------------------------
 

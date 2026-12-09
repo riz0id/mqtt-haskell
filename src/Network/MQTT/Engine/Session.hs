@@ -73,8 +73,9 @@ savedFlows engine = mapMaybe saved (toList (engineInFlight engine))
 
 restoredEngine :: ProtocolVersion -> ClientId -> Word32 -> MonoTime -> [RequestId] -> [SavedFlow] -> [PacketId] -> Engine
 restoredEngine version clientId expiry restoredAt requests flows inbound =
-  (newEngine version)
-    { engineInFlight = Seq.fromList (zipWith inFlightOf requests flows)
+  defaultEngine
+    { engineVersion = version
+    , engineInFlight = Seq.fromList (zipWith inFlightOf requests flows)
     , engineInboundQoS2 = Set.fromList inbound
     , engineSession =
         def

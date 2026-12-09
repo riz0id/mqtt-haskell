@@ -43,4 +43,4 @@ data DisconnectProperties = DisconnectProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)

@@ -68,35 +68,34 @@ step config input engine = (engine', outputs)
     ((), engine', outputs) = runRWS (dispatch input) config engine
 
 dispatch :: Input -> Transition ()
-dispatch input =
-  case input of
-    Command command -> dispatchCommand command
-    Received packet -> receivePacket packet
-    Malformed err -> onMalformed err
-    Tick now -> do
-      update (\engine -> engine {engineClock = Just now})
-      stepTick now
-    TransportFailed err -> onTransportFailed err
-    Enqueued packetId -> stepEnqueued packetId
-    AuthAnswer answer -> stepAuthAnswer answer
-    AuthFailed detail -> stepAuthFailed detail
-    Oversized -> onOversized
+dispatch Oversized = onOversized
+dispatch (Malformed err) = onMalformed err
+dispatch (Command command) = dispatchCommand command
+dispatch (Received packet) = receivePacket packet
+dispatch (TransportFailed err) = onTransportFailed err
+dispatch (Enqueued packetId) = stepEnqueued packetId
+dispatch (AuthAnswer answer) = stepAuthAnswer answer
+dispatch (AuthFailed detail) = stepAuthFailed detail
+dispatch (Tick now) = do
+  update (\engine -> engine {engineClock = Just now})
+  stepTick now
 
 dispatchCommand :: Command -> Transition ()
-dispatchCommand command =
-  case command of
-    CmdConnect requestId connect -> do
-      engine <- get
-      if live engine
-        then complete requestId (LocalFailure AlreadyConnected)
-        else startConnect requestId connect
-    CmdPublish requestId message -> startPublish requestId message
-    CmdSubscribe requestId subscriptions properties ->
-      startRequest (WaitingSubscribe requestId subscriptions properties)
-    CmdUnsubscribe requestId filters properties ->
-      startRequest (WaitingUnsubscribe requestId filters properties)
-    CmdReauthenticate requestId auth -> startReauth requestId auth
-    CmdDisconnect requestId disconnect -> startDisconnect requestId disconnect
+dispatchCommand (CmdPublish requestId message) =
+  startPublish requestId message
+dispatchCommand (CmdSubscribe requestId subscriptions properties) =
+  startRequest (WaitingSubscribe requestId subscriptions properties)
+dispatchCommand (CmdUnsubscribe requestId filters properties) =
+  startRequest (WaitingUnsubscribe requestId filters properties)
+dispatchCommand (CmdReauthenticate requestId auth) =
+  startReauth requestId auth
+dispatchCommand (CmdDisconnect requestId disconnect) =
+  startDisconnect requestId disconnect
+dispatchCommand (CmdConnect requestId connect) = do
+  engine <- get
+  if live engine
+    then complete requestId (LocalFailure AlreadyConnected)
+    else startConnect requestId connect
 
 receivePacket :: Packet -> Transition ()
 receivePacket packet = do

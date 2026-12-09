@@ -20,7 +20,7 @@ data Subscription = Subscription
   , subscriptionOptions :: SubscribeOptions
     -- ^ options for this filter
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- SubscribeOptions ------------------------------------------------------------
 
@@ -35,14 +35,17 @@ data SubscribeOptions = SubscribeOptions
   , subOptRetainHandling :: RetainHandling
     -- ^ when retained messages are sent (MQTT 5.0)
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- RetainHandling --------------------------------------------------------------
 
 -- | Retain Handling option (v5 §3.8.3.1). MQTT 3.1.1 always uses
 -- 'SendRetainedOnSubscribe'.
 data RetainHandling
-  = SendRetainedOnSubscribe -- ^ wire value 0
-  | SendRetainedIfNew -- ^ wire value 1
-  | DoNotSendRetained -- ^ wire value 2
-  deriving stock (Eq, Show, Enum, Bounded)
+  = SendRetainedOnSubscribe
+    -- ^ wire value 0
+  | SendRetainedIfNew
+    -- ^ wire value 1
+  | DoNotSendRetained
+    -- ^ wire value 2
+  deriving stock (Bounded, Enum, Eq, Ord, Show)

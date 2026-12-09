@@ -31,4 +31,4 @@ data Unsubscribe = Unsubscribe
 -- MQTT 3.1.1 has no UNSUBSCRIBE properties (v3 §3.10.2).
 newtype UnsubscribeProperties = UnsubscribeProperties
   { propUserProperties :: [(Text, Text)] }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)

@@ -8,13 +8,13 @@ module Network.MQTT.Packet.ConnAck
     -- * ConnAckProperties
     ConnAckProperties (..),
     -- ** Basic Operations
-    mkConnAckProperties,
+    defaultConnAckProperties,
   )
 where
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.Default (def)
+import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word8, Word16)
@@ -62,7 +62,12 @@ data ConnectReturnCode
     -- ^ 0x05
   | ReturnReserved Word8
     -- ^ 0x06 to 0xFF, reserved
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
+
+instance Bounded ConnectReturnCode where
+  minBound = ReturnAccepted
+
+  maxBound = ReturnReserved 0xFF
 
 instance Enum ConnectReturnCode where
   fromEnum ReturnAccepted = 0
@@ -86,11 +91,6 @@ instance Enum ConnectReturnCode where
   enumFrom x = enumFromTo x maxBound
 
   enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
-
-instance Bounded ConnectReturnCode where
-  minBound = ReturnAccepted
-
-  maxBound = ReturnReserved 0xFF
 
 -- ConnAckProperties -----------------------------------------------------------
 
@@ -176,19 +176,22 @@ data ConnAckProperties = ConnAckProperties
     --
     -- Default: 'True', Shared Subscriptions are supported.
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
+
+-- | Implemented via 'defaultConnAckProperties'
+--
+-- @since 1.0.0
+instance Default ConnAckProperties where
+  def = defaultConnAckProperties
 
 -- ConnAckProperties - Basic Operations ----------------------------------------
 
-mkConnAckProperties ::
-  SessionExpiryInterval ->
-  KeepAlive ->
+defaultConnAckProperties :: ConnAckProperties
+defaultConnAckProperties =
   ConnAckProperties
-mkConnAckProperties sessionExpiryInterval keepAlive =
-  ConnAckProperties
-    { propSessionExpiryInterval = sessionExpiryInterval
+    { propSessionExpiryInterval = def
     , propAssignedClientIdentifier = Text.empty
-    , propServerKeepAlive = keepAlive
+    , propServerKeepAlive = def
     , propAuthenticationMethod = Text.empty
     , propAuthenticationData = ByteString.empty
     , propResponseInformation = Text.empty

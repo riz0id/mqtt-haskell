@@ -40,7 +40,7 @@ data Connect = Connect
   , connectProperties :: ConnectProperties
     -- ^ MQTT 5.0 properties; must be empty for MQTT 3.1.1
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- ConnectProperties -----------------------------------------------------------
 
@@ -83,7 +83,7 @@ data ConnectProperties = ConnectProperties
     --
     -- Default: @PacketSizeUnspecified@, no limit beyond the protocol's own.
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- WillProperties --------------------------------------------------------------
 
@@ -112,4 +112,4 @@ data WillProperties = WillProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
