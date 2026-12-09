@@ -27,6 +27,7 @@ import Data.ByteString.Builder
     word8,
   )
 import Data.ByteString.Lazy qualified as Lazy
+import Data.Either (isRight)
 import Data.Maybe (catMaybes)
 import Data.Set qualified as Set
 import Data.Text.Encoding qualified as Text
@@ -39,10 +40,13 @@ import Network.MQTT.Engine (Engine (..), PublishWait (..), SavedFlow (..), Sessi
 import Network.MQTT.Engine.Expiry (ageMessage, expiryInterval)
 import Network.MQTT.Engine.MonoTime (MonoTime)
 import Network.MQTT.Engine.RequestId (RequestId)
+import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
-import Network.MQTT.Packet.Publish (Publish (..))
-import Network.MQTT.PacketId (PacketId (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
+import Network.MQTT.PacketId (PacketId (..), word16ToPacketId)
+import Network.MQTT.Property (TopicAlias (..))
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
+import Network.MQTT.QoS (QoS (..))
 
 data SessionStore = SessionStore
   { sessionLoad :: ClientId -> IO (Maybe ByteString)
@@ -139,8 +143,9 @@ snapshotParser now version = do
   clientId <- either (const (fail "client id is not UTF-8")) (pure . ClientId) (Text.decodeUtf8' clientBytes)
   flowCount <- anyWord32be
   flows <- catMaybes <$> AP.count (fromIntegral flowCount) (flowParser version now)
+  guard (distinct (map flowPacketId flows))
   inboundCount <- anyWord32be
-  inbound <- AP.count (fromIntegral inboundCount) (PacketId <$> anyWord16be)
+  inbound <- AP.count (fromIntegral inboundCount) packetIdParser
   pure
     Snapshot
       { snapshotClientId = clientId
@@ -148,31 +153,49 @@ snapshotParser now version = do
       , snapshotFlows = flows
       , snapshotInbound = inbound
       }
+  where
+    distinct :: [PacketId] -> Bool
+    distinct packetIds = Set.size (Set.fromList packetIds) == length packetIds
+
+    flowPacketId :: SavedFlow -> PacketId
+    flowPacketId (SavedPublish _ packetId _) = packetId
+    flowPacketId (SavedRelease packetId) = packetId
+
+packetIdParser :: AP.Parser PacketId
+packetIdParser = anyWord16be >>= maybe (fail "packet identifier 0") pure . word16ToPacketId
 
 -- | A flow is dropped (Nothing) when its message has expired by the time it
--- is read; a flow that is not exactly one PUBLISH with its own identifier
--- fails the whole parse. A message is read with the seconds left before its
--- stored deadline, and never more than the interval it was stored with.
+-- is read. A flow fails the whole parse when it is not exactly one PUBLISH
+-- with its own identifier, of the QoS its kind waits for, that the engine
+-- can send again as it is. A message is read with the seconds left before
+-- its stored deadline, and never more than the interval it was stored with.
 flowParser :: ProtocolVersion -> Word64 -> AP.Parser (Maybe SavedFlow)
 flowParser version now = do
   kind <- AP.anyWord8
   case kind of
     1 -> publishFlow AwaitingAck
     2 -> publishFlow AwaitingRec
-    3 -> Just . SavedRelease . PacketId <$> anyWord16be
+    3 -> Just . SavedRelease <$> packetIdParser
     _ -> fail "unknown kind of outbound message"
   where
     publishFlow :: PublishWait -> AP.Parser (Maybe SavedFlow)
     publishFlow wait = do
-      packetId <- PacketId <$> anyWord16be
+      packetId <- packetIdParser
       deadline <- anyWord64be
       len <- anyWord32be
       bytes <- AP.take (fromIntegral len)
       case decodePacket version bytes of
-        Decoded (PublishPacket publish) rest -> do
+        Decoded packet@(PublishPacket publish) rest -> do
           guard (ByteString.null rest && publishPacketId publish == Just packetId)
+          guard (messageQoS (publishMessage publish) == waitQoS wait)
+          guard (propTopicAlias (messageProperties (publishMessage publish)) == NoTopicAlias)
+          guard (isRight (encodePacket version packet))
           pure (aged wait packetId deadline publish)
         _ -> fail "outbound PUBLISH does not decode"
+
+    waitQoS :: PublishWait -> QoS
+    waitQoS AwaitingAck = AtLeastOnce
+    waitQoS AwaitingRec = ExactlyOnce
 
     aged :: PublishWait -> PacketId -> Word64 -> Publish -> Maybe SavedFlow
     aged wait packetId deadline publish =

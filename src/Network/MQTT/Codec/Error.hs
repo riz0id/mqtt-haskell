@@ -60,6 +60,7 @@ data EncodeError
   | SharePrefixInPlainFilter Text
   | WildcardInResponseTopic Text
   | PayloadNotUtf8 Text
+  | AuthenticationDataWithoutMethod
   | SubscriptionIdentifierInPublish
   | PacketIdQoSMismatch
   | DupWithQoS0

@@ -115,6 +115,7 @@ tests =
     , testProperty "a snapshot of a busy session is the format 2 layout, byte for byte" snapshotFormat
     , testProperty "format 2 bytes load back to the same snapshot" snapshotFormatLoads
     , testProperty "a stored deadline shortens a message's expiry and never lengthens it" snapshotDeadline
+    , testProperty "a snapshot the engine could not resume is not read: identifier 0, a repeated identifier, the wrong QoS, a PUBLISH that cannot be sent" snapshotContent
     , testProperty "PUBREL for an unknown packet identifier is answered with PUBCOMP (plan §8)" pubrelUnknown
     , testProperty "3.1.1: PUBCOMP for an unknown PUBREL has no reason code (plan §8)" (pubrelUnknownReason MQTT311)
     , testProperty "5.0: PUBCOMP for an unknown PUBREL has reason 0x92 (plan §8)" (pubrelUnknownReason MQTT50)
@@ -167,6 +168,8 @@ tests =
         [ testProperty "the quota runs out at Receive Maximum; PUBACK releases it ([MQTT-4.9.0-1], [MQTT-4.9.0-2])" quotaPuback
         , testProperty "PUBCOMP releases the quota, PUBREC 0x00 does not, PUBREL is not delayed ([MQTT-4.9.0-3])" quotaPubcomp
         , testProperty "PUBREC 0x80 releases the quota (v5 §4.9)" quotaPubrecError
+        , testProperty "PUBACK 0x80 rejects the publish and releases the quota (v5 §2.4, §4.9)" quotaPubackError
+        , testProperty "PUBCOMP 0x92 still acknowledges the publish: the server took it at PUBREC" pubcompErrorAcknowledged
         , testProperty "the quota never rises above the initial quota ([MQTT-4.9.0-1])" quotaCapped
         , testProperty "a SUBSCRIBE is sent while a publish waits for quota ([MQTT-3.3.4-8])" subscribeNotBlocked
         , testProperty "waiting publishes keep their order ([MQTT-4.6.0-1])" waitingOrder
@@ -1241,6 +1244,41 @@ quotaPubrecError =
                 && null [() | Send (PubRelPacket _) <- outputs]
             )
 
+-- | PUBACK with a reason of 0x80 or more says the server did not accept the
+-- message (v5 §2.4): the publish is rejected, as it is for PUBREC, and its
+-- unit of the quota is released (v5 §4.9).
+quotaPubackError :: Property
+quotaPubackError =
+  once $
+    let inputs =
+          connected50 (receiveMax 1)
+            ++ [ publishN 5 AtLeastOnce 1
+               , publishN 6 AtLeastOnce 1
+               , Received (PubAckPacket (ackWith 1 0x80))
+               ]
+        outputs = lastOutputs50 inputs
+     in counterexample (show outputs) $
+          property
+            ( Complete (RequestId 5) (PublishRejected (ReasonCode 0x80)) `elem` outputs
+                && sentPublishes outputs == [(pid 1, False)]
+            )
+
+-- | PUBCOMP with a reason of 0x80 or more still acknowledges the publish. The
+-- server took the message when it answered with PUBREC; 0x92, Packet
+-- Identifier not found, says only that it no longer knows the identifier.
+pubcompErrorAcknowledged :: Property
+pubcompErrorAcknowledged =
+  once $
+    let inputs =
+          connected50 noConnAckProperties
+            ++ [ publishN 5 ExactlyOnce 1
+               , Received (PubRecPacket (ack 1))
+               , Received (PubCompPacket (ackWith 1 0x92))
+               ]
+        outputs = lastOutputs50 inputs
+     in counterexample (show outputs) $
+          property (outputs == [Complete (RequestId 5) (PublishAcknowledged (ReasonCode 0x92))])
+
 -- | Acknowledgements that end no flow sent on this connection give nothing
 -- back, so the quota never rises above the initial quota ([MQTT-4.9.0-1]).
 quotaCapped :: Property
@@ -1887,6 +1925,39 @@ snapshotDeadline =
           )
      in counterexample (show results) $
           property (results == (Just [Just 4], Just [Just 10], Just []))
+
+-- | A snapshot that is well formed but that the engine could not resume is
+-- not read. Each case is 'formatBytes' with one change: a packet identifier
+-- of 0, one identifier in two flows, a PUBLISH whose QoS is not the one its
+-- flow waits for, and a PUBLISH that cannot be sent again as stored. The
+-- last flow written back unchanged still loads.
+snapshotContent :: Property
+snapshotContent =
+  once $
+    let loads :: [Word8] -> Bool
+        loads = isJust . loadSession 1000 MQTT50 . ByteString.pack
+        set :: Int -> Word8 -> [Word8]
+        set index byte = take index formatBytes ++ [byte] ++ drop (index + 1) formatBytes
+        lastFlow :: [Word8] -> [Word8]
+        lastFlow publish =
+          take 53 formatBytes
+            ++ [2, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, fromIntegral (length publish)]
+            ++ publish
+            ++ drop 77 formatBytes
+        cases :: [(String, [Word8])]
+        cases =
+          [ ("release with identifier 0", set 52 0)
+          , ("identifier 1 in two flows", set 52 1)
+          , ("received identifier 0", set 82 0)
+          , ("QoS 1 PUBLISH in a flow awaiting PUBREC", set 21 2)
+          , ("QoS 2 PUBLISH in a flow awaiting PUBACK", set 53 1)
+          , ("PUBLISH with a Topic Alias", lastFlow [52, 10, 0, 1, 116, 0, 3, 3, 35, 0, 5, 120])
+          , ("PUBLISH with a Subscription Identifier", lastFlow [52, 9, 0, 1, 116, 0, 3, 2, 11, 1, 120])
+          ]
+        loaded :: [String]
+        loaded = [name | (name, bytes) <- cases, loads bytes]
+     in counterexample ("loaded: " ++ show loaded) $
+          property (loads (lastFlow [52, 7, 0, 1, 116, 0, 3, 0, 120]) && null loaded)
 
 -- | A PUBLISH or SUBSCRIBE above the server's Maximum Packet Size fails with
 -- 'PacketTooLarge'; nothing is sent and no packet identifier or quota is

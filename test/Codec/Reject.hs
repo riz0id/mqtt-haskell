@@ -134,6 +134,11 @@ tests =
       rejects "5.0 CONNECT with Receive Maximum 0" MQTT50
         (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propReceiveMaximum = ReceiveMaximum 0}}))
         (InvalidProperties "CONNECT Properties"),
+      rejects "5.0 CONNECT with Authentication Data and no Authentication Method" MQTT50
+        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthenticationData = "x"}}))
+        AuthenticationDataWithoutMethod,
+      accepts "5.0 CONNECT with Authentication Data and an Authentication Method" MQTT50
+        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthenticationMethod = "m", Connect.propAuthenticationData = "x"}})),
       rejects "packet identifier 0" MQTT311
         (PubAckPacket (SomeAck (pid 0) (ReasonCode 0) noProps)) PacketIdZero,
       rejects "topic filter with # not last" MQTT311
@@ -145,6 +150,15 @@ tests =
       rejects "shared filter with an empty group" MQTT50
         (UnsubscribePacket (Unsubscribe (pid 1) noProps (SharedSubscription (SharedFilter "" (TopicFilter "a")) :| [])))
         (InvalidSharedFilter SharedGroupEmpty),
+      rejects "shared filter with U+0000 in the group" MQTT50
+        (UnsubscribePacket (Unsubscribe (pid 1) noProps (SharedSubscription (SharedFilter "g\0" (TopicFilter "a")) :| [])))
+        (InvalidSharedFilter SharedGroupContainsNull),
+      rejects "3.1.1 SUBSCRIBE with a shared subscription" MQTT311
+        (SubscribePacket (Subscribe (pid 1) noProps (sub (SharedSubscription (SharedFilter "g" (TopicFilter "a"))) AtMostOnce :| [])))
+        (UnsupportedInV311 "Shared Subscription"),
+      rejects "3.1.1 UNSUBSCRIBE with a shared subscription" MQTT311
+        (UnsubscribePacket (Unsubscribe (pid 1) noProps (SharedSubscription (SharedFilter "g" (TopicFilter "a")) :| [])))
+        (UnsupportedInV311 "Shared Subscription"),
       rejects "3.1.1 subscription with No Local" MQTT311
         (SubscribePacket (Subscribe (pid 1) noProps (Subscription (plain "a") (SubscribeOptions AtMostOnce True False SendRetainedOnSubscribe) :| [])))
         (UnsupportedInV311 "Subscription Options"),

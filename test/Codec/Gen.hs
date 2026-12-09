@@ -114,11 +114,15 @@ fromEntries = either (error . show) id
 
 instance Props ConnectProperties where
   noProps = fromEntries (connectFromEntries [])
-  genProps =
+  genProps = do
+    -- Authentication Data goes only with an Authentication Method (v5
+    -- §3.1.2.11.10).
+    method <- smallText
+    authData <- if Text.null method then pure ByteString.empty else smallBytes
     Connect.ConnectProperties
       <$> (SessionExpiryInterval <$> arbitrary)
-      <*> smallText
-      <*> smallBytes
+      <*> pure method
+      <*> pure authData
       <*> arbitrary
       <*> arbitrary
       <*> (ReceiveMaximum <$> choose (1, maxBound))

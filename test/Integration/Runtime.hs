@@ -43,7 +43,6 @@ import Network.MQTT.Packet.Auth qualified as A
 import Network.MQTT.Packet.ConnAck qualified as CA
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as C
-import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as D
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.Packet.Publish qualified as P
@@ -174,6 +173,7 @@ tests =
     , testProperty "Keep Alive 1: a peer that stops reading is closed by the ping timeout, and the blocked publish fails" blockedWriteClosed
     , testProperty "Keep Alive 0: disconnect returns while a write is blocked" blockedWriteDisconnect
     , testProperty "the DISCONNECT is written before the transport is closed, however slow the write" disconnectFlushed
+    , testProperty "5.0: disconnectWith sends its reason and properties; a reason only a server may send is refused and the connection stays open ([MQTT-3.14.2-1])" disconnectWithReason
     , testProperty "a write that fails closes with ClosedTransport, and the QoS 0 publish fails" writeFailureCloses
     , testGroup
         "reconnect"
@@ -1862,6 +1862,40 @@ disconnectFlushed =
           counterexample ("written before the first close: " ++ show written) $
             property (isJust returned && [() | DisconnectPacket _ <- written] == [()])
       _ -> pure (counterexample "connect failed" False)
+
+-- | 'disconnectWith' sends the DISCONNECT it is given. Reason 0x87 is one only
+-- a server may send (v5 [MQTT-3.14.2-1]): it is refused, nothing is sent and
+-- the connection stays open. Reason 0x04 with a Session Expiry Interval then
+-- reaches the server as given, and the connection closes.
+disconnectWithReason :: Property
+disconnectWithReason =
+  once $ ioProperty $ do
+    (transport, fake) <- fakeTransport MQTT50 (accepting50 noConnAck)
+    result <- guarded (options transport) {optionsVersion = MQTT50}
+    case result of
+      Just (Right (client, _)) -> do
+        refusal <- timeout 5000000 (disconnectWith client (disconnectPacket (ReasonCode 0x87) noDisconnect))
+        afterRefusal <- closeReason client
+        done <- timeout 5000000 (disconnectWith client (disconnectPacket reasonDisconnectWithWill expiring))
+        afterDone <- closeReason client
+        sent <- sentPackets MQTT50 fake
+        let disconnects = [d | DisconnectPacket d <- sent]
+        pure $
+          counterexample (show (refusal, afterRefusal, done, afterDone, disconnects)) $
+            property
+              ( refusal == Just (LocalFailure (InvalidDisconnectReason (ReasonCode 0x87)))
+                  && isNothing afterRefusal
+                  && done == Just DisconnectDone
+                  && afterDone == Just ClosedByUser
+                  && disconnects == [disconnectPacket reasonDisconnectWithWill expiring]
+              )
+      _ -> pure (counterexample "connect failed" False)
+  where
+    disconnectPacket :: ReasonCode -> DisconnectProperties -> Disconnect
+    disconnectPacket reason properties = Disconnect {disconnectReason = reason, disconnectProperties = properties}
+
+    expiring :: DisconnectProperties
+    expiring = noDisconnect {D.propSessionExpiryInterval = Just (SessionExpiryInterval 0)}
 
 -- | The write of a QoS 0 PUBLISH fails: the connection closes with
 -- 'ClosedTransport' and the publish fails with 'NotConnected', since it was

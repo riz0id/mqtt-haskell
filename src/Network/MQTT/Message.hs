@@ -49,3 +49,4 @@ data Message props = Message
     -- ^ the properties of the packet the message travels in
   }
   deriving stock (Eq, Ord, Show)
+

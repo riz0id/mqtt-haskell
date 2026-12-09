@@ -25,6 +25,7 @@ module Network.MQTT
     ConnAckResult (..),
     ConnectProperties,
     ConnectReturnCode (..),
+    Disconnect (..),
     DisconnectProperties,
     PublishProperties,
     SubscribeProperties,
@@ -49,7 +50,7 @@ import Network.MQTT.Packet.ConnAck
     ConnectReturnCode (..)
   )
 import Network.MQTT.Packet.Connect (ConnectProperties, WillProperties)
-import Network.MQTT.Packet.Disconnect (DisconnectProperties)
+import Network.MQTT.Packet.Disconnect (Disconnect (..), DisconnectProperties)
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)

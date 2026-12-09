@@ -19,7 +19,7 @@ where
 
 import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (get)
-import Data.Foldable (find, toList)
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -249,9 +249,9 @@ drainResends :: Transition ()
 drainResends = do
   engine <- get
   case pendingResend engine of
-    Just inFlight
+    Just index
       | quotaLeft engine > 0 -> do
-        resendPublish inFlight
+        resendPublish index
         drainResends
     _ -> pure ()
 
@@ -327,57 +327,64 @@ sendWaiting request packetId =
     WaitingUnsubscribe requestId filters properties ->
       sendSubRequest requestId (AwaitingUnsuback (length filters)) packetId (unsubscribePacket filters properties packetId)
 
-pendingResend :: Engine -> Maybe InFlight
+-- | Where the first publish not yet sent again is.
+pendingResend :: Engine -> Maybe Int
 pendingResend engine
   | totalsUnsent (engineFlightTotals engine) == 0 = Nothing
-  | otherwise = find unsent (engineInFlight engine)
+  | otherwise = Seq.findIndexL unsent (engineInFlight engine)
 
 -- | On a resumed session, resend the unacknowledged publishes and the releases
--- of the publishes awaiting PUBCOMP, in flight order.
+-- of the publishes awaiting PUBCOMP, in flight order. A resend changes its
+-- flight in place, so each flight keeps its index throughout.
 resumeSession :: Transition ()
 resumeSession = do
   engine <- get
-  mapM_ resendOne (engineInFlight engine)
+  _ <- Seq.traverseWithIndex resendOne (engineInFlight engine)
+  pure ()
   where
-    resendOne :: InFlight -> Transition ()
-    resendOne inFlight =
+    resendOne :: Int -> InFlight -> Transition ()
+    resendOne index inFlight =
       case flightStage inFlight of
         AwaitingPubcomp -> do
           update stamp
           send (PubRelPacket (successAck (flightPacketId inFlight)))
         _ -> do
           e <- get
-          when (quotaLeft e > 0) (resendPublish inFlight)
+          when (quotaLeft e > 0) (resendPublish index)
 
-resendPublish :: InFlight -> Transition ()
-resendPublish inFlight = do
+-- | Send the publish at this index again, if it still has its request.
+resendPublish :: Int -> Transition ()
+resendPublish index = do
   engine <- get
-  case (flightRequestId inFlight, flightStage inFlight) of
-    (Just requestId, AwaitingPuback message deadline) -> resend engine requestId False deadline message
-    (Just requestId, AwaitingPubrec message deadline) -> resend engine requestId True deadline message
+  case Seq.lookup index (engineInFlight engine) of
+    Just InFlight {flightRequestId = Just requestId, flightPacketId = packetId, flightStage = AwaitingPuback message deadline} ->
+      resend engine requestId packetId False deadline message
+    Just InFlight {flightRequestId = Just requestId, flightPacketId = packetId, flightStage = AwaitingPubrec message deadline} ->
+      resend engine requestId packetId True deadline message
     _ -> pure ()
   where
-    packetId = flightPacketId inFlight
-
-    resend :: Engine -> RequestId -> Bool -> Maybe MonoTime -> Message PublishProperties -> Transition ()
-    resend engine requestId awaitingRec deadline message =
+    resend :: Engine -> RequestId -> PacketId -> Bool -> Maybe MonoTime -> Message PublishProperties -> Transition ()
+    resend engine requestId packetId awaitingRec deadline message =
       case maybe (wirePublish engine awaitingRec deadline resent) Left (limitRefusal engine message) of
         Left err -> do
-          update (change (\flight -> flight {flightRequestId = Nothing}))
+          update (adjustFlight (\flight -> flight {flightRequestId = Nothing}) index)
           complete requestId (LocalFailure err)
         Right (wire, aliases) -> do
-          update (\e -> stamp (change (\flight -> flight {flightHoldsQuota = True}) e) {engineAliasSend = aliases})
+          update (\e -> stamp (adjustFlight (\flight -> flight {flightHoldsQuota = True}) index e) {engineAliasSend = aliases})
           send (PublishPacket wire)
       where
         resent :: Publish
         resent = (publishWith (Just packetId) message) {publishDup = True}
 
-        change :: (InFlight -> InFlight) -> Engine -> Engine
-        change f e =
-          maybe e (\index -> adjustFlight f index e) (Seq.findIndexL ((== packetId) . flightPacketId) (engineInFlight e))
-
 receivePubAck :: Ack -> Transition ()
-receivePubAck = receiveFinalAck PubackStage
+receivePubAck = receiveFinalAck PubackStage publishOutcome
+
+-- | A PUBACK with a reason code of 0x80 or more says the server did not
+-- accept the message (v5 §3.4.2.1).
+publishOutcome :: ReasonCode -> Outcome
+publishOutcome reason
+  | getReasonCode reason >= 0x80 = PublishRejected reason
+  | otherwise = PublishAcknowledged reason
 
 receivePubRec :: Ack -> Transition ()
 receivePubRec ack = do
@@ -392,14 +399,14 @@ receivePubRec ack = do
     _ -> pure ()
 
 receivePubComp :: Ack -> Transition ()
-receivePubComp = receiveFinalAck PubcompStage
+receivePubComp = receiveFinalAck PubcompStage PublishAcknowledged
 
-receiveFinalAck :: StageKind -> Ack -> Transition ()
-receiveFinalAck kind ack = do
+receiveFinalAck :: StageKind -> (ReasonCode -> Outcome) -> Ack -> Transition ()
+receiveFinalAck kind outcome ack = do
   engine <- get
   case findInFlight kind (ackPacketId ack) engine of
     Just (index, flight) ->
-      finishInFlight index (flightRequestId flight) (PublishAcknowledged (ackReason ack))
+      finishInFlight index (flightRequestId flight) (outcome (ackReason ack))
     Nothing -> pure ()
 
 findInFlight :: StageKind -> PacketId -> Engine -> Maybe (Int, InFlight)

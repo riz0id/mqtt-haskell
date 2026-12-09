@@ -7,6 +7,7 @@ module Network.MQTT.Client
     unsubscribe,
     receive,
     disconnect,
+    disconnectWith,
     reconnect,
     reauthenticate,
     closeReason,
@@ -68,7 +69,8 @@ import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
-import Network.MQTT.Engine.State (disconnectWith, textToMaybe)
+import Network.MQTT.Engine.State (textToMaybe)
+import Network.MQTT.Engine.State qualified as State
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Auth (Auth)
@@ -309,10 +311,23 @@ receive client = do
         Nothing -> Nothing <$ readTMVar (clientFinished client)
 
 disconnect :: Client -> IO ()
-disconnect client = do
-  void (request client (`CmdDisconnect` disconnectWith reasonNormalDisconnection))
-  atomically (readTMVar (clientFinished client))
-  closeQuietly (clientTransport client)
+disconnect client = void (disconnectWith client (State.disconnectWith reasonNormalDisconnection))
+
+-- | Send this DISCONNECT and close the connection. A DISCONNECT that is
+-- refused is not sent, and the connection stays open: the result is then a
+-- 'LocalFailure' other than 'NotConnected'.
+disconnectWith :: Client -> Disconnect -> IO Outcome
+disconnectWith client packet = do
+  outcome <- request client (`CmdDisconnect` packet)
+  when (closing outcome) do
+    atomically (readTMVar (clientFinished client))
+    closeQuietly (clientTransport client)
+  pure outcome
+  where
+    closing :: Outcome -> Bool
+    closing (LocalFailure NotConnected) = True
+    closing (LocalFailure _) = False
+    closing _ = True
 
 reconnect :: Client -> ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
 reconnect old options = do

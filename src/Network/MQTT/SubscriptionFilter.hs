@@ -46,8 +46,8 @@ data SharedFilter = SharedFilter
 -- SharedFilter - Basic Operations ---------------------------------------------
 
 -- | Build a shared subscription from a group name and a filter. The group
--- must be non-empty and must not contain @/@, @+@ or @#@ (v5 §4.8.2,
--- MQTT-4.8.2-2). The filter is taken as given.
+-- must be non-empty and must not contain U+0000, @/@, @+@ or @#@ (v5 §4.8.2,
+-- MQTT-4.8.2-2; MQTT-1.5.4-2). The filter is taken as given.
 mkSharedFilter ::
   MonadError SharedFilterError m =>
   -- | The group name; must be non-empty and contain no @/@, @+@ or @#@.
@@ -59,6 +59,7 @@ mkSharedFilter ::
   m SharedFilter
 mkSharedFilter group filt = do
   when (Text.null group) (throwError SharedGroupEmpty)
+  when (Text.any (== '\0') group) (throwError SharedGroupContainsNull)
   when (Text.any invalidChar group) (throwError SharedGroupInvalidChar)
   pure (SharedFilter group filt)
   where
@@ -124,6 +125,8 @@ data TopicFilterError
 data SharedFilterError
   = SharedGroupEmpty
     -- ^ the group name has no characters
+  | SharedGroupContainsNull
+    -- ^ the group name contains U+0000
   | SharedGroupInvalidChar
     -- ^ the group name contains @/@, @+@ or @#@
   deriving stock (Eq, Show)

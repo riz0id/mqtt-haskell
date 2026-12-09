@@ -40,11 +40,12 @@ instance Default ClientId where
 emptyClientId :: ClientId
 emptyClientId = coerce Text.empty
 
--- | Validate a client identifier. Any UTF-8 string of at most 65,535 bytes is
--- accepted, including the empty string. The 1 to 23 character rule of v3
--- §3.1.3.1 is a server requirement, so this stays permissive.
+-- | Validate a client identifier. Any UTF-8 string of at most 65,535 bytes
+-- with no U+0000 is accepted, including the empty string. The 1 to 23
+-- character rule of v3 §3.1.3.1 is a server requirement, so this stays
+-- permissive.
 mkClientId :: Alternative m => Text -> m ClientId
-mkClientId txt = ClientId { getClientId = txt } <$ guard (len <= 65535)
+mkClientId txt = ClientId { getClientId = txt } <$ guard (len <= 65535 && not (Text.elem '\0' txt))
   where
     len :: Int
     len = ByteString.length (Text.encodeUtf8 txt)

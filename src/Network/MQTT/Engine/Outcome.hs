@@ -19,9 +19,9 @@ data Outcome
   | PublishSent
     -- ^ QoS 0: written to the transport
   | PublishAcknowledged ReasonCode
-    -- ^ QoS 1 PUBACK, or QoS 2 PUBCOMP
+    -- ^ QoS 1 PUBACK with a reason code below 0x80, or QoS 2 PUBCOMP
   | PublishRejected ReasonCode
-    -- ^ PUBREC with a reason code of 0x80 or more
+    -- ^ PUBACK or PUBREC with a reason code of 0x80 or more
   | SubscribeResult [ReasonCode]
   | UnsubscribeResult [ReasonCode]
   | DisconnectDone

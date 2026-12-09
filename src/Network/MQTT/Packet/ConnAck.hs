@@ -1,10 +1,20 @@
+{-# LANGUAGE PatternSynonyms #-}
+
 module Network.MQTT.Packet.ConnAck
   ( -- * ConnAck
     ConnAck (..),
     -- * ConnAckResult
     ConnAckResult (..),
     -- * ConnectReturnCode
-    ConnectReturnCode (..),
+    ConnectReturnCode
+      ( ReturnAccepted,
+        ReturnUnacceptableProtocolLevel,
+        ReturnIdentifierRejected,
+        ReturnServerUnavailable,
+        ReturnBadUserNameOrPassword,
+        ReturnNotAuthorized,
+        ..
+      ),
     -- * ConnAckProperties
     ConnAckProperties (..),
     -- ** Basic Operations
@@ -46,51 +56,54 @@ data ConnAckResult
 
 -- ConnectReturnCode -----------------------------------------------------------
 
--- | MQTT 3.1.1 CONNACK return code (v3 §3.2.2.3, Table 3.1).
-data ConnectReturnCode
-  = ReturnAccepted
-    -- ^ 0x00
-  | ReturnUnacceptableProtocolLevel
-    -- ^ 0x01
-  | ReturnIdentifierRejected
-    -- ^ 0x02
-  | ReturnServerUnavailable
-    -- ^ 0x03
-  | ReturnBadUserNameOrPassword
-    -- ^ 0x04
-  | ReturnNotAuthorized
-    -- ^ 0x05
-  | ReturnReserved Word8
-    -- ^ 0x06 to 0xFF, reserved
-  deriving stock (Eq, Ord, Show)
+-- | MQTT 3.1.1 CONNACK return code (v3 §3.2.2.3, Table 3.1), as the byte on
+-- the wire. The codes from 0x06 to 0xFF are reserved.
+newtype ConnectReturnCode = ConnectReturnCode
+  { getConnectReturnCode :: Word8 }
+  deriving newtype (Bounded, Enum, Eq, Ord)
 
-instance Bounded ConnectReturnCode where
-  minBound = ReturnAccepted
+instance Show ConnectReturnCode where
+  showsPrec _ ReturnAccepted = showString "ReturnAccepted"
+  showsPrec _ ReturnUnacceptableProtocolLevel = showString "ReturnUnacceptableProtocolLevel"
+  showsPrec _ ReturnIdentifierRejected = showString "ReturnIdentifierRejected"
+  showsPrec _ ReturnServerUnavailable = showString "ReturnServerUnavailable"
+  showsPrec _ ReturnBadUserNameOrPassword = showString "ReturnBadUserNameOrPassword"
+  showsPrec _ ReturnNotAuthorized = showString "ReturnNotAuthorized"
+  showsPrec p (ConnectReturnCode code) = showParen (p > 10) (showString "ConnectReturnCode " . showsPrec 11 code)
 
-  maxBound = ReturnReserved 0xFF
+-- | 0x00
+pattern ReturnAccepted :: ConnectReturnCode
+pattern ReturnAccepted = ConnectReturnCode { getConnectReturnCode = 0x00 }
 
-instance Enum ConnectReturnCode where
-  fromEnum ReturnAccepted = 0
-  fromEnum ReturnUnacceptableProtocolLevel = 1
-  fromEnum ReturnIdentifierRejected = 2
-  fromEnum ReturnServerUnavailable = 3
-  fromEnum ReturnBadUserNameOrPassword = 4
-  fromEnum ReturnNotAuthorized = 5
-  fromEnum (ReturnReserved w) = fromIntegral w
+-- | 0x01
+pattern ReturnUnacceptableProtocolLevel :: ConnectReturnCode
+pattern ReturnUnacceptableProtocolLevel = ConnectReturnCode { getConnectReturnCode = 0x01 }
 
-  toEnum 0 = ReturnAccepted
-  toEnum 1 = ReturnUnacceptableProtocolLevel
-  toEnum 2 = ReturnIdentifierRejected
-  toEnum 3 = ReturnServerUnavailable
-  toEnum 4 = ReturnBadUserNameOrPassword
-  toEnum 5 = ReturnNotAuthorized
-  toEnum n
-      | n >= 6 && n <= 255 = ReturnReserved (fromIntegral n)
-      | otherwise = error ("toEnum: " ++ show n ++ " is not a CONNACK return code")
+-- | 0x02
+pattern ReturnIdentifierRejected :: ConnectReturnCode
+pattern ReturnIdentifierRejected = ConnectReturnCode { getConnectReturnCode = 0x02 }
 
-  enumFrom x = enumFromTo x maxBound
+-- | 0x03
+pattern ReturnServerUnavailable :: ConnectReturnCode
+pattern ReturnServerUnavailable = ConnectReturnCode { getConnectReturnCode = 0x03 }
 
-  enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
+-- | 0x04
+pattern ReturnBadUserNameOrPassword :: ConnectReturnCode
+pattern ReturnBadUserNameOrPassword = ConnectReturnCode { getConnectReturnCode = 0x04 }
+
+-- | 0x05
+pattern ReturnNotAuthorized :: ConnectReturnCode
+pattern ReturnNotAuthorized = ConnectReturnCode { getConnectReturnCode = 0x05 }
+
+{-# COMPLETE
+  ReturnAccepted,
+  ReturnUnacceptableProtocolLevel,
+  ReturnIdentifierRejected,
+  ReturnServerUnavailable,
+  ReturnBadUserNameOrPassword,
+  ReturnNotAuthorized,
+  ConnectReturnCode
+  #-}
 
 -- ConnAckProperties -----------------------------------------------------------
 

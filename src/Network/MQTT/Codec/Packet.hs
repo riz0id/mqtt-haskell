@@ -151,8 +151,10 @@ encodeConnect v c = do
   when (connectVersion c /= v) (Left (VersionMismatch "CONNECT protocol version"))
   when (v == MQTT311 && isJust (connectPassword c) && isNothing (connectUserName c)) $
     Left (UnsupportedInV311 "Password without User Name")
+  when (Text.null (Connect.propAuthenticationMethod properties) && not (ByteString.null (Connect.propAuthenticationData properties))) $
+    Left AuthenticationDataWithoutMethod
   name <- putString "Protocol Name" "MQTT"
-  props <- putProperties v "CONNECT Properties" (connectFields (connectProperties c))
+  props <- putProperties v "CONNECT Properties" (connectFields properties)
   let ClientId cid = connectClientId c
   cid' <- putString "Client Identifier" cid
   will <- traverse encodeWill (connectWill c)
@@ -182,6 +184,8 @@ encodeConnect v c = do
         ++ maybeToList pass
     )
   where
+    properties = connectProperties c
+
     encodeWill m = do
       let wire = messageProperties m
       wprops <- putProperties v "Will Properties" (willFields wire)
@@ -370,6 +374,7 @@ putSubscriptionFilter v sf = do
       when (v == MQTT50 && sharePrefix `Text.isPrefixOf` f) (Left (SharePrefixInPlainFilter f))
       Right f
     SharedSubscription (SharedFilter g tf@(TopicFilter f)) -> do
+      when (v == MQTT311) (Left (UnsupportedInV311 "Shared Subscription"))
       _ <- first InvalidTopicFilter (mkTopicFilter f)
       _ <- first InvalidSharedFilter (mkSharedFilter g tf)
       Right (sharePrefix <> g <> "/" <> f)

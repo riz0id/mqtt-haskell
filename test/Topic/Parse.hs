@@ -35,6 +35,9 @@ tests =
         (Left (SubscriptionFilterInvalidShareName SharedGroupInvalidChar)),
       t "share name with #" "$share/#/x"
         (Left (SubscriptionFilterInvalidShareName SharedGroupInvalidChar)),
+      -- MQTT-1.5.4-2
+      t "share name with U+0000" "$share/g\0/x"
+        (Left (SubscriptionFilterInvalidShareName SharedGroupContainsNull)),
       t "share with no filter" "$share/g"
         (Left SubscriptionFilterShareWithoutFilter),
       t "share with empty filter" "$share/g/"
