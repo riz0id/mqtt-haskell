@@ -2,9 +2,8 @@ module Main (main) where
 
 import Test.Tasty (defaultMain, testGroup)
 
-import Client.Phase qualified
-import Integration.Runtime qualified
 import Integration.Suite qualified
+import MQTT.Client qualified
 import MQTT.Codec qualified
 import MQTT.Core qualified
 import MQTT.Engine qualified
@@ -28,8 +27,7 @@ main = do
           MQTT.Codec.tests,
           MQTT.Session.tests,
           MQTT.Engine.tests,
-          Client.Phase.tests,
-          Integration.Runtime.tests,
+          MQTT.Client.tests,
           integration
         ]
     )

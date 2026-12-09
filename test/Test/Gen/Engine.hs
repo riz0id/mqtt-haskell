@@ -18,6 +18,7 @@ module Test.Gen.Engine
     renderScenario,
     -- * Handshakes
     genHandshake,
+    genCloseReason,
     withMethod,
     unlimited,
     -- * Steps
@@ -44,6 +45,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Word (Word16, Word64, Word8)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
@@ -68,6 +70,7 @@ import Network.MQTT.Engine
   )
 import Network.MQTT.Engine.Input (Command (..), Input)
 import Network.MQTT.Engine.Input qualified as Input
+import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
@@ -101,9 +104,9 @@ import Network.MQTT.Subscription
   )
 import Network.MQTT.Topic (TopicName (..))
 import Test.Engine (Trace (..), acceptFor, fresh, renderTraces, testConfig)
-import Test.Gen.Core (enumerated, genVersion)
+import Test.Gen.Core (enumerated, genSmallText, genVersion)
 import Test.Gen.Packet qualified as Packet
-import Test.Gen.Property (genConnAckProperties)
+import Test.Gen.Property (genConnAckProperties, genDisconnectProperties, genReasonCode, genReturnCode)
 
 -- Scenario --------------------------------------------------------------------
 
@@ -855,3 +858,18 @@ genAuthMove =
   AuthMove
     <$> Gen.frequency [(10, pure Own), (1, pure Other), (1, pure NoMethod)]
     <*> Gen.frequency [(8, pure 0x18), (2, pure 0x00), (1, pure 0x19)]
+
+-- | Any reason a connection closes, with any packet or text it carries.
+-- Shrinks towards 'ClosedByUser'.
+genCloseReason :: Gen CloseReason
+genCloseReason =
+  Gen.choice
+    [ pure ClosedByUser,
+      ClosedByServer <$> (D.Disconnect <$> genReasonCode <*> genDisconnectProperties),
+      ClosedRefused <$> (CA.ConnAck <$> Gen.bool <*> Gen.choice [CA.ConnAckV311 <$> genReturnCode, CA.ConnAckV50 <$> genReasonCode] <*> genConnAckProperties),
+      ClosedProtocolError <$> genReasonCode <*> genSmallText,
+      ClosedAuthFailed <$> genSmallText,
+      pure ClosedPingTimeout,
+      pure ClosedConnectSilence,
+      ClosedTransport . userError . Text.unpack <$> genSmallText
+    ]

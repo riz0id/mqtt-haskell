@@ -106,10 +106,12 @@ test-suite mqtt-haskell-test
   hs-source-dirs:   test
   main-is:          Main.hs
   other-modules:
-    Client.Phase
     Integration.Broker
-    Integration.Runtime
     Integration.Suite
+    MQTT.Client
+    MQTT.Client.Internal
+    MQTT.Client.Session
+    MQTT.Client.Threads
     MQTT.Codec
     MQTT.Codec.Packet
     MQTT.Codec.Primitive
@@ -128,6 +130,7 @@ test-suite mqtt-haskell-test
     MQTT.Session
     MQTT.Subscription
     MQTT.Topic
+    Test.Client
     Test.Engine
     Test.Engine.Model
     Test.Gen.Core
@@ -152,11 +155,9 @@ test-suite mqtt-haskell-test
     mqtt-haskell >=0.1 && <0.2,
     nanotime >=0.3.3 && <0.4,
     process >=1.6 && <1.7,
-    QuickCheck >=2.19 && <2.20,
     stm >=2.5 && <2.6,
     tasty >=1.5.4 && <1.6,
     tasty-hedgehog >=1.4.0.2 && <1.5,
-    tasty-quickcheck >=0.11 && <0.12,
     text >=2.0 && <2.2
 
 benchmark mqtt-haskell-bench
