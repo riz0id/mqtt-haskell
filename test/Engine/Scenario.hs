@@ -101,11 +101,13 @@ import Network.MQTT.Property
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),
+    SharedFilter (..),
     SubscribeOptions (..),
-    Subscription (..)
+    Subscription (..),
+    SubscriptionFilter (..),
+    TopicFilter (..)
   )
-import Network.MQTT.SubscriptionFilter (SharedFilter (..), SubscriptionFilter (..), TopicFilter (..))
-import Network.MQTT.TopicName (TopicName (..))
+import Network.MQTT.Topic (TopicName (..))
 
 -- Scenario --------------------------------------------------------------------
 
@@ -386,7 +388,7 @@ genInput dense version engine requestId =
     auth50 n = if version == MQTT50 then n else 0
     -- Steer towards complete exchanges: the server's AUTH while one runs,
     -- the handler's answer while a challenge is pending.
-    hasMethod = isJust (negotiatedAuthMethod (engineNegotiated engine))
+    hasMethod = negotiatedAuthMethod (engineNegotiated engine) /= ""
     running = engineAuthExchange engine /= NoExchange
     -- A pause of the runtime's reader mostly ends soon.
     paused = any timersReadPaused (engineTimers engine)
@@ -642,8 +644,8 @@ genConnAck version engine = do
       MQTT50 -> frequency [(1, pure noConnAckProperties), (3, genServerLimits)]
   method <-
     case negotiatedAuthMethod (engineNegotiated engine) of
-      Nothing -> pure ""
-      Just m -> frequency [(6, pure m), (1, pure "")]
+      "" -> pure ""
+      m -> frequency [(6, pure m), (1, pure "")]
   let properties = limits {CA.propAuthenticationMethod = method}
   ok <- frequency [(8, pure True), (1, pure False)]
   present <-
@@ -780,13 +782,16 @@ genServerAuth engine = do
   code <- frequency [(4, pure 0x18), (2, pure 0x00), (1, pure 0x19)]
   pure (AuthPacket (authWith code method))
   where
-    own = fromMaybe "M" (negotiatedAuthMethod (engineNegotiated engine))
+    own =
+      case negotiatedAuthMethod (engineNegotiated engine) of
+        "" -> "M"
+        m -> m
 
 -- | The authentication handler's answer, mostly with the CONNECT's method,
 -- sometimes with another or none.
 genAuthAnswer :: Engine -> Gen Input
 genAuthAnswer engine = do
-  method <- frequency [(5, pure (negotiatedAuthMethod (engineNegotiated engine))), (1, pure (Just "N")), (1, pure Nothing)]
+  method <- frequency [(5, pure (Just (negotiatedAuthMethod (engineNegotiated engine)))), (1, pure (Just "N")), (1, pure Nothing)]
   pure (AuthAnswer (authWith 0x18 method))
 
 -- | An AUTH with this reason code and Authentication Method, and some

@@ -10,8 +10,7 @@ module Network.MQTT
     module Network.MQTT.ReasonCode,
     module Network.MQTT.Session,
     module Network.MQTT.Subscription,
-    module Network.MQTT.SubscriptionFilter,
-    module Network.MQTT.TopicName,
+    module Network.MQTT.Topic,
     -- Property records in the packet modules share field names, so those
     -- modules cannot be re-exported whole without clashing selectors.
     AckProperties,
@@ -68,5 +67,4 @@ import Network.MQTT.Property
 import Network.MQTT.ReasonCode
 import Network.MQTT.Session
 import Network.MQTT.Subscription
-import Network.MQTT.SubscriptionFilter
-import Network.MQTT.TopicName
+import Network.MQTT.Topic

@@ -11,7 +11,7 @@ where
 
 import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (get, tell)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 
@@ -28,7 +28,7 @@ startReauth :: RequestId -> Auth -> Transition ()
 startReauth requestId auth = do
   engine <- get
 
-  let method :: Maybe Text
+  let method :: Text
       method = negotiatedAuthMethod (engineNegotiated engine)
 
   let packet :: Packet
@@ -36,7 +36,7 @@ startReauth requestId auth = do
 
   if
     | engineConnState engine /= Connected -> refuse NotConnected
-    | Nothing <- method -> refuse NotAuthenticated
+    | Text.null method -> refuse NotAuthenticated
     | engineAuthExchange engine /= NoExchange -> refuse AuthInProgress
     | Just err <- checkOutbound engine packet -> refuse err
     | otherwise -> do
@@ -45,11 +45,14 @@ startReauth requestId auth = do
   where
     refuse err = complete requestId (LocalFailure err)
 
-authWith :: ReasonCode -> Maybe Text -> Auth -> Auth
+-- | The AUTH as the client sends it: with this reason code and the CONNECT's
+-- Authentication Method, which every AUTH of the connection carries (v5
+-- [MQTT-4.12.0-5]), whatever the AUTH given has for them.
+authWith :: ReasonCode -> Text -> Auth -> Auth
 authWith reason method auth =
   Auth
     { authReason = reason
-    , authProperties = (authProperties auth) {propAuthenticationMethod = fromMaybe Text.empty method}
+    , authProperties = (authProperties auth) {propAuthenticationMethod = method}
     }
 
 receiveAuth :: Auth -> Transition ()
@@ -59,9 +62,9 @@ receiveAuth auth = do
   let method = negotiatedAuthMethod (engineNegotiated engine)
 
   if
-    | Nothing <- method ->
+    | Text.null method ->
         protocolError "AUTH without an Authentication Method in CONNECT"
-    | textToMaybe (propAuthenticationMethod (authProperties auth)) /= method ->
+    | propAuthenticationMethod (authProperties auth) /= method ->
         protocolError "AUTH with a different Authentication Method than CONNECT"
     | otherwise -> case (engineAuthExchange engine, authReason auth) of
         (Exchange _ HandlerTurn, _) ->
@@ -90,8 +93,6 @@ stepAuthAnswer answer = do
   case awaitingAnswer engine of
     Nothing -> pure ()
     Just kind
-      | textToMaybe (propAuthenticationMethod (authProperties answer)) /= method ->
-          protocolError "authentication handler answered with a different Authentication Method"
       | Just err <- checkOutbound engine packet ->
           stepAuthFailed ("authentication answer cannot be sent: " <> Text.pack (show err))
       | otherwise -> do

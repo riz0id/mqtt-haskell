@@ -100,10 +100,16 @@ import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
+import Network.MQTT.Property
+  ( KeepAlive (..),
+    PacketSize,
+    ReceiveMaximum (..),
+    SessionExpiryInterval (..),
+    word32ToPacketSize
+  )
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription (Subscription)
-import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
-import Network.MQTT.TopicName (TopicName)
+import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
+import Network.MQTT.Topic (TopicName)
 import Data.Default (Default (..))
 
 -- Engine ----------------------------------------------------------------------
@@ -219,9 +225,9 @@ data AuthTurn
 -- Negotiated ------------------------------------------------------------------
 
 data Negotiated = Negotiated
-  { negotiatedKeepAlive :: Word16
-  , negotiatedSendMaxPacket :: Maybe Word32
-  , negotiatedReceiveMaxPacket :: Maybe Word32
+  { negotiatedKeepAlive :: KeepAlive
+  , negotiatedSendMaxPacket :: PacketSize
+  , negotiatedReceiveMaxPacket :: PacketSize
   , negotiatedSendAliasMax :: Word16
   , negotiatedReceiveAliasMax :: Word16
   , negotiatedMaxQoS :: QoS
@@ -229,11 +235,12 @@ data Negotiated = Negotiated
   , negotiatedWildcardAvailable :: Bool
   , negotiatedSharedAvailable :: Bool
   , negotiatedSubIdAvailable :: Bool
-  , negotiatedAuthMethod :: Maybe Text
-  , negotiatedReceiveQuota :: Word16
-  , negotiatedServerReceiveMax :: Word16
+  , negotiatedAuthMethod :: Text
+    -- ^ the Authentication Method of the CONNECT; empty when it had none
+  , negotiatedReceiveQuota :: ReceiveMaximum
+  , negotiatedServerReceiveMax :: ReceiveMaximum
   , negotiatedProblemInfoOff :: Bool
-  , negotiatedConnectExpiry :: Word32
+  , negotiatedConnectExpiry :: SessionExpiryInterval
   }
   deriving stock (Eq, Ord, Show)
 
@@ -248,9 +255,9 @@ instance Default Negotiated where
 defaultNegotiated :: Negotiated
 defaultNegotiated =
   Negotiated
-    { negotiatedKeepAlive = 0
-    , negotiatedSendMaxPacket = Nothing
-    , negotiatedReceiveMaxPacket = Nothing
+    { negotiatedKeepAlive = def
+    , negotiatedSendMaxPacket = def
+    , negotiatedReceiveMaxPacket = def
     , negotiatedSendAliasMax = 0
     , negotiatedReceiveAliasMax = 0
     , negotiatedMaxQoS = ExactlyOnce
@@ -258,11 +265,11 @@ defaultNegotiated =
     , negotiatedWildcardAvailable = True
     , negotiatedSharedAvailable = True
     , negotiatedSubIdAvailable = True
-    , negotiatedAuthMethod = Nothing
-    , negotiatedReceiveQuota = maxBound
-    , negotiatedServerReceiveMax = maxBound
+    , negotiatedAuthMethod = Text.empty
+    , negotiatedReceiveQuota = def
+    , negotiatedServerReceiveMax = def
     , negotiatedProblemInfoOff = False
-    , negotiatedConnectExpiry = 0
+    , negotiatedConnectExpiry = def
     }
 
 -- SessionState ----------------------------------------------------------------
@@ -446,7 +453,7 @@ quotaLeft :: Engine -> Word16
 quotaLeft engine = limit - fromIntegral (min (fromIntegral limit) held)
   where
     limit :: Word16
-    limit = negotiatedServerReceiveMax (engineNegotiated engine)
+    limit = getReceiveMaximum (negotiatedServerReceiveMax (engineNegotiated engine))
 
     held :: Int
     held = totalsHeld (engineFlightTotals engine)
@@ -544,9 +551,9 @@ checkOutbound :: Engine -> Packet -> Maybe LocalError
 checkOutbound engine packet =
   case encodedLength (engineVersion engine) packet of
     Left err -> Just (InvalidRequest err)
+    -- 'PacketSizeUnspecified' is above every size.
     Right size
-      | Just limit <- negotiatedSendMaxPacket (engineNegotiated engine)
-      , toInteger size > toInteger limit ->
+      | word32ToPacketSize (fromIntegral size) > negotiatedSendMaxPacket (engineNegotiated engine) ->
           Just PacketTooLarge
       | otherwise -> Nothing
 

@@ -14,11 +14,11 @@ import Data.ByteString (ByteString)
 import Data.Text (Text)
 
 import Network.MQTT.Packet (Packet)
-import Network.MQTT.SubscriptionFilter
+import Network.MQTT.Subscription
   ( SharedFilterError,
     TopicFilterError
   )
-import Network.MQTT.TopicName (TopicNameError)
+import Network.MQTT.Topic (TopicNameError)
 
 data ErrorClass
   = MalformedPacket

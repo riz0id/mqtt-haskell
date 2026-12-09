@@ -52,9 +52,13 @@ import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..), UnsubscribeProperties)
 import Network.MQTT.Property (TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode, reasonIsFailure)
-import Network.MQTT.Subscription (Subscription (..))
-import Network.MQTT.SubscriptionFilter (SubscriptionFilter, hasWildcard, isShared)
-import Network.MQTT.TopicName (TopicName (..))
+import Network.MQTT.Subscription
+  ( Subscription (..),
+    SubscriptionFilter,
+    hasWildcard,
+    isShared
+  )
+import Network.MQTT.Topic (TopicName (..))
 
 startPublish :: RequestId -> Message PublishProperties -> Transition ()
 startPublish requestId message = do

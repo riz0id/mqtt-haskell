@@ -10,8 +10,8 @@ import Test.QuickCheck
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck (testProperty)
 
-import Network.MQTT.SubscriptionFilter (TopicFilter (..))
-import Network.MQTT.TopicName (TopicName (..), matches)
+import Network.MQTT.Subscription (TopicFilter (..))
+import Network.MQTT.Topic (TopicName (..), matches)
 import Topic.Reference (refMatches)
 
 genLevel :: Gen Text

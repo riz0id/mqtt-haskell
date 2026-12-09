@@ -68,8 +68,7 @@ import Network.MQTT.Property
   )
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
-import Network.MQTT.SubscriptionFilter
-import Network.MQTT.TopicName (TopicName (..))
+import Network.MQTT.Topic (TopicName (..))
 
 -- Versioned -------------------------------------------------------------------
 

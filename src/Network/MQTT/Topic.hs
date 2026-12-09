@@ -1,4 +1,4 @@
-module Network.MQTT.TopicName
+module Network.MQTT.Topic
   ( -- * TopicName
     TopicName (..),
     -- ** Basic Operations
@@ -20,7 +20,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Foreign (lengthWord8)
 
-import Network.MQTT.SubscriptionFilter (TopicFilter (..))
+import Network.MQTT.Subscription (TopicFilter (..))
 
 -- TopicName -------------------------------------------------------------------
 

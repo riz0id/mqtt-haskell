@@ -28,9 +28,8 @@ import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription (RetainHandling (..), SubscribeOptions (..), Subscription (..))
-import Network.MQTT.SubscriptionFilter
-import Network.MQTT.TopicName (TopicNameError (..))
+import Network.MQTT.Subscription
+import Network.MQTT.Topic (TopicNameError (..))
 
 rejects :: String -> ProtocolVersion -> Packet -> EncodeError -> TestTree
 rejects name v p e = eq name (void (encodePacket v p)) (Left e)

@@ -39,7 +39,6 @@ import Network.MQTT.Property
   )
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
-import Network.MQTT.SubscriptionFilter
 
 -- | Both directions: encode gives the bytes, decode gives the packet.
 both :: String -> ProtocolVersion -> [Word8] -> Packet -> [TestTree]

@@ -77,11 +77,13 @@ import Network.MQTT.Property
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),
+    SharedFilter (..),
     SubscribeOptions (..),
-    Subscription (..)
+    Subscription (..),
+    SubscriptionFilter (..),
+    TopicFilter (..)
   )
-import Network.MQTT.SubscriptionFilter (SharedFilter (..), SubscriptionFilter (..), TopicFilter (..))
-import Network.MQTT.TopicName (TopicName (..))
+import Network.MQTT.Topic (TopicName (..))
 
 tests :: TestTree
 tests =
@@ -231,7 +233,7 @@ tests =
         , testProperty "AUTH 0x00 before CONNACK is a Protocol Error ([MQTT-4.12.0-2])" authSuccessBeforeConnAck
         , testProperty "a successful CONNACK without the CONNECT's method sends DISCONNECT 0x82 ([MQTT-4.12.0-5])" connAckNoMethod
         , testProperty "a successful CONNACK with a method the CONNECT did not have sends DISCONNECT 0x82 ([MQTT-4.12.0-6])" connAckUnexpectedMethod
-        , testProperty "an answer with another method is not sent; Protocol Error ([MQTT-4.12.0-5])" answerMismatch
+        , testProperty "an answer with another method, or none, goes out with the CONNECT's method ([MQTT-4.12.0-5])" answerMethod
         , testProperty "AuthFailed before CONNACK closes with ClosedAuthFailed, nothing sent ([MQTT-4.12.0-4])" authFailedConnecting
         , testProperty "AuthAnswer and AuthFailed with no challenge pending are ignored" authAnswerIgnored
         , testProperty "an answer after CONNACK has ended the exchange is ignored" authAnswerAfterConnAck
@@ -628,10 +630,10 @@ ownLimits =
         negotiated = engineNegotiated (snd (runVersion MQTT50 [connect50 0 properties]))
      in counterexample (show negotiated) $
           property
-            ( negotiatedReceiveMaxPacket negotiated == Just 1000
+            ( negotiatedReceiveMaxPacket negotiated == PacketSize 1000
                 && negotiatedReceiveAliasMax negotiated == 5
-                && negotiatedReceiveQuota negotiated == 7
-                && negotiatedAuthMethod negotiated == Just "m"
+                && negotiatedReceiveQuota negotiated == ReceiveMaximum 7
+                && negotiatedAuthMethod negotiated == "m"
             )
 
 -- | With no properties on CONNECT or CONNACK, every limit has the value the
@@ -650,9 +652,9 @@ defaults version =
           property
             ( engineConnState engine == Connected
                 && quotaLeft engine == 65535
-                && negotiatedReceiveQuota negotiated == 65535
-                && isNothing (negotiatedSendMaxPacket negotiated)
-                && isNothing (negotiatedReceiveMaxPacket negotiated)
+                && negotiatedReceiveQuota negotiated == ReceiveMaximum 65535
+                && negotiatedSendMaxPacket negotiated == PacketSizeUnspecified
+                && negotiatedReceiveMaxPacket negotiated == PacketSizeUnspecified
                 && negotiatedSendAliasMax negotiated == 0
                 && negotiatedReceiveAliasMax negotiated == 0
                 && negotiatedMaxQoS negotiated == ExactlyOnce
@@ -660,7 +662,7 @@ defaults version =
                 && negotiatedWildcardAvailable negotiated
                 && negotiatedSharedAvailable negotiated
                 && negotiatedSubIdAvailable negotiated
-                && isNothing (negotiatedAuthMethod negotiated)
+                && Text.null (negotiatedAuthMethod negotiated)
             )
 
 -- | An accepted CONNACK's properties fill the server's limits, and its
@@ -685,7 +687,7 @@ serverLimits =
           property
             ( engineConnState engine == Connected
                 && quotaLeft engine == 10
-                && negotiatedSendMaxPacket negotiated == Just 2048
+                && negotiatedSendMaxPacket negotiated == PacketSize 2048
                 && negotiatedSendAliasMax negotiated == 8
                 && negotiatedMaxQoS negotiated == AtLeastOnce
                 && not (negotiatedRetainAvailable negotiated)
@@ -707,7 +709,7 @@ serverKeepAlive =
         , keepAlive noConnAckProperties
         , keepAlive noConnAckProperties {CA.propServerKeepAlive = Just KeepAliveDisabled}
         )
-          === (5, 60, 0)
+          === (KeepAlive 5, KeepAlive 60, KeepAliveDisabled)
 
 -- | 5.0 Session Present 1 after Clean Start: the client sends DISCONNECT 0x82
 -- and closes (v5 [MQTT-3.2.2-2]; v5 §4.13.1), as for every error found in a
@@ -3086,17 +3088,16 @@ connAckUnexpectedMethod =
                 && [() | Complete (RequestId 0) (ConnectResult _) <- outputs] == [()]
             )
 
--- | The handler's answer must carry the CONNECT's method ([MQTT-4.12.0-5]).
--- One with another method, or none, is not sent: the connection closes as a
--- Protocol Error, with nothing sent before CONNACK.
-answerMismatch :: Property
-answerMismatch =
+-- | The handler's answer goes out with the CONNECT's method, whatever method
+-- the handler gave it, or none ([MQTT-4.12.0-5]).
+answerMethod :: Property
+answerMethod =
   once $
     let challenged = connectingAuth ++ [serverAuth 0x18 (Just "M") "s"]
         other = lastOutputs50 (challenged ++ [AuthAnswer (authOf 0x18 (Just "N") "c")])
         none = lastOutputs50 (challenged ++ [AuthAnswer (authOf 0x18 Nothing "c")])
-     in counterexample (show (other, none)) $
-          property (silentProtocolError other && silentProtocolError none)
+        sent = [Send (AuthPacket (authOf 0x18 (Just "M") "c"))]
+     in (other, none) === (sent, sent)
 
 -- | The handler failed before CONNACK: the connection closes with
 -- 'ClosedAuthFailed' and its text, and the CONNECT request fails. The client

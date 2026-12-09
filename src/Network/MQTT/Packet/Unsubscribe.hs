@@ -13,7 +13,7 @@ import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 
 import Network.MQTT.Core (PacketId)
-import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
+import Network.MQTT.Subscription (SubscriptionFilter)
 
 -- Unsubscribe -----------------------------------------------------------------
 

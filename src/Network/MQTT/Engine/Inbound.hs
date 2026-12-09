@@ -29,9 +29,9 @@ import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
-import Network.MQTT.Property (TopicAlias (..))
+import Network.MQTT.Property (ReceiveMaximum (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.TopicName (TopicName (..))
+import Network.MQTT.Topic (TopicName (..))
 
 --------------------------------------------------------------------------------
 
@@ -96,7 +96,7 @@ acceptPublish publishId message = do
     (_, Nothing) -> protocolError "QoS 1 or 2 PUBLISH without a packet identifier"
     (qos, Just packetId)
       | Set.member packetId unacked -> accept qos packetId
-      | Set.size unacked >= fromIntegral (negotiatedReceiveQuota (engineNegotiated engine)) ->
+      | Set.size unacked >= fromIntegral (getReceiveMaximum (negotiatedReceiveQuota (engineNegotiated engine))) ->
           closeProtocolError
             ReasonReceiveMaximumExceeded
             "more QoS 1 and 2 PUBLISHes unacknowledged than our Receive Maximum"

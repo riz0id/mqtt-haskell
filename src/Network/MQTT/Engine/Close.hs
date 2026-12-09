@@ -117,7 +117,7 @@ startDisconnect requestId disconnect = do
     -- §3.14.2.2.2).
     extends :: Engine -> Bool
     extends engine =
-      negotiatedConnectExpiry (engineNegotiated engine) == 0
+      negotiatedConnectExpiry (engineNegotiated engine) == SessionEndsOnClose
         && any (> SessionEndsOnClose) (propSessionExpiryInterval (disconnectProperties disconnect))
 
     -- A Session Expiry Interval in our DISCONNECT replaces the session's (v5

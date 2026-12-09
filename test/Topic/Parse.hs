@@ -8,7 +8,7 @@ import Data.Text qualified as Text
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck (testProperty, (===))
 
-import Network.MQTT.SubscriptionFilter
+import Network.MQTT.Subscription
 
 p :: String -> Either SubscriptionFilterError SubscriptionFilter
 p = parseSubscriptionFilter . Text.pack

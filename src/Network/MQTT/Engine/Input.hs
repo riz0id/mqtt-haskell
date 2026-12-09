@@ -19,8 +19,7 @@ import Network.MQTT.Packet.Disconnect (Disconnect)
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
-import Network.MQTT.Subscription (Subscription)
-import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
+import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
 
 data Command
   = CmdConnect RequestId Connect

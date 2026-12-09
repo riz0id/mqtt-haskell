@@ -7,9 +7,9 @@ where
 import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (ask, get, gets, put)
 
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Sequence qualified as Seq
-import Data.Word (Word16)
+import Data.Text qualified as Text
 import Nanotime (MonoTime, TimeDelta, diffTime)
 
 import Network.MQTT.Engine.Close (closeWith)
@@ -18,6 +18,7 @@ import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Property (KeepAlive (..))
 
 --------------------------------------------------------------------------------
 
@@ -48,26 +49,26 @@ tickKeepAlive now = do
     keepAlive config engine timers =
       if
         | engineConnState engine == Connecting
-        , isJust (negotiatedAuthMethod (engineNegotiated engine)) ->
-            when (interval > 0 && idleSince (timersLastSent timers)) (closeWith ClosedConnectSilence)
+        , not (Text.null (negotiatedAuthMethod (engineNegotiated engine))) ->
+            when (interval /= KeepAliveDisabled && idleSince (timersLastSent timers)) (closeWith ClosedConnectSilence)
         | Just pingSent <- timersPingSent timers
         , not (timersReadPaused timers)
         , elapsed pingSent >= configPingTimeout config ->
             closeWith ClosedPingTimeout
-        | interval > 0
+        | interval /= KeepAliveDisabled
         , idleSince (timersLastSent timers)
             || (isNothing (timersPingSent timers) && idleSince (timersLastReceived timers)) -> do
             put engine {engineTimers = Just timers {timersLastSent = now, timersPingSent = Just (fromMaybe now (timersPingSent timers))}}
             send PingReqPacket
         | otherwise -> pure ()
       where
-        interval :: Word16
+        interval :: KeepAlive
         interval = negotiatedKeepAlive (engineNegotiated engine)
 
         -- How long after a packet the next one is due: the Keep Alive less
         -- the lead.
         due :: TimeDelta
-        due = max mempty (seconds interval - configPingLead config)
+        due = max mempty (seconds (getKeepAlive interval) - configPingLead config)
 
         elapsed :: MonoTime -> TimeDelta
         elapsed before = max mempty (diffTime now before)

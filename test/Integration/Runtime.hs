@@ -13,7 +13,7 @@ import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan)
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.MVar (MVar, isEmptyMVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, tryPutMVar)
 import Control.Exception (AsyncException (..), Exception, IOException, onException, throw, throwIO, try)
-import Control.Monad (forM, forM_, unless, void)
+import Control.Monad (forM, forM_, replicateM, unless, void)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
@@ -124,6 +124,7 @@ tests =
     "Runtime (fake transport)"
     [ testProperty "no CONNACK within optionsConnectTimeout fails with ConnectTimeout" connackTimeout
     , testProperty "Keep Alive 1: a ping timeout before CONNACK fails with ConnectTimeout" pingTimeoutBeforeConnack
+    , testProperty "a transport at end of stream fails every connect with ClosedTransport, never at the connect timeout" endOfStreamConnect
     , testProperty "optionsConnectTimeout = Just 0 uses the 30 s default, so an answering server connects" connectTimeoutZero
     , testProperty "a CONNECT write blocked until the transport closes still fails with ConnectTimeout" blockedSendTimeout
     , testProperty "an interrupted connect closes the transport" interruptedConnect
@@ -258,6 +259,31 @@ pingTimeoutBeforeConnack =
     failed <- expectFailure "connect" (== ConnectTimeout) fake result
     sent <- sentPackets MQTT311 fake
     pure (failed .&&. counterexample ("sent: " ++ show sent) (PingReqPacket `elem` sent))
+
+-- | A transport already at end of stream when 'connect' is called: each of
+-- 1,000 connects fails with 'ClosedTransport'. The CONNECT is queued before
+-- the reader starts, so the end of stream cannot reach the engine first and
+-- be dropped, which would leave the connect to its timeout of 1 s.
+endOfStreamConnect :: Property
+endOfStreamConnect =
+  once $ ioProperty $ do
+    results <- timeout 10000000 (replicateM 1000 (connect (options ended) {optionsConnectTimeout = Just 1}))
+    let others = [either show (const "connected") result | result <- concat results, not (closedTransport result)]
+    pure $
+      counterexample (maybe "no results within 10 s" (const ("not ClosedTransport: " ++ show others)) results) $
+        property (isJust results && null others)
+  where
+    ended :: Transport
+    ended =
+      Transport
+        { transportSend = \_ -> pure ()
+        , transportRecv = \_ -> pure ByteString.empty
+        , transportClose = pure ()
+        }
+
+    closedTransport :: Either ConnectError (Client, ConnAck) -> Bool
+    closedTransport (Left (ConnectClosed (ClosedTransport _))) = True
+    closedTransport _ = False
 
 -- | 'optionsConnectTimeout' of 0 means the 30 s default, as 'optionsPingTimeout'
 -- does: a server that answers CONNECT connects.

@@ -10,8 +10,8 @@ where
 import Control.Monad (forM_)
 import Control.Monad.Trans.RWS.Strict (get, gets, put)
 import Data.Foldable (toList)
-import Data.Maybe (isJust)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Word (Word32)
 
 import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), nullClientId)
@@ -26,7 +26,7 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Connect (Connect (..), ConnectProperties (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as CA
-import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..), packetSizeToWord32)
+import Network.MQTT.Property (ReceiveMaximum (..), SessionExpiryInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode (..), reasonIsFailure)
 import Data.Default (Default(..))
 
@@ -45,13 +45,13 @@ connectingState requestId connect engine =
       , engineConnectRequest = Just requestId
       , engineNegotiated =
           def
-            { negotiatedKeepAlive = getKeepAlive (connectKeepAlive connect)
-            , negotiatedReceiveMaxPacket = packetSizeToWord32 (propMaximumPacketSize properties)
+            { negotiatedKeepAlive = connectKeepAlive connect
+            , negotiatedReceiveMaxPacket = propMaximumPacketSize properties
             , negotiatedReceiveAliasMax = propTopicAliasMaximum properties
-            , negotiatedReceiveQuota = getReceiveMaximum (propReceiveMaximum properties)
-            , negotiatedAuthMethod = textToMaybe (propAuthenticationMethod properties)
+            , negotiatedReceiveQuota = propReceiveMaximum properties
+            , negotiatedAuthMethod = propAuthenticationMethod properties
             , negotiatedProblemInfoOff = not (propRequestProblemInformation properties)
-            , negotiatedConnectExpiry = getSessionExpiryInterval (propSessionExpiryInterval properties)
+            , negotiatedConnectExpiry = propSessionExpiryInterval properties
             }
       , engineInboundUnacked = mempty
       , engineAliasSend = mempty
@@ -82,7 +82,7 @@ connectingState requestId connect engine =
       | otherwise = flight
     exchange
       | engineVersion engine == MQTT50
-      , isJust (textToMaybe (propAuthenticationMethod properties)) =
+      , not (Text.null (propAuthenticationMethod properties)) =
           Exchange ConnectAuth ServerTurn
       | otherwise = NoExchange
 
@@ -104,9 +104,6 @@ receiveConnAck connAck = do
   let properties :: ConnAckProperties
       properties = connAckProperties connAck
 
-  let serverMethod :: Maybe Text
-      serverMethod = textToMaybe (CA.propAuthenticationMethod properties)
-
   forM_ request (\requestId -> complete requestId (ConnectResult connAck))
   if
     | not (accepted result), not (invalidConnAckCode result) ->
@@ -115,10 +112,8 @@ receiveConnAck connAck = do
         closeConnAckError "CONNACK reason code from 0x01 to 0x7F"
     | Just problem <- connAckPropertyError properties ->
         closeConnAckError problem
-    | Just method <- negotiatedAuthMethod (engineNegotiated engine), serverMethod /= Just method ->
-        closeConnAckError "CONNACK without the CONNECT's Authentication Method"
-    | Nothing <- negotiatedAuthMethod (engineNegotiated engine), Just _ <- serverMethod ->
-        closeConnAckError "CONNACK with an Authentication Method the CONNECT did not have"
+    | CA.propAuthenticationMethod properties /= negotiatedAuthMethod (engineNegotiated engine) ->
+        closeConnAckError "CONNACK's Authentication Method is not the CONNECT's"
     | connAckSessionPresent connAck && sessionCleanStart (engineSession engine) ->
         closeConnAckError "Session Present 1 after a clean-session CONNECT"
     | connAckSessionPresent connAck && not (sessionExists (engineSession engine)) ->
@@ -160,22 +155,20 @@ connectedState connAck engine =
     serverKeepAlive negotiated =
       maybe
         negotiated
-        (\keepAlive -> negotiated {negotiatedKeepAlive = getKeepAlive keepAlive})
+        (\keepAlive -> negotiated {negotiatedKeepAlive = keepAlive})
         (CA.propServerKeepAlive properties)
 
     serverLimits negotiated =
       negotiated
-        { negotiatedSendMaxPacket = packetSizeToWord32 (CA.propMaximumPacketSize properties)
+        { negotiatedSendMaxPacket = CA.propMaximumPacketSize properties
         , negotiatedSendAliasMax = CA.propTopicAliasMaximum properties
         , negotiatedMaxQoS = CA.propMaximumQoS properties
         , negotiatedRetainAvailable = CA.propRetainAvailable properties
         , negotiatedWildcardAvailable = CA.propWildcardSubscriptionAvailable properties
         , negotiatedSharedAvailable = CA.propSharedSubscriptionAvailable properties
         , negotiatedSubIdAvailable = CA.propSubscriptionIdentifierAvailable properties
-        , negotiatedServerReceiveMax = serverReceiveMax
+        , negotiatedServerReceiveMax = CA.propReceiveMaximum properties
         }
-
-    serverReceiveMax = getReceiveMaximum (CA.propReceiveMaximum properties)
 
 connAckPropertyError :: ConnAckProperties -> Maybe Text
 connAckPropertyError properties

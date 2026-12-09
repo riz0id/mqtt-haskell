@@ -103,11 +103,9 @@ import Network.MQTT.Property (KeepAlive (..), SubscriptionIdentifier (..), Topic
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),
+    SharedFilter (..),
     SubscribeOptions (..),
-    Subscription (..)
-  )
-import Network.MQTT.SubscriptionFilter
-  ( SharedFilter (..),
+    Subscription (..),
     SubscriptionFilter (..),
     TopicFilter (..),
     isShared,
@@ -117,7 +115,7 @@ import Network.MQTT.SubscriptionFilter
     renderSubscriptionFilter,
     sharePrefix
   )
-import Network.MQTT.TopicName (TopicName (..), mkTopicName)
+import Network.MQTT.Topic (TopicName (..), mkTopicName)
 import Data.Text.Foreign (lengthWord8)
 
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString

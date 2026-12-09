@@ -111,8 +111,7 @@ import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
 import Network.MQTT.Property (ReceiveMaximum (..), SessionExpiryInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription (Subscription)
-import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
+import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
 
 connect :: ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
 connect options
@@ -125,8 +124,8 @@ connect options
 
 connectFrom :: ConnectOptions -> TVar Word64 -> Engine -> IO (Either (ConnectError, Maybe Engine) (Client, ConnAck))
 connectFrom options next initial = mask \restore -> do
-  client <- start `onException` closeQuietly transport
-  result <- restore (awaitConnack client) `onException` shutdown client
+  (client, connecting) <- start `onException` closeQuietly transport
+  result <- restore (awaitConnack client connecting) `onException` shutdown client
   case result of
     Left err -> do
       final <- atomically (takeFinalEngine client)
@@ -139,15 +138,19 @@ connectFrom options next initial = mask \restore -> do
     packet :: Connect
     packet = connectPacket options
 
-    start :: IO Client
+    -- The CONNECT is queued before the threads start, so it is the engine's
+    -- first input. An engine that has seen no CONNECT drops what the reader
+    -- reports, an end of stream included.
+    start :: IO (Client, STM Outcome)
     start = do
       client <- newClient options next
+      connecting <- atomically (register client (`CmdConnect` packet))
       void (asyncWithUnmask (\unmask -> unmask (engineThread (optionsConfig options) client initial)))
-      pure client
+      pure (client, connecting)
 
-    awaitConnack :: Client -> IO (Either ConnectError (Client, ConnAck))
-    awaitConnack client = do
-      outcome <- timeout (microseconds connectTimeout) (request client (`CmdConnect` packet))
+    awaitConnack :: Client -> STM Outcome -> IO (Either ConnectError (Client, ConnAck))
+    awaitConnack client connecting = do
+      outcome <- timeout (microseconds connectTimeout) (atomically connecting)
       case outcome of
         Just result -> awaitConnect client result
         Nothing -> do
@@ -409,20 +412,21 @@ call client result command = narrow <$> request client command
     narrow outcome = maybe (Left (failure outcome)) Right (result outcome)
 
 request :: Client -> (RequestId -> Command) -> IO Outcome
-request client command = do
-  registered <- atomically $ do
-    phase <- readTVar (clientPhase client)
-    case phaseReason phase of
-      Just _ -> pure Nothing
-      Nothing -> do
-        requestId <- RequestId <$> stateTVar (clientNextRequest client) (\n -> (n, n + 1))
-        result <- newEmptyTMVar
-        modifyTVar' (clientPending client) (Map.insert requestId result)
-        writeTQueue (clientEvents client) (Command (command requestId))
-        pure (Just result)
-  case registered of
-    Nothing -> pure (LocalFailure NotConnected)
-    Just result -> atomically (readTMVar result)
+request client command = atomically (register client command) >>= atomically
+
+-- | Queue a request, and return the wait for its outcome. On a closed
+-- connection nothing is queued, and the outcome is 'NotConnected'.
+register :: Client -> (RequestId -> Command) -> STM (STM Outcome)
+register client command = do
+  phase <- readTVar (clientPhase client)
+  case phaseReason phase of
+    Just _ -> pure (pure (LocalFailure NotConnected))
+    Nothing -> do
+      requestId <- RequestId <$> stateTVar (clientNextRequest client) (\n -> (n, n + 1))
+      result <- newEmptyTMVar
+      modifyTVar' (clientPending client) (Map.insert requestId result)
+      writeTQueue (clientEvents client) (Command (command requestId))
+      pure (readTMVar result)
 
 data ConnectError
   = ConnectClosed CloseReason

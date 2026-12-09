@@ -116,6 +116,18 @@ This is the first release, so these describe the API rather than changes:
   constructors are unchanged.
 - The engine's `Config` holds its ping timeout and ping lead as `TimeDelta`.
 - The writer sends the packets queued at one time in one `transportSend`.
+- The answer of an `AuthHandler` is sent with the CONNECT's Authentication
+  Method, whatever method the handler put in it, as the AUTH of
+  `reauthenticate` is (v5 [MQTT-4.12.0-5]). An answer with another method, or
+  none, no longer closes the connection.
+- A transport already at end of stream fails `connect` with `ClosedTransport`
+  at once. The end of stream could reach the engine before the CONNECT did and
+  be dropped, and the connect then waited for its timeout.
+- The engine's `Negotiated` holds its values in the types of the properties
+  they come from: the Keep Alive as a `KeepAlive`, both Maximum Packet Sizes as
+  a `PacketSize`, both Receive Maximums as a `ReceiveMaximum`, the CONNECT's
+  Session Expiry Interval as a `SessionExpiryInterval`, and the Authentication
+  Method as a `Text` that is empty when the CONNECT had none.
 
 ### Known limits
 

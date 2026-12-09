@@ -106,9 +106,13 @@ import Network.MQTT.Property
   )
 import Network.MQTT.Property qualified as Property
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription (Subscription (..))
-import Network.MQTT.SubscriptionFilter (SharedFilter (..), SubscriptionFilter (..), TopicFilter (..))
-import Network.MQTT.TopicName (TopicName (..))
+import Network.MQTT.Subscription
+  ( SharedFilter (..),
+    Subscription (..),
+    SubscriptionFilter (..),
+    TopicFilter (..)
+  )
+import Network.MQTT.Topic (TopicName (..))
 
 -- | One property per invariant, 500 random sequences each. The first five
 -- are those of plan §6 Phase 4; the sixth is the error-handling rule of plan
@@ -1068,7 +1072,7 @@ keepAliveGap model trace =
     now :: Word64
     now = unMonoTime (traceTime trace)
     keepAlive :: Word64
-    keepAlive = fromIntegral (negotiatedKeepAlive (engineNegotiated engine))
+    keepAlive = fromIntegral (Property.getKeepAlive (negotiatedKeepAlive (engineNegotiated engine)))
 
     -- Each packet the step sends restarts the gap at the step's time. A
     -- packet received, CONNACK included, does not.
