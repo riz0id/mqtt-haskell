@@ -20,6 +20,7 @@ import Data.Sequence qualified as Seq
 import Data.Text (Text)
 
 import Network.MQTT.Codec (DecodeError (..), ErrorClass (..))
+import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
@@ -28,7 +29,6 @@ import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..), DisconnectProperties (..))
 import Network.MQTT.Property (SessionExpiryInterval (..))
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.ReasonCode
   ( ReasonCode,
     clientDisconnectReason,

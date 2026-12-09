@@ -20,6 +20,7 @@ import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8')
 
 
+import Network.MQTT.Core (PacketId, ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine.Close (closeProtocolError, protocolError)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Output (Output (..))
@@ -28,9 +29,6 @@ import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
-import Network.MQTT.PacketId (PacketId)
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.Property (TopicAlias (..))
 import Network.MQTT.ReasonCode
   ( ReasonCode,

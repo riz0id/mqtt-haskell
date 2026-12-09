@@ -13,8 +13,8 @@ import Data.Word (Word8)
 import Test.Tasty (TestTree, testGroup)
 
 import Codec.Gen
-import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec
+import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Packet
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
@@ -37,8 +37,6 @@ import Network.MQTT.Property
     SessionExpiryInterval (..),
     integralToSubscriptionIdentifier,
   )
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
 import Network.MQTT.SubscriptionFilter

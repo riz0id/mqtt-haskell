@@ -31,6 +31,12 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16)
 
+import Network.MQTT.Core
+  ( PacketId (..),
+    ProtocolVersion (..),
+    QoS (..),
+    integralToPacketId
+  )
 import Network.MQTT.Engine.Close (protocolError)
 import Network.MQTT.Engine.Expiry (ageMessage, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.MonoTime (MonoTime)
@@ -44,10 +50,7 @@ import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
 import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..), UnsubscribeProperties)
-import Network.MQTT.PacketId (PacketId (..), integralToPacketId)
 import Network.MQTT.Property (TopicAlias (..))
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode, getReasonCode)
 import Network.MQTT.Subscription (Subscription (..))
 import Network.MQTT.SubscriptionFilter (SharedFilter (..), SubscriptionFilter (..), TopicFilter (..))

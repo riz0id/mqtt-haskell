@@ -32,7 +32,6 @@ import Test.QuickCheck
 import Test.Tasty (TestTree)
 import Test.Tasty.QuickCheck (testProperty)
 
-import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec.Property
   ( ackFromEntries,
     authFromEntries,
@@ -43,6 +42,12 @@ import Network.MQTT.Codec.Property
     subscribeFromEntries,
     unsubscribeFromEntries,
     willFromEntries,
+  )
+import Network.MQTT.Core
+  ( ClientId (..),
+    PacketId (..),
+    ProtocolVersion (..),
+    QoS (..)
   )
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet
@@ -62,7 +67,6 @@ import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..), UnsubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe qualified as Unsubscribe
-import Network.MQTT.PacketId (PacketId (..))
 import Network.MQTT.Property
   ( KeepAlive (..),
     MessageExpiryInterval (..),
@@ -72,8 +76,6 @@ import Network.MQTT.Property
     TopicAlias (..),
     integralToSubscriptionIdentifier,
   )
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
 import Network.MQTT.SubscriptionFilter

@@ -10,9 +10,8 @@ import Hedgehog qualified
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hedgehog (testProperty)
 
-import Network.MQTT.ClientId (ClientId (..), emptyClientId, mkClientId)
+import Network.MQTT.Core (ClientId (..), PacketId, emptyClientId, mkClientId)
 import Network.MQTT.Packet.ConnAck (ConnectReturnCode (..))
-import Network.MQTT.PacketId (PacketId)
 import Network.MQTT.Property
   ( MessageExpiryInterval (..),
     PacketSize,

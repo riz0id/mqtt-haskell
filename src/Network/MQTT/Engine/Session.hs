@@ -17,15 +17,13 @@ import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
 import Data.Word (Word32)
 
-import Network.MQTT.ClientId (ClientId)
+import Network.MQTT.Core (ClientId, PacketId, ProtocolVersion)
 import Network.MQTT.Engine.Expiry (ageMessage, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.MonoTime (MonoTime)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.State
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
-import Network.MQTT.PacketId (PacketId)
-import Network.MQTT.ProtocolVersion (ProtocolVersion)
 import Data.Default (Default(..))
 
 endSession :: Engine -> Engine

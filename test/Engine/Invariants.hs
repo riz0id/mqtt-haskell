@@ -71,6 +71,7 @@ import Engine.Scenario
     noDisconnectProperties,
     testConfig
   )
+import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine (Engine (..), FlightTotals, InFlight (..), Negotiated (..), flightTotals)
 import Network.MQTT.Engine qualified as Engine (Stage (..))
 import Network.MQTT.Engine.Config (Config (..))
@@ -96,7 +97,6 @@ import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.PacketId (PacketId (..))
 import Network.MQTT.Property
   ( MessageExpiryInterval (..),
     SessionExpiryInterval (..),
@@ -104,8 +104,6 @@ import Network.MQTT.Property
     packetSizeToWord32
   )
 import Network.MQTT.Property qualified as Property
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..), reasonProtocolError)
 import Network.MQTT.Subscription (Subscription (..))
 import Network.MQTT.SubscriptionFilter (SharedFilter (..), SubscriptionFilter (..), TopicFilter (..))

@@ -28,7 +28,6 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Data.Word (Word16, Word8)
 
-import Network.MQTT.ClientId (ClientId (..), mkClientId)
 import Network.MQTT.Codec.Error
   ( DecodeError (..),
     DecodeResult (..),
@@ -77,6 +76,14 @@ import Network.MQTT.Codec.Property
     willFields,
     willFromEntries
   )
+import Network.MQTT.Core
+  ( ClientId (..),
+    PacketId (..),
+    ProtocolVersion (..),
+    QoS (..),
+    mkClientId,
+    word16ToPacketId
+  )
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..), SubAck, UnsubAck)
@@ -90,10 +97,7 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.PacketId (PacketId (..), word16ToPacketId)
 import Network.MQTT.Property (KeepAlive (..), SubscriptionIdentifier (..), TopicAlias (..))
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),

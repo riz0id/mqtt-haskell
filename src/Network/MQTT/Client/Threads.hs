@@ -13,7 +13,7 @@ module Network.MQTT.Client.Threads
 where
 
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.Async (Async, waitCatchSTM, withAsync)
+import Control.Concurrent.Async (Async, waitCatch, waitCatchSTM, withAsync)
 import Control.Concurrent.STM
   ( STM,
     atomically,
@@ -40,7 +40,7 @@ import Control.Exception
     fromException,
     try
   )
-import Control.Exception.Safe (catchAny, tryAny, withException)
+import Control.Exception.Safe (tryAny, withException)
 import Control.Monad (forM_, forever, void, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -76,6 +76,7 @@ import Network.MQTT.Client.Internal
 import Network.MQTT.Client.Session (persistSession)
 import Network.MQTT.Client.Transport (closeQuietly)
 import Network.MQTT.Codec (DecodeResult (..), decodePacket, encodedLength, encodePacket, frameSize)
+import Network.MQTT.Core (QoS (..))
 import Network.MQTT.Engine (Engine (..), forgetInbound, step)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Input (..))
@@ -86,7 +87,6 @@ import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Auth (Auth)
-import Network.MQTT.QoS (QoS (..))
 
 --------------------------------------------------------------------------------
 
@@ -175,7 +175,7 @@ engineLoop config client = go
         Complete requestId outcome -> do
           atomically
             if sending
-              then writeTQueue (clientOutbox client) (WriteDone (\written -> when written (complete client requestId outcome)))
+              then writeTQueue (clientOutbox client) (WriteDone (complete client requestId outcome))
               else complete client requestId outcome
           perform sending rest
         AuthChallenge auth -> do
@@ -188,34 +188,21 @@ engineLoop config client = go
           _ <- perform sending rest
           pure (Just reason)
 
--- | Write the queued packets, in order. After a failed write nothing more is
--- written.
+-- | Write the queued packets, in order. A write that fails ends the thread
+-- with its exception, so nothing more is written.
 writerThread :: Client -> IO ()
-writerThread client = go True
-  where
-    go :: Bool -> IO ()
-    go healthy = do
-      write <- atomically (readTQueue (clientOutbox client))
-      case write of
-        WritePacket packet
-          | healthy -> do
-              sent <- sendPacket client packet
-              case sent of
-                Right () -> go True
-                Left err -> do
-                  atomically (unGetTQueue (clientEvents client) (TransportFailed err))
-                  go False
-          | otherwise -> go False
-        WriteDone done -> do
-          atomically (done healthy)
-          go healthy
+writerThread client = forever do
+  write <- atomically (readTQueue (clientOutbox client))
+  case write of
+    WritePacket packet -> sendPacket client packet
+    WriteDone done -> atomically done
 
--- | Wait for the writer to deal with everything queued or to end, for at
--- most the ping timeout.
+-- | Wait for the writer to write everything queued or to end, for at most
+-- the ping timeout.
 flushWrites :: Config -> Client -> Async () -> IO ()
 flushWrites config client writer = do
   flushed <- newEmptyTMVarIO
-  atomically (writeTQueue (clientOutbox client) (WriteDone (\_ -> putTMVar flushed ())))
+  atomically (writeTQueue (clientOutbox client) (WriteDone (putTMVar flushed ())))
   void . timeout (microseconds (configPingTimeout config)) . atomically $
     readTMVar flushed `orElse` void (waitCatchSTM writer)
 
@@ -232,26 +219,29 @@ flushable ClosedPingTimeout = False
 flushable ClosedConnectSilence = False
 flushable ClosedTransport {} = False
 
--- | Answer the server's challenges with the handler, one at a time.
+-- | Answer the server's challenges with the handler, one at a time. Each call
+-- runs in a thread of its own, so that any exception it throws, asynchronous
+-- ones included, is a failed answer.
 authThread :: Client -> AuthHandler -> IO ()
 authThread client handler = forever do
   auth <- atomically (readTQueue (clientChallenges client))
-  input <- (AuthAnswer <$> answer auth) `catchAny` (pure . AuthFailed . Text.pack . displayException)
-  atomically (post client input)
+  answered <- withAsync (answer auth) waitCatch
+  atomically (post client (either failure AuthAnswer answered))
   where
+    failure :: SomeException -> Input
+    failure = AuthFailed . Text.pack . displayException
+
     answer :: Auth -> IO Auth
     answer auth = do
       reply <- handler auth
       _ <- evaluate (encodedLength (clientVersion client) (AuthPacket reply))
       pure reply
 
-sendPacket :: Client -> Packet -> IO (Either IOError ())
+sendPacket :: Client -> Packet -> IO ()
 sendPacket client packet =
   case encodePacket (clientVersion client) packet of
-    Left err -> pure (Left (userError ("Network.MQTT.Client: cannot encode packet: " ++ show err)))
-    Right bytes ->
-      first (\err -> fromMaybe (userError (displayException err)) (fromException err))
-        <$> tryAny (transportSend (clientTransport client) bytes)
+    Left err -> ioError (userError ("Network.MQTT.Client: cannot encode packet: " ++ show err))
+    Right bytes -> transportSend (clientTransport client) bytes
 
 complete :: Client -> RequestId -> Outcome -> STM ()
 complete client requestId outcome = do

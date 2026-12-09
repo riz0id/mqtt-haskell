@@ -12,8 +12,8 @@ import qualified Data.Text as Text
 import Test.Tasty (TestTree, testGroup)
 
 import Codec.Gen
-import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec
+import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet
 import Network.MQTT.Packet.Ack (SomeAck (..))
@@ -27,8 +27,6 @@ import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..))
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (RetainHandling (..), SubscribeOptions (..), Subscription (..))
 import Network.MQTT.SubscriptionFilter

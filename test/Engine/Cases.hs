@@ -32,8 +32,13 @@ import Engine.Scenario
     noUnsubscribeProperties,
     testConfig
   )
-import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeError (..), EncodeError (..), ErrorClass (..), encodePacket)
+import Network.MQTT.Core
+  ( ClientId (..),
+    PacketId (..),
+    ProtocolVersion (..),
+    QoS (..)
+  )
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), PublishWait (..), SavedFlow (..), SessionState (..), Stage (..), defaultEngine, quotaLeft, savedFlows, step)
 import Network.MQTT.Session (Snapshot (..), loadSession, restoreSession, snapshotFlowCount, snapshotSession)
@@ -58,7 +63,6 @@ import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as S
-import Network.MQTT.PacketId (PacketId (..))
 import Network.MQTT.Property
   ( KeepAlive (..),
     MessageExpiryInterval (..),
@@ -69,8 +73,6 @@ import Network.MQTT.Property
     TopicAlias (..),
     integralToSubscriptionIdentifier
   )
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode
   ( ReasonCode (..),
     reasonMalformedPacket,

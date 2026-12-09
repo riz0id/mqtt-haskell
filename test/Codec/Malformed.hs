@@ -13,9 +13,9 @@ import Test.Tasty (TestTree, testGroup)
 
 import Codec.Gen (bytes, eq, str)
 import Network.MQTT.Codec
+import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Publish (Publish (..))
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 
 failsWith :: String -> ProtocolVersion -> ErrorClass -> [Word8] -> TestTree
 failsWith name v cls bs = eq name (classOf (decodePacket v (bytes bs))) (Just cls)

@@ -60,12 +60,12 @@ library
     Network.MQTT.Client.Session
     Network.MQTT.Client.Threads
     Network.MQTT.Client.Transport
-    Network.MQTT.ClientId
     Network.MQTT.Codec
     Network.MQTT.Codec.Error
     Network.MQTT.Codec.Packet
     Network.MQTT.Codec.Primitive
     Network.MQTT.Codec.Property
+    Network.MQTT.Core
     Network.MQTT.Engine
     Network.MQTT.Engine.Auth
     Network.MQTT.Engine.Close
@@ -92,10 +92,7 @@ library
     Network.MQTT.Packet.Publish
     Network.MQTT.Packet.Subscribe
     Network.MQTT.Packet.Unsubscribe
-    Network.MQTT.PacketId
     Network.MQTT.Property
-    Network.MQTT.ProtocolVersion
-    Network.MQTT.QoS
     Network.MQTT.ReasonCode
     Network.MQTT.Session
     Network.MQTT.Subscription

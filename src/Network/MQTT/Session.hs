@@ -34,8 +34,14 @@ import Data.Text.Encoding qualified as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word16, Word32, Word64, Word8)
 
-import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeResult (..), decodePacket, encodePacket)
+import Network.MQTT.Core
+  ( ClientId (..),
+    PacketId (..),
+    ProtocolVersion (..),
+    QoS (..),
+    word16ToPacketId
+  )
 import Network.MQTT.Engine (Engine (..), PublishWait (..), SavedFlow (..), SessionState (..), restoredEngine, savedFlows, sessionOutlives)
 import Network.MQTT.Engine.Expiry (ageMessage, expiryInterval)
 import Network.MQTT.Engine.MonoTime (MonoTime)
@@ -43,10 +49,7 @@ import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
-import Network.MQTT.PacketId (PacketId (..), word16ToPacketId)
 import Network.MQTT.Property (TopicAlias (..))
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 
 data SessionStore = SessionStore
   { sessionLoad :: ClientId -> IO (Maybe ByteString)

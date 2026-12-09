@@ -44,7 +44,6 @@ import Data.Text (Text)
 import Data.Word (Word32, Word64, Word8)
 import Test.QuickCheck
 
-import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeError (..), ErrorClass (..))
 import Network.MQTT.Codec.Property
   ( ackFromEntries,
@@ -56,6 +55,12 @@ import Network.MQTT.Codec.Property
     subscribeFromEntries,
     unsubscribeFromEntries,
     willFromEntries
+  )
+import Network.MQTT.Core
+  ( ClientId (..),
+    PacketId (..),
+    ProtocolVersion (..),
+    QoS (..)
   )
 import Network.MQTT.Engine
   ( AuthExchange (..),
@@ -91,7 +96,6 @@ import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
-import Network.MQTT.PacketId (PacketId (..))
 import Network.MQTT.Property
   ( KeepAlive (..),
     MessageExpiryInterval (..),
@@ -101,8 +105,6 @@ import Network.MQTT.Property
     TopicAlias (..),
     integralToSubscriptionIdentifier
   )
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),

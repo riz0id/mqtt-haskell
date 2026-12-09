@@ -12,12 +12,11 @@ import Data.Text (Text)
 import Data.Time.Clock (DiffTime)
 import Data.Word (Word32)
 
-import Network.MQTT.ClientId (ClientId)
+import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (ConnectProperties, WillProperties)
 import Network.MQTT.Property (KeepAlive, ReceiveMaximum)
-import Network.MQTT.ProtocolVersion (ProtocolVersion)
 import Network.MQTT.Session (SessionStore (..))
 
 data SessionPolicy

@@ -9,8 +9,8 @@ where
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 
+import Network.MQTT.Core (PacketId)
 import Network.MQTT.Message (Message)
-import Network.MQTT.PacketId (PacketId)
 import Network.MQTT.Property (MessageExpiryInterval, SubscriptionIdentifier, TopicAlias)
 
 -- Publish ---------------------------------------------------------------------

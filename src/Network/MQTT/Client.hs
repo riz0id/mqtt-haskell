@@ -59,7 +59,6 @@ import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Timeout (timeout)
 
-import Network.MQTT.ClientId (nullClientId)
 import Network.MQTT.Client.ConnectOptions
   ( ConnectOptions (..),
     SessionPolicy (..),
@@ -89,6 +88,7 @@ import Network.MQTT.Client.Session (resumedOptions, sameSession, startingEngine)
 import Network.MQTT.Client.Threads (engineThread, microseconds, shutdown, tickInterval)
 import Network.MQTT.Client.Transport (closeQuietly, tcpTransport)
 import Network.MQTT.Codec (encodedLength)
+import Network.MQTT.Core (ProtocolVersion (..), nullClientId)
 import Network.MQTT.Engine (Engine)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
@@ -110,7 +110,6 @@ import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
 import Network.MQTT.Property (ReceiveMaximum (..), SessionExpiryInterval (..))
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.ReasonCode (ReasonCode, reasonNormalDisconnection)
 import Network.MQTT.Subscription (Subscription)
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)

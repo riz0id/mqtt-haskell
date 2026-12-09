@@ -42,6 +42,7 @@ import Data.Sequence qualified as Seq
 import Data.Word (Word64)
 
 import Network.MQTT.Client.ConnectOptions (AuthHandler, ConnectOptions (..), Transport)
+import Network.MQTT.Core (PacketId, ProtocolVersion (..))
 import Network.MQTT.Engine (Engine)
 import Network.MQTT.Engine.Input (Input)
 import Network.MQTT.Engine.Outcome (Outcome)
@@ -52,9 +53,7 @@ import Network.MQTT.Packet (Packet)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (ConnectProperties (..))
 import Network.MQTT.Packet.Publish (PublishProperties)
-import Network.MQTT.PacketId (PacketId)
 import Network.MQTT.Property (ReceiveMaximum (..), packetSizeToWord32)
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.Session (SessionStore)
 
 -- Client ----------------------------------------------------------------------
@@ -211,6 +210,6 @@ clientInboxSize = inboxLength . clientInbox
 -- | What the writer thread does next, in order.
 data Write
   = WritePacket Packet
-  | WriteDone (Bool -> STM ())
-    -- ^ run once everything queued before it has been dealt with: with True
-    -- when all of it was written, with False when a write failed
+  | WriteDone (STM ())
+    -- ^ run once everything queued before it has been written; never run
+    -- after a write has failed

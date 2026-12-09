@@ -9,7 +9,7 @@ import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 
-import Network.MQTT.PacketId (PacketId (..))
+import Network.MQTT.Core (PacketId (..))
 import Network.MQTT.Property (MessageExpiryInterval (..), PacketSize (..))
 
 --------------------------------------------------------------------------------

@@ -74,8 +74,13 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word64)
 
-import Network.MQTT.ClientId (ClientId)
 import Network.MQTT.Codec (encodedLength)
+import Network.MQTT.Core
+  ( ClientId,
+    PacketId (..),
+    ProtocolVersion (..),
+    QoS (..)
+  )
 import Network.MQTT.Engine.Config (Config)
 import Network.MQTT.Engine.MonoTime (MonoTime)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome)
@@ -88,9 +93,6 @@ import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
-import Network.MQTT.PacketId (PacketId (..))
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode, reasonSuccess)
 import Network.MQTT.Subscription (Subscription)
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)

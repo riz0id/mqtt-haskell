@@ -11,7 +11,7 @@ import Test.Tasty.QuickCheck (testProperty)
 
 import Codec.Gen (Versioned (..), genPacket)
 import Network.MQTT.Codec
-import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
+import Network.MQTT.Core (ProtocolVersion (..))
 
 roundTrip :: ProtocolVersion -> Property
 roundTrip v = forAll (genPacket v) \p -> case encodePacket v p of

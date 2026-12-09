@@ -14,7 +14,7 @@ import Data.Coerce (coerce)
 import Data.Default (Default (..))
 import Data.String (IsString (..))
 
-import Network.MQTT.QoS (QoS)
+import Network.MQTT.Core (QoS)
 import Network.MQTT.TopicName (TopicName)
 
 -- Payload ---------------------------------------------------------------------

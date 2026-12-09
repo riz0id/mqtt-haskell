@@ -66,6 +66,7 @@ import Network.MQTT.Codec.Primitive
     parseWord32,
     parseWord8
   )
+import Network.MQTT.Core (QoS (..))
 import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth qualified as Auth
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
@@ -84,7 +85,6 @@ import Network.MQTT.Property
     TopicAlias (..),
     integralToSubscriptionIdentifier
   )
-import Network.MQTT.QoS (QoS (..))
 
 data PropertyContext
   = ForConnect

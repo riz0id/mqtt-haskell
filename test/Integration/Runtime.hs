@@ -12,7 +12,7 @@ where
 import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan)
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.MVar (MVar, isEmptyMVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, tryPutMVar)
-import Control.Exception (AsyncException (..), IOException, onException, throw, throwIO, try)
+import Control.Exception (AsyncException (..), Exception, IOException, onException, throw, throwIO, try)
 import Control.Monad (forM, unless, void)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
@@ -37,6 +37,7 @@ import Network.MQTT.Codec.Property
     disconnectFromEntries,
     publishFromEntries
   )
+import Network.MQTT.Core (PacketId (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..))
 import Network.MQTT.Packet.Auth qualified as A
@@ -46,7 +47,6 @@ import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Disconnect qualified as D
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.Packet.Publish qualified as P
-import Network.MQTT.PacketId (PacketId (..))
 
 -- Empty properties ------------------------------------------------------------
 
@@ -165,13 +165,15 @@ tests =
     , testProperty "5.0: an inbound unknown alias with an empty topic: DISCONNECT 0x82 (v5 §3.3.4)" inboundAliasUnknown
     , testProperty "5.0: DISCONNECT 0x8E, Session taken over: closeReason is ClosedByServer, nothing sent back ([MQTT-3.14.4-1])" sessionTakenOver
     , testProperty "5.0: AUTH before CONNACK runs the handler and sends its answer (v5 §4.12)" authExchange
-    , testProperty "5.0: a handler that throws before CONNACK fails connect, nothing more sent ([MQTT-4.12.0-4])" authHandlerThrows
+    , testProperty "5.0: a handler that throws before CONNACK fails connect, nothing more sent ([MQTT-4.12.0-4])" (authHandlerThrows (userError "no credentials"))
+    , testProperty "5.0: a handler that throws an asynchronous exception before CONNACK fails connect the same way" (authHandlerThrows ThreadKilled)
     , testProperty "5.0: a challenge with no handler fails connect instead of hanging" authNoHandler
     , testProperty "5.0: a handler still running when the connection closes is killed" authHandlerKilled
     , testProperty "5.0: optionsAuth without a method fails with AuthMethodMissing, nothing sent ([MQTT-4.12.0-6])" authWithoutMethod
     , testProperty "a CleanSession connect refused locally keeps the stored session" refusedCleanKeepsStore
     , testProperty "5.0: reauthenticate round trip: AUTH 0x19, 0x18, 0x18, 0x00 ([MQTT-4.12.1-1])" reauthRoundTrip
-    , testProperty "5.0: a handler that throws during re-authentication: DISCONNECT 0x80, ClosedAuthFailed ([MQTT-4.12.1-2])" reauthHandlerThrows
+    , testProperty "5.0: a handler that throws during re-authentication: DISCONNECT 0x80, ClosedAuthFailed ([MQTT-4.12.1-2])" (reauthHandlerThrows (userError "expired"))
+    , testProperty "5.0: a handler that throws an asynchronous exception during re-authentication closes the same way" (reauthHandlerThrows ThreadKilled)
     , testProperty "Keep Alive 1: an application that does not call receive is not closed for a PINGRESP it could not read" pausedReceiveStaysOpen
     , testProperty "Keep Alive 1: a peer that stops reading is closed by the ping timeout, and the blocked publish fails" blockedWriteClosed
     , testProperty "Keep Alive 0: disconnect returns while a write is blocked" blockedWriteDisconnect
@@ -873,12 +875,13 @@ authExchange =
 
 -- | A handler that throws: the connection closes with 'ClosedAuthFailed',
 -- which 'connect' reports as 'ConnectAuthFailed'. Only the
--- CONNECT was sent, and the transport is closed.
-authHandlerThrows :: Property
-authHandlerThrows =
+-- CONNECT was sent, and the transport is closed. An asynchronous exception
+-- counts like any other.
+authHandlerThrows :: Exception e => e -> Property
+authHandlerThrows err =
   once $ ioProperty $ do
     (transport, fake) <- fakeTransport MQTT50 (authServer True)
-    result <- guarded (authOptions transport (Just (const (throwIO (userError "no credentials")))))
+    result <- guarded (authOptions transport (Just (const (throwIO err))))
     failed <- expectFailure "connect" isAuthFailed fake result
     sent <- sentPackets MQTT50 fake
     pure (failed .&&. counterexample ("sent: " ++ show sent) (length sent == 1))
@@ -974,11 +977,11 @@ reauthRoundTrip =
 -- | The handler throws during a re-authentication: the client sends
 -- DISCONNECT 0x80 and closes with 'ClosedAuthFailed'; the request fails with
 -- 'NotConnected' ([MQTT-4.12.1-2]).
-reauthHandlerThrows :: Property
-reauthHandlerThrows =
+reauthHandlerThrows :: Exception e => e -> Property
+reauthHandlerThrows err =
   once $ ioProperty $ do
     (outcome, fake) <-
-      withAuthClient (const (throwIO (userError "expired"))) \client -> do
+      withAuthClient (const (throwIO err)) \client -> do
         result <- timeout 5000000 (reauthenticate client (authM 0x19 "first"))
         -- 'disconnect' on a closed client waits until it is fully closed.
         disconnect client

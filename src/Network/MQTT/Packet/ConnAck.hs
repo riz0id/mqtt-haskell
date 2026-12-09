@@ -29,8 +29,8 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word8, Word16)
 
+import Network.MQTT.Core (QoS (..))
 import Network.MQTT.Property (PacketSize (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive)
-import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- ConnAck ---------------------------------------------------------------------

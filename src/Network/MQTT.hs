@@ -1,14 +1,12 @@
 module Network.MQTT
   ( module Network.MQTT.Client,
     module Network.MQTT.Client.ConnectOptions,
-    module Network.MQTT.ClientId,
     module Network.MQTT.Codec.Error,
+    module Network.MQTT.Core,
     module Network.MQTT.Engine.Outcome,
     module Network.MQTT.Engine.Output,
     module Network.MQTT.Message,
     module Network.MQTT.Property,
-    module Network.MQTT.ProtocolVersion,
-    module Network.MQTT.QoS,
     module Network.MQTT.ReasonCode,
     module Network.MQTT.Session,
     module Network.MQTT.Subscription,
@@ -35,8 +33,17 @@ where
 
 import Network.MQTT.Client
 import Network.MQTT.Client.ConnectOptions
-import Network.MQTT.ClientId
 import Network.MQTT.Codec.Error hiding (malformed, protocolError)
+import Network.MQTT.Core
+  ( ClientId (..),
+    ProtocolVersion (..),
+    QoS (..),
+    defaultProtocolVersion,
+    emptyClientId,
+    lengthClientId,
+    mkClientId,
+    nullClientId
+  )
 import Network.MQTT.Engine.Outcome
 import Network.MQTT.Engine.Output
 import Network.MQTT.Message
@@ -54,8 +61,6 @@ import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
 import Network.MQTT.Property
-import Network.MQTT.ProtocolVersion
-import Network.MQTT.QoS
 import Network.MQTT.ReasonCode
 import Network.MQTT.Session
 import Network.MQTT.Subscription

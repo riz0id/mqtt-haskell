@@ -17,10 +17,9 @@ import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Word (Word16, Word32)
 
-import Network.MQTT.ClientId (ClientId)
+import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval)
-import Network.MQTT.ProtocolVersion (ProtocolVersion)
 
 -- Connect ---------------------------------------------------------------------
 
