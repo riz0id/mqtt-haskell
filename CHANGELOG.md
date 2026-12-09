@@ -26,7 +26,8 @@ First release, 0.1.0.0.
 - `disconnectWith` sends a DISCONNECT with a reason code and properties, such
   as 0x04, Disconnect with Will Message, or a Session Expiry Interval.
 - `clientDisconnectReason` checks a DISCONNECT reason code against the codes a
-  client may send (v5 Table 3-10). A DISCONNECT with another code fails with
+  client may send (v5 Table 3-10, and 0x9B, which v5 §3.3.4 has a client
+  use). A DISCONNECT with another code fails with
   `InvalidDisconnectReason`, nothing is sent, and the connection stays open.
   After a CONNECT with a Session Expiry Interval of 0, a DISCONNECT that sets
   a non-zero one fails with `SessionExpiryNotAllowed` the same way (v5

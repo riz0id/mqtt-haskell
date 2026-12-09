@@ -78,6 +78,7 @@ import Network.MQTT.Client.Internal
     clientTransport,
     clientVersion,
     deliveryCapacity,
+    forcePacket,
     newInbox,
     phaseEnded,
     phaseReason,
@@ -89,10 +90,11 @@ import Network.MQTT.Client.Session (resumedOptions, sameSession, startingEngine)
 import Network.MQTT.Client.Threads (engineThread, microseconds, shutdown, tickInterval)
 import Network.MQTT.Client.Transport (closeQuietly, tcpTransport)
 import Network.MQTT.Codec (encodedLength)
-import Network.MQTT.Core (ProtocolVersion (..), nullClientId)
+import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), nullClientId)
 import Network.MQTT.Engine (Engine)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
+import Network.MQTT.Engine.Outbound (draftPublish, subscribePacket, unsubscribePacket)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
@@ -197,25 +199,20 @@ timeoutDelta (Just t)
     largest = toInteger (maxBound :: Word64)
 timeoutDelta _ = defaultTimeout
 
+-- | The result of a connect, from the outcome of its CONNECT. An accepted
+-- connection gives its handle even if it has closed since: what it received
+-- is taken with 'receive', which then reports the close.
 awaitConnect :: Client -> Outcome -> IO (Either ConnectError (Client, ConnAck))
 awaitConnect client outcome =
   case outcome of
-    ConnectResult connAck -> do
-      closed <- closeReason client
-      case closed of
-        Nothing -> pure (Right (client, connAck))
-        Just reason -> failed reason
+    ConnectResult connAck -> pure (Right (client, connAck))
     LocalFailure NotConnected -> do
       reason <- atomically (awaitClosed client)
-      failed reason
+      atomically (awaitFinished client)
+      pure (Left (connectError reason))
     _ -> do
       shutdown client
       pure (Left (ConnectLocalFailure (failure outcome)))
-  where
-    failed :: CloseReason -> IO (Either ConnectError (Client, ConnAck))
-    failed reason = do
-      atomically (awaitFinished client)
-      pure (Left (connectError reason))
 
 -- | A close for silence is a timeout, like the one 'optionsConnectTimeout'
 -- sets.
@@ -411,8 +408,24 @@ call client result command = narrow <$> request client command
   where
     narrow outcome = maybe (Left (failure outcome)) Right (result outcome)
 
+-- | Make a request and wait for its outcome. What the request sends is
+-- evaluated here first, so an exception in a value the caller gave is thrown
+-- to the caller and not in the engine thread. The 'RequestId' is a
+-- placeholder.
 request :: Client -> (RequestId -> Command) -> IO Outcome
-request client command = atomically (register client command) >>= atomically
+request client command = do
+  forcePacket client (commandPacket (command (RequestId 0)))
+  atomically (register client command) >>= atomically
+
+-- | The packet a command asks the engine to send. A packet identifier is a
+-- placeholder: the engine chooses it.
+commandPacket :: Command -> Packet
+commandPacket (CmdConnect _ packet) = ConnectPacket packet
+commandPacket (CmdPublish _ message) = draftPublish message
+commandPacket (CmdSubscribe _ subscriptions properties) = subscribePacket subscriptions properties (PacketId 1)
+commandPacket (CmdUnsubscribe _ filters properties) = unsubscribePacket filters properties (PacketId 1)
+commandPacket (CmdDisconnect _ packet) = DisconnectPacket packet
+commandPacket (CmdReauthenticate _ auth) = AuthPacket auth
 
 -- | Queue a request, and return the wait for its outcome. On a closed
 -- connection nothing is queued, and the outcome is 'NotConnected'.

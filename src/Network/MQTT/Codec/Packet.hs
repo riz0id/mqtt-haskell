@@ -366,8 +366,8 @@ putBinary field b =
   maybe (throwError (BinaryTooLong field (ByteString.length b))) pure (encodeBinary b)
 
 putPacketId :: MonadError EncodeError m => PacketId -> m ByteString
-putPacketId (PacketId n) =
-  maybe (throwError PacketIdZero) (pure . encodeWord16 . getPacketId) (word16ToPacketId n)
+putPacketId (PacketId 0) = throwError PacketIdZero
+putPacketId (PacketId n) = pure (encodeWord16 n)
 
 putTopicName :: MonadError EncodeError m => Text -> TopicName -> m ByteString
 putTopicName field (TopicName t) = do
@@ -429,7 +429,7 @@ frameSize bs = do
 fixedHeader :: ProtocolVersion -> Parser (Word8, Int)
 fixedHeader v = do
   b0 <- parseWord8
-  either throwE pure (checkFlags v b0)
+  liftEither (checkFlags v b0)
   n <- parseVarInt
   pure (b0, n)
 
@@ -489,14 +489,14 @@ decodeConnect v = do
     failWith (malformed "Password Flag set without User Name Flag")
   keepAlive <- readWord16
   props <- readProperties v ForConnect
-  connectProps <- builds (connectFromEntries props)
+  connectProps <- liftEither (connectFromEntries props)
   cidText <- readString "Client Identifier"
-  cid <- either (const (failWith (malformed "invalid Client Identifier"))) pure (mkClientId cidText)
+  cid <- liftEither (first (const (malformed "invalid Client Identifier")) (mkClientId cidText))
   will <-
     if willFlag
       then do
         wprops <- readProperties v ForWill
-        willProps <- builds (willFromEntries wprops)
+        willProps <- liftEither (willFromEntries wprops)
         topic <- readTopicName "Will Topic"
         payload <- readBinary "Will Payload"
         pure
@@ -530,7 +530,7 @@ decodeConnAck v = do
   when (flags .&. 0xFE /= 0) (failWith (malformed "CONNACK reserved flags are set"))
   code <- readByte
   props <- readProperties v ForConnack
-  connAckProps <- builds (connAckFromEntries props)
+  connAckProps <- liftEither (connAckFromEntries props)
   pure
     ConnAck
       { connAckSessionPresent = testBit flags 0,
@@ -548,7 +548,7 @@ decodePublish v b0 = do
   topicText <- readString "Topic Name"
   pid <- if qos == AtMostOnce then pure Nothing else Just <$> readPacketId
   props <- readProperties v ForPublish
-  publishProps <- builds (publishFromEntries props)
+  publishProps <- liftEither (publishFromEntries props)
   topic <- publishTopic topicText publishProps
   payload <- readRest
   pure
@@ -578,14 +578,14 @@ decodeAck v = do
   (reason, props) <- case v of
     MQTT311 -> pure (ReasonCode 0, [])
     MQTT50 -> reasonAndProperties ForAck
-  ackProps <- builds (ackFromEntries props)
+  ackProps <- liftEither (ackFromEntries props)
   pure SomeAck {ackPacketId = pid, ackReason = reason, ackProperties = ackProps}
 
 decodeSubscribe :: ProtocolVersion -> Parser Subscribe
 decodeSubscribe v = do
   pid <- readPacketId
   props <- readProperties v ForSubscribe
-  subProps <- builds (subscribeFromEntries props)
+  subProps <- liftEither (subscribeFromEntries props)
   subs <- readNonEmpty "SUBSCRIBE" $ do
     filt <- readSubscriptionFilter v
     opts <- readByte >>= subscribeOptions
@@ -618,7 +618,7 @@ decodeSubAck :: ProtocolVersion -> Parser SubAck
 decodeSubAck v = do
   pid <- readPacketId
   props <- readProperties v ForAck
-  ackProps <- builds (ackFromEntries props)
+  ackProps <- liftEither (ackFromEntries props)
   reasons <- readNonEmpty "SUBACK" (ReasonCode <$> readByte)
   pure
     SomeAck
@@ -631,7 +631,7 @@ decodeUnsubscribe :: ProtocolVersion -> Parser Unsubscribe
 decodeUnsubscribe v = do
   pid <- readPacketId
   props <- readProperties v ForUnsubscribe
-  unsubProps <- builds (unsubscribeFromEntries props)
+  unsubProps <- liftEither (unsubscribeFromEntries props)
   filters <- readNonEmpty "UNSUBSCRIBE" (readSubscriptionFilter v)
   pure
     Unsubscribe
@@ -644,7 +644,7 @@ decodeUnsubAck :: ProtocolVersion -> Parser UnsubAck
 decodeUnsubAck v = do
   pid <- readPacketId
   props <- readProperties v ForAck
-  ackProps <- builds (ackFromEntries props)
+  ackProps <- liftEither (ackFromEntries props)
   reasons <- case v of
     MQTT311 -> (ReasonCode 0 :| []) <$ expectEmpty "UNSUBACK"
     MQTT50 -> readNonEmpty "UNSUBACK" (ReasonCode <$> readByte)
@@ -660,13 +660,13 @@ decodeDisconnect v = do
   (reason, props) <- case v of
     MQTT311 -> (ReasonCode 0, []) <$ expectEmpty "DISCONNECT"
     MQTT50 -> reasonAndProperties ForDisconnect
-  disconnectProps <- builds (disconnectFromEntries props)
+  disconnectProps <- liftEither (disconnectFromEntries props)
   pure Disconnect {disconnectReason = reason, disconnectProperties = disconnectProps}
 
 decodeAuth :: Parser Auth
 decodeAuth = do
   (reason, props) <- reasonAndProperties ForAuth
-  authProps <- builds (authFromEntries props)
+  authProps <- liftEither (authFromEntries props)
   pure Auth {authReason = reason, authProperties = authProps}
 
 failWith :: DecodeError -> Parser a
@@ -707,9 +707,6 @@ readProperties :: ProtocolVersion -> PropertyContext -> Parser [Entry]
 readProperties MQTT311 _ = pure []
 readProperties MQTT50 ctx = labelled "Property Length" (parseEntries ctx)
 
-builds :: Either DecodeError a -> Parser a
-builds = either failWith pure
-
 reasonAndProperties :: PropertyContext -> Parser (ReasonCode, [Entry])
 reasonAndProperties ctx = do
   done <- atEnd
@@ -726,7 +723,7 @@ readTopicName field = readString field >>= toTopicName field
 
 toTopicName :: Text -> Text -> Parser TopicName
 toTopicName field t =
-  either (const (failWith (malformed ("invalid " <> field)))) pure (mkTopicName t)
+  liftEither (first (const (malformed ("invalid " <> field))) (mkTopicName t))
 
 readNonEmpty :: Text -> Parser a -> Parser (NonEmpty a)
 readNonEmpty name p = do
@@ -744,7 +741,7 @@ readSubscriptionFilter :: ProtocolVersion -> Parser SubscriptionFilter
 readSubscriptionFilter v = do
   t <- readString "Topic Filter"
   case v of
-    MQTT50 -> either (const (failWith (malformed "invalid Topic Filter"))) pure (parseSubscriptionFilter t)
+    MQTT50 -> liftEither (first (const (malformed "invalid Topic Filter")) (parseSubscriptionFilter t))
     MQTT311 -> PlainFilter <$> toFilter t
   where
-    toFilter f = either (const (failWith (malformed "invalid Topic Filter"))) pure (mkTopicFilter f)
+    toFilter f = liftEither (first (const (malformed "invalid Topic Filter")) (mkTopicFilter f))

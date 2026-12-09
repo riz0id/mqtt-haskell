@@ -137,7 +137,6 @@ dispatchReceived packet = do
   state <- gets engineConnState
   case state of
     Idle -> pure ()
-    Disconnecting -> pure ()
     Connecting ->
       case packet of
         ConnAckPacket connAck -> receiveConnAck connAck >> drainWaiting

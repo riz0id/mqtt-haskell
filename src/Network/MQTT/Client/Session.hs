@@ -47,6 +47,10 @@ startingEngine options
       restoredAt <- currentTime
       pure (restoredEngine (optionsVersion options) restoredAt snap)
 
+-- | Write the session of a connection that has ended to the store. A
+-- connection that was never accepted ends nothing: what is stored stays as it
+-- was, unless its CONNECT was a clean one, which discards the session when it
+-- is sent.
 persistSession :: Client -> Engine -> IO ()
 persistSession client engine =
   forM_ (clientSessionStore client) \store ->
@@ -59,8 +63,8 @@ persistSession client engine =
                   (sessionDelete store clientId)
                   (sessionSave store clientId)
                   (snapshot engine >>= encodeSnapshot now (engineVersion engine))
-            | sessionExists session = pure ()
-            | otherwise = sessionDelete store clientId
+            | CleanSession <- optionsSession (clientOptions client) = sessionDelete store clientId
+            | otherwise = pure ()
       _ <- try action :: IO (Either SomeException ())
       pure ()
   where

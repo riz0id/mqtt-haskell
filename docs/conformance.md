@@ -425,7 +425,7 @@ Spellings normalised:
 | `[MQTT-4.12-2]` | If the Server requires additional information to complete the authorization, it can send an AUTH ... | `AUTH 0x00 before CONNACK is a Protocol Error` |
 | `[MQTT-4.12-3]` | The Client responds to an AUTH packet from the Server by sending a further AUTH packet. This pack... | `challenge, answer with the method, CONNACK: Connected`; Engine invariant AuthRules |
 | `[MQTT-4.12-4]` | The Server can reject the authentication at any point in this process. It MAY send a CONNACK with... | Server rule; not applicable to a client. |
-| `[MQTT-4.12-5]` | If the initial CONNECT packet included an Authentication Method property then all AUTH packets, a... | `AUTH with a different method is a Protocol Error`; `a successful CONNACK without the CONNECT's method` |
+| `[MQTT-4.12-5]` | If the initial CONNECT packet included an Authentication Method property then all AUTH packets, a... | `AUTH with a different method is a Protocol Error`; `a successful CONNACK without the CONNECT's method`; `an answer with another method, or none, goes out with the CONNECT's method` |
 | `[MQTT-4.12-6]` | If the Client does not include an Authentication Method in the CONNECT, the Server MUST NOT send ... | `AUTH with no method in CONNECT is a Protocol Error`; `a successful CONNACK with a method the CONNECT did not have` |
 | `[MQTT-4.12-7]` | If the Client does not include an Authentication Method in the CONNECT, the Client MUST NOT send ... | `no method in CONNECT: NotAuthenticated, nothing sent`; Engine invariant AuthRules |
 | `[MQTT-4.12.1-1]` | If the Client supplied an Authentication Method in the CONNECT packet it can initiate a re-authen... | `AUTH 0x19, server 0x18, answer 0x18, server 0x00`; Engine invariant AuthRules |

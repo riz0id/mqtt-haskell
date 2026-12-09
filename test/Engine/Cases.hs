@@ -190,7 +190,7 @@ tests =
         , testProperty "outbound: aliases stop at the server's maximum ([MQTT-3.3.2-9], [MQTT-3.2.2-17])" outboundAliasMax
         , testProperty "outbound: no alias when the server's maximum is 0 or absent ([MQTT-3.2.2-18])" outboundNoAlias
         , testProperty "outbound: the table is cleared on reconnect and a resend redefines its alias" outboundAliasReconnect
-        , testProperty "CONNECT from Disconnecting resets the quota, the held set and both alias tables, and keeps the session" reconnectResets
+        , testProperty "CONNECT after a DISCONNECT resets the quota, the held set and both alias tables, and keeps the session" reconnectResets
         , testProperty "outbound: a caller-set Topic Alias is refused, nothing sent" callerAliasRefused
         , testProperty "outbound: a caller-set Subscription Identifier is refused, nothing sent ([MQTT-3.3.4-6])" callerSubscriptionIdRefused
         , testProperty "outbound: an aliased form above Maximum Packet Size falls back to the full topic ([MQTT-3.2.2-15])" aliasSizeFallback
@@ -363,11 +363,11 @@ qos2Publish p =
 -- Cases -----------------------------------------------------------------------
 
 -- | CONNACK with Session Present 1 after a clean-session CONNECT: the CONNECT
--- request is answered, and the connection closes as a Protocol Error (plan §8
+-- request fails, and the connection closes as a Protocol Error (plan §8
 -- and §5.1; v3 §3.2.2.2). The engine has had an accepted connection first,
 -- so it held session state until the clean CONNECT discarded it (v5
--- [MQTT-3.1.2-4]); the close is for the clean flag, which the engine checks
--- before the missing state (see 'sessionPresentNoState').
+-- [MQTT-3.1.2-4]); the close is for the missing state, as in
+-- 'sessionPresentNoState'.
 sessionPresentAfterClean :: Property
 sessionPresentAfterClean =
   once $
@@ -376,18 +376,15 @@ sessionPresentAfterClean =
         closes = [(code, detail) | Close (ClosedProtocolError code detail) <- outputs]
      in counterexample (show outputs) $
           property
-            ( closes == [(ReasonProtocolError, "Session Present 1 after a clean-session CONNECT")]
-                && any isConnectResult outputs
+            ( closes == [(ReasonProtocolError, "Session Present 1 but the client has no session state")]
+                && Complete (RequestId 1) (LocalFailure NotConnected) `elem` outputs
                 && engineConnState (snd (run inputs)) == Idle
             )
-  where
-    isConnectResult (Complete (RequestId 1) (ConnectResult _)) = True
-    isConnectResult _ = False
 
 -- | A fresh engine has no session state, so an accepted CONNACK with Session
 -- Present 1 closes as a Protocol Error (v5 §3.2.2.2 [MQTT-3.2.2-4]; v3
--- §3.2.2.2), even after a CONNECT with Clean Start 0. The CONNECT request is
--- answered with the CONNACK. On 5.0 the only packet sent is DISCONNECT 0x82
+-- §3.2.2.2), even after a CONNECT with Clean Start 0. The CONNECT request
+-- fails. On 5.0 the only packet sent is DISCONNECT 0x82
 -- (v5 §4.13.1); on 3.1.1 nothing is sent (v3 §4.8). The engine still holds
 -- no session state afterwards.
 sessionPresentNoState :: ProtocolVersion -> Property
@@ -402,7 +399,7 @@ sessionPresentNoState version =
             ( [code | Close (ClosedProtocolError code _) <- outputs] == [ReasonProtocolError]
                 && sentDisconnects outputs == expectedSends
                 && length (filter isSend outputs) == length expectedSends
-                && or [True | Complete (RequestId 0) (ConnectResult _) <- outputs]
+                && Complete (RequestId 0) (LocalFailure NotConnected) `elem` outputs
                 && engineConnState final == Idle
                 && not (sessionExists (engineSession final))
             )
@@ -715,8 +712,8 @@ serverKeepAlive =
 -- and closes (v5 [MQTT-3.2.2-2]; v5 §4.13.1), as for every error found in a
 -- CONNACK that has arrived. The engine has had an accepted connection first,
 -- so it held session state until the clean CONNECT discarded it (v5
--- [MQTT-3.1.2-4]); the close is for the clean flag, which the engine checks
--- before the missing state (see 'sessionPresentNoState').
+-- [MQTT-3.1.2-4]); the close is for the missing state, as in
+-- 'sessionPresentNoState'.
 sessionPresent50 :: Property
 sessionPresent50 =
   once $
@@ -733,7 +730,7 @@ sessionPresent50 =
      in counterexample (show outputs) $
           property
             ( [(code, detail) | Close (ClosedProtocolError code detail) <- outputs]
-                == [(ReasonProtocolError, "Session Present 1 after a clean-session CONNECT")]
+                == [(ReasonProtocolError, "Session Present 1 but the client has no session state")]
                 && sentDisconnects outputs == [ReasonProtocolError]
                 && length (filter isSend outputs) == 1
             )
@@ -1345,9 +1342,9 @@ queuedFailAtClose =
             )
 
 -- | After Session Present 1 with a smaller Receive Maximum, resends count
--- against the new connection's quota (v5 §4.9, [MQTT-4.9.0-2]): the first
--- PUBLISH is resent with DUP=1, the PUBREL of the QoS 2 flow after it is
--- sent at once ([MQTT-4.9.0-3]), and the last PUBLISH waits. The PUBCOMP of
+-- against the new connection's quota (v5 §4.9, [MQTT-4.9.0-2]): the PUBREL
+-- of the QoS 2 flow is sent at once ([MQTT-4.9.0-3]), the first PUBLISH is
+-- resent with DUP=1 after it, and the last PUBLISH waits. The PUBCOMP of
 -- the flow whose PUBLISH went out on the old connection releases nothing; the
 -- PUBACK of the resent one lets the last resend out, in send order
 -- ([MQTT-4.6.0-1]).
@@ -1373,7 +1370,7 @@ resendQuota =
      in counterexample (show (drop 8 steps)) $
           property
             ( ( case packets resumed of
-                  [PublishPacket p, PubRelPacket a] ->
+                  [PubRelPacket a, PublishPacket p] ->
                     publishPacketId p == pid 1 && publishDup p && ackPacketId a == PacketId 2
                   _ -> False
               )
@@ -1909,7 +1906,7 @@ snapshotFormatLoads =
     let expected =
           Snapshot
             { snapshotClientId = ClientId "c"
-            , snapshotExpiry = 600
+            , snapshotExpiry = SessionExpiryInterval 600
             , snapshotFlows = savedFlows formatEngine
             , snapshotInbound = [PacketId 7]
             }
@@ -2277,7 +2274,7 @@ outboundAliasReconnect =
 -- | The state 'reconnect' starts from: a QoS 1 message in flight on topic "a"
 -- with Receive Maximum 1, so the quota is 0 and held by identifier 1, alias 1
 -- defined both ways, and an inbound QoS 2 identifier 7, then a DISCONNECT.
--- The CONNECT from 'Disconnecting' resets the per-connection state: the quota
+-- The CONNECT after a DISCONNECT resets the per-connection state: the quota
 -- to its default (v5 §4.9), the held set (plan Step 2) and both alias tables
 -- (v5 §3.3.2.3.4; [MQTT-3.3.2-7]). The session state stays until CONNACK.
 -- With Session Present 1 and Receive Maximum 2, the resend takes one unit of
@@ -2300,7 +2297,7 @@ reconnectResets =
           runVersion MQTT50 (before ++ [connectClean50 9 False (persisting (ownAliasMax 3)), connAckPresent50 True (receiveMax 2)])
      in counterexample (show closing ++ "\n" ++ show connecting ++ "\n" ++ show resumed) $
           property
-            ( engineConnState closing == Disconnecting
+            ( engineConnState closing == Idle
                 && quotaLeft closing == 0
                 && heldIds closing == [PacketId 1]
                 && not (null (engineAliasSend closing))
@@ -2907,8 +2904,8 @@ redirectDisconnect code =
             )
 
 -- | A CONNACK with 0x9C and a Server Reference is a refusal: the CONNECT
--- request is answered with that CONNACK, the connection closes with
--- 'ClosedRefused' carrying it, and nothing is sent or followed (v5 §4.11,
+-- request fails, the connection closes with 'ClosedRefused' carrying the
+-- CONNACK, and nothing is sent or followed (v5 §4.11,
 -- §3.2.2.3.16; [MQTT-3.2.2-7]).
 redirectConnAck :: Property
 redirectConnAck =
@@ -2923,7 +2920,7 @@ redirectConnAck =
         outputs = last steps
      in counterexample (show outputs) $
           property
-            ( outputs == [Complete (RequestId 0) (ConnectResult refusal), Close (ClosedRefused refusal)]
+            ( outputs == [Complete (RequestId 0) (LocalFailure NotConnected), Close (ClosedRefused refusal)]
                 && engineConnState final == Idle
             )
 
@@ -3058,7 +3055,7 @@ authSuccessBeforeConnAck =
      in counterexample (show outputs) (property (silentProtocolError outputs))
 
 -- | A successful CONNACK must carry the CONNECT's Authentication Method
--- ([MQTT-4.12.0-5]). Without it, the CONNECT request is answered and the
+-- ([MQTT-4.12.0-5]). Without it, the CONNECT request fails and the
 -- client sends DISCONNECT 0x82 and closes. With another method the same. A
 -- refusal is not checked.
 connAckNoMethod :: Property
@@ -3071,13 +3068,13 @@ connAckNoMethod =
           property
             ( disconnectThenClose ReasonProtocolError missing
                 && disconnectThenClose ReasonProtocolError other
-                && [() | Complete (RequestId 0) (ConnectResult _) <- missing] == [()]
+                && [() | Complete (RequestId 0) (LocalFailure NotConnected) <- missing] == [()]
                 && [() | Close (ClosedRefused _) <- refused] == [()]
             )
 
 -- | A CONNECT without an Authentication Method: an accepted CONNACK that
 -- carries one is a Protocol Error (v5 §4.12, [MQTT-4.12.0-6]). The CONNECT
--- request is answered and the client sends DISCONNECT 0x82 and closes.
+-- request fails and the client sends DISCONNECT 0x82 and closes.
 connAckUnexpectedMethod :: Property
 connAckUnexpectedMethod =
   once $
@@ -3085,7 +3082,7 @@ connAckUnexpectedMethod =
      in counterexample (show outputs) $
           property
             ( disconnectThenClose ReasonProtocolError outputs
-                && [() | Complete (RequestId 0) (ConnectResult _) <- outputs] == [()]
+                && [() | Complete (RequestId 0) (LocalFailure NotConnected) <- outputs] == [()]
             )
 
 -- | The handler's answer goes out with the CONNECT's method, whatever method
@@ -3359,7 +3356,7 @@ connAckSuccess =
 -- | CONNACK 0x18 is not a Connect Reason Code (v5 Table 3-1; the server must
 -- use one, [MQTT-3.2.2-8]). It neither accepts nor refuses: it is a Protocol
 -- Error, and since the CONNACK has arrived, DISCONNECT 0x82 goes out before
--- the close. The CONNECT request is answered with the CONNACK.
+-- the close. The CONNECT request fails.
 connAckReserved :: Property
 connAckReserved =
   once $
@@ -3370,7 +3367,7 @@ connAckReserved =
           property
             ( disconnectThenClose ReasonProtocolError outputs
                 && engineConnState engine == Idle
-                && length [() | Complete (RequestId 0) (ConnectResult _) <- outputs] == 1
+                && length [() | Complete (RequestId 0) (LocalFailure NotConnected) <- outputs] == 1
             )
 
 -- | CONNACK 0x85 refuses the connection: it closes with 'ClosedRefused' and
@@ -3572,27 +3569,29 @@ resumedPingResp =
             [closed] -> property (closed - resumedAt >= tdMag (configPingTimeout testConfig) + tdMag (configPingLead testConfig))
             _ -> property False
 
--- | A DISCONNECT request is checked against the server's Maximum Packet Size
--- like any other packet ([MQTT-3.2.2-15]): one above it fails with
--- 'PacketTooLarge', nothing is sent and the connection stays open. One that
--- fits goes out and the connection closes.
 -- | On 5.0 the client sends only the DISCONNECT reason codes it may use (v5
 -- [MQTT-3.14.2-1]). 0x87 belongs to the server: it is refused with nothing
--- sent and the connection still open. 0x04 is one the client may send.
+-- sent and the connection still open. 0x04 is one the client may send, and
+-- so is 0x9B, which v5 §3.3.4 has a client use.
 disconnectReasonCheck :: Property
 disconnectReasonCheck =
   once $
     let request code =
           Command (CmdDisconnect (RequestId 9) Disconnect {disconnectReason = ReasonCode code, disconnectProperties = noDisconnectProperties})
         (refusedSteps, refusedEngine) = runVersion MQTT50 (connected50 noConnAckProperties ++ [request 0x87])
-        allowed = lastOutputs50 (connected50 noConnAckProperties ++ [request 0x04])
-     in counterexample (show (last refusedSteps, allowed)) $
+        allowed code = lastOutputs50 (connected50 noConnAckProperties ++ [request code])
+     in counterexample (show (last refusedSteps, allowed 0x04, allowed 0x9B)) $
           property
             ( last refusedSteps == [Complete (RequestId 9) (LocalFailure (InvalidDisconnectReason (ReasonCode 0x87)))]
                 && engineConnState refusedEngine == Connected
-                && sentDisconnects allowed == [ReasonCode 0x04]
+                && sentDisconnects (allowed 0x04) == [ReasonCode 0x04]
+                && sentDisconnects (allowed 0x9B) == [ReasonCode 0x9B]
             )
 
+-- | A DISCONNECT request is checked against the server's Maximum Packet Size
+-- like any other packet ([MQTT-3.2.2-15]): one above it fails with
+-- 'PacketTooLarge', nothing is sent and the connection stays open. One that
+-- fits goes out and the connection closes.
 disconnectTooLarge :: Property
 disconnectTooLarge =
   once $

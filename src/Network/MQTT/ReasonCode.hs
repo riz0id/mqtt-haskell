@@ -254,9 +254,10 @@ pattern ReasonWildcardSubscriptionsNotSupported = ReasonCode 0xA2
 reasonIsFailure :: ReasonCode -> Bool
 reasonIsFailure (ReasonCode code) = code >= 0x80
 
--- | Whether a client may send this code in a DISCONNECT (v5 Table 3-10, the
--- rows marked "Client" or "Client or Server"). The other codes belong to the
+-- | Whether a client may send this code in a DISCONNECT: the rows of v5 Table
+-- 3-10 marked "Client" or "Client or Server", and 0x9B, which the table gives
+-- to the server but v5 §3.3.4 has a client use. The other codes belong to the
 -- server alone, and the client never sends them.
 clientDisconnectReason :: ReasonCode -> Bool
 clientDisconnectReason (ReasonCode code) =
-  code `elem` [0x00, 0x04, 0x80, 0x81, 0x82, 0x83, 0x90, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99]
+  code `elem` [0x00, 0x04, 0x80, 0x81, 0x82, 0x83, 0x90, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9B]

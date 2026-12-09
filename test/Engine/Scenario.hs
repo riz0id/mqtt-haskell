@@ -63,7 +63,7 @@ import Network.MQTT.Engine
     Negotiated (..),
     PendingAck (..),
     PublishWait (..),
-    SessionState (sessionCleanStart, sessionExists),
+    SessionState (sessionExists),
     Stage (..),
     Timers (..),
     defaultEngine,
@@ -649,7 +649,7 @@ genConnAck version engine = do
   let properties = limits {CA.propAuthenticationMethod = method}
   ok <- frequency [(8, pure True), (1, pure False)]
   present <-
-    if sessionCleanStart (engineSession engine) || not (sessionExists (engineSession engine))
+    if not (sessionExists (engineSession engine))
       then frequency [(9, pure False), (1, pure True)]
       else frequency [(3, pure True), (1, pure False)]
   -- A refused 5.0 CONNACK is sometimes 0x01 to 0x7F, which is not a Connect

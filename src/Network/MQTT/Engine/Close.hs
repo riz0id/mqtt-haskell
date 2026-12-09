@@ -71,7 +71,7 @@ abandonSubRequests :: Transition ()
 abandonSubRequests = do
   engine <- get
   let subscribes, flights :: Seq.Seq InFlight
-      (subscribes, flights) = Seq.partition ((`elem` [SubackStage, UnsubackStage]) . stageKind . flightStage) (engineInFlight engine)
+      (subscribes, flights) = Seq.partition subRequest (engineInFlight engine)
   put
     ( (setFlights flights engine)
         { engineWaitingPublishes = mempty,
@@ -86,6 +86,13 @@ abandonSubRequests = do
     Exchange (Reauth requestId) _ -> notConnected requestId
     _ -> pure ()
   where
+    subRequest :: InFlight -> Bool
+    subRequest flight =
+      case flightStage flight of
+        AwaitingSuback _ -> True
+        AwaitingUnsuback _ -> True
+        _ -> False
+
     notConnected :: RequestId -> Transition ()
     notConnected requestId = complete requestId (LocalFailure NotConnected)
 
@@ -101,14 +108,12 @@ startDisconnect requestId disconnect = do
       | otherwise -> do
           send (DisconnectPacket disconnect)
           complete requestId DisconnectDone
-          abandonSubRequests
-          update (\e -> (stopTimers (endSession (expiring e))) {engineConnState = Disconnecting})
-          tell [Close ClosedByUser]
+          update expiring
+          closeWith ClosedByUser
     Connecting -> do
       complete requestId DisconnectDone
       closeWith ClosedByUser
     Idle -> complete requestId DisconnectDone
-    Disconnecting -> complete requestId DisconnectDone
   where
     reason = disconnectReason disconnect
     refuse err = complete requestId (LocalFailure err)
@@ -126,7 +131,7 @@ startDisconnect requestId disconnect = do
     expiring engine =
       case propSessionExpiryInterval (disconnectProperties disconnect) of
         Just interval | engineVersion engine == MQTT50 ->
-          engine {engineSession = (engineSession engine) {sessionExpiry = getSessionExpiryInterval interval}}
+          engine {engineSession = (engineSession engine) {sessionExpiry = interval}}
         _ -> engine
 
 onMalformed :: DecodeError -> Transition ()
@@ -148,6 +153,4 @@ onOversized = do
 onTransportFailed :: IOError -> Transition ()
 onTransportFailed err = do
   engine <- get
-  if live engine
-    then closeWith (ClosedTransport err)
-    else put (toIdle engine)
+  when (live engine) (closeWith (ClosedTransport err))

@@ -30,8 +30,8 @@ module Network.MQTT.Codec.Property
 where
 
 import Control.Monad (unless)
+import Control.Monad.Except (MonadError (..), liftEither)
 import Control.Monad.Trans.Class (lift)
-import Control.Monad.Trans.Except (throwE)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -290,7 +290,7 @@ parseEntries :: PropertyContext -> Parser [Entry]
 parseEntries ctx = do
   n <- parseVarInt
   body <- lift (AP.take n)
-  either throwE pure (parseWhole (entries ctx) body)
+  liftEither (parseWhole (entries ctx) body)
 
 entries :: PropertyContext -> Parser [Entry]
 entries ctx = do
@@ -299,8 +299,8 @@ entries ctx = do
     then pure []
     else do
       ident <- parseVarInt
-      rule <- maybe (throwE (malformed "unknown property identifier")) pure (IntMap.lookup ident rules)
-      unless (ctx `elem` ruleContexts rule) (throwE (malformed "property not allowed in this packet"))
+      rule <- maybe (throwError (malformed "unknown property identifier")) pure (IntMap.lookup ident rules)
+      unless (ctx `elem` ruleContexts rule) (throwError (malformed "property not allowed in this packet"))
       value <- ruleParser rule
       ((ruleId rule, value) :) <$> entries ctx
 

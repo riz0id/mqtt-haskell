@@ -21,7 +21,7 @@ module Network.MQTT.Engine.State
     Negotiated (..),
     -- ** Basic Operations
     defaultNegotiated,
-    -- * essionState
+    -- * SessionState
     SessionState (..),
     -- ** Basic Operations
     defaultSession,
@@ -31,8 +31,6 @@ module Network.MQTT.Engine.State
     Hold (..),
     Stage (..),
     PublishWait (..),
-    StageKind (..),
-    stageKind,
     -- * FlightTotals
     FlightTotals (..),
     -- ** Basic Operations
@@ -55,7 +53,6 @@ module Network.MQTT.Engine.State
     toIdle,
     Timers (..),
     startTimers,
-    stopTimers,
     adjustTimers,
     stamp,
     heard,
@@ -79,7 +76,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Word (Word16, Word32, Word64)
+import Data.Word (Word16, Word64)
 import Nanotime (MonoTime (..), TimeDelta, timeDeltaFromNanos)
 
 import Network.MQTT.Codec (encodedLength)
@@ -174,7 +171,6 @@ data ConnState
   = Idle
   | Connecting
   | Connected
-  | Disconnecting
   deriving stock (Bounded, Enum, Eq, Ord, Show)
 
 -- | Implemented via 'defaultConnState'.
@@ -244,7 +240,7 @@ data Negotiated = Negotiated
   }
   deriving stock (Eq, Ord, Show)
 
--- | Implemented via 'defaultSession'.
+-- | Implemented via 'defaultNegotiated'.
 --
 -- @since 1.0.0
 instance Default Negotiated where
@@ -277,10 +273,9 @@ defaultNegotiated =
 -- | The session the engine holds, and the CONNECT that last opened or resumed
 -- it.
 data SessionState = SessionState
-  { sessionCleanStart :: Bool
-  , sessionExists :: Bool
+  { sessionExists :: Bool
   , sessionClientId :: Maybe ClientId
-  , sessionExpiry :: Word32
+  , sessionExpiry :: SessionExpiryInterval
   , sessionAccepted :: Bool
   }
   deriving stock (Eq, Ord, Show)
@@ -296,10 +291,9 @@ instance Default SessionState where
 defaultSession :: SessionState
 defaultSession =
   SessionState
-    { sessionCleanStart = False
-    , sessionExists = False
+    { sessionExists = False
     , sessionClientId = Nothing
-    , sessionExpiry = 0
+    , sessionExpiry = def
     , sessionAccepted = False
     }
 
@@ -318,9 +312,8 @@ data InFlight = InFlight
 -- | Whether the flight is a publish of a resumed session that has not been
 -- sent again on this connection.
 unsent :: InFlight -> Bool
-unsent flight =
-  stageKind (flightStage flight) `elem` [PubackStage, PubrecStage]
-    && flightHold flight == NotHolding
+unsent InFlight {flightStage = Published {}, flightHold = NotHolding} = True
+unsent _ = False
 
 -- Hold ------------------------------------------------------------------------
 
@@ -337,16 +330,6 @@ data Hold
     -- its identifier until the server's acknowledgements end it.
   deriving stock (Bounded, Enum, Eq, Ord, Show)
 
--- StageKind -------------------------------------------------------------------
-
-data StageKind
-  = PubackStage
-  | PubrecStage
-  | PubcompStage
-  | SubackStage
-  | UnsubackStage
-  deriving stock (Bounded, Enum, Eq, Ord, Show)
-
 -- Stage -----------------------------------------------------------------------
 
 -- | What an in-flight request waits for. A publish keeps its message as
@@ -357,15 +340,6 @@ data Stage
   | AwaitingSuback Int
   | AwaitingUnsuback Int
   deriving stock (Eq, Ord, Show)
-
--- Stage - Basic Operations ----------------------------------------------------
-
-stageKind :: Stage -> StageKind
-stageKind (Published AwaitingAck _ _) = PubackStage
-stageKind (Published AwaitingRec _ _) = PubrecStage
-stageKind AwaitingPubcomp = PubcompStage
-stageKind AwaitingSuback {} = SubackStage
-stageKind AwaitingUnsuback {} = UnsubackStage
 
 -- PublishWait -----------------------------------------------------------------
 
@@ -483,13 +457,14 @@ data PendingAck = PendingAck
   deriving stock (Eq, Ord, Show)
 
 live :: Engine -> Bool
-live engine = engineConnState engine `elem` [Connecting, Connected]
+live engine = engineConnState engine /= Idle
 
 toIdle :: Engine -> Engine
 toIdle engine =
-  (stopTimers engine)
+  engine
     { engineConnState = Idle
     , engineAuthExchange = NoExchange
+    , engineTimers = Nothing
     }
 
 -- Timers ----------------------------------------------------------------------
@@ -520,9 +495,6 @@ startTimers engine =
             , timersReadPaused = False
             }
     }
-
-stopTimers :: Engine -> Engine
-stopTimers engine = engine {engineTimers = Nothing}
 
 -- | Change the timers, when a connection has them.
 adjustTimers :: (Timers -> Timers) -> Engine -> Engine

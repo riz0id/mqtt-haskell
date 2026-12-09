@@ -16,7 +16,7 @@ import Control.Applicative (optional, (<|>))
 import Data.Attoparsec.Combinator (sepBy1)
 import Data.Attoparsec.Text qualified as AP
 import Data.Char (isDigit, isSpace)
-import Data.List (dropWhileEnd, intercalate, isPrefixOf, isSuffixOf, stripPrefix)
+import Data.List (dropWhileEnd, intercalate, isInfixOf, isPrefixOf, isSuffixOf, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Set as Set
@@ -51,16 +51,10 @@ specs :: [Spec]
 specs =
   [ Spec "MQTT 3.1.1" "docs/mqtt-v3.1.1-specification.md" \l ->
       "Appendix B. Mandatory normative statements" `isPrefixOf` l
-        && not (".." `isInfixOf'` l)
+        && not (".." `isInfixOf` l)
   , Spec "MQTT 5.0" "docs/mqtt-v5.0-specification.md" \l ->
       "## Appendix B." `isPrefixOf` l
   ]
-
-isInfixOf' :: String -> String -> Bool
-isInfixOf' n h = any (n `isPrefixOf`) (suffixes h)
-  where
-    suffixes [] = [[]]
-    suffixes s@(_ : t) = s : suffixes t
 
 -- PARSING --------------------------------------------------------------------
 

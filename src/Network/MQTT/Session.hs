@@ -46,7 +46,7 @@ import Network.MQTT.Engine.Expiry (ageSent, expiryInterval)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
-import Network.MQTT.Property (TopicAlias (..))
+import Network.MQTT.Property (SessionExpiryInterval (..), TopicAlias (..))
 
 data SessionStore = SessionStore
   { sessionLoad :: ClientId -> IO (Maybe ByteString)
@@ -67,7 +67,7 @@ encodeSnapshot now version snap = do
       <> word8 (protocolLevel version)
       <> word16BE (fromIntegral (ByteString.length clientBytes))
       <> byteString clientBytes
-      <> word32BE (snapshotExpiry snap)
+      <> word32BE (getSessionExpiryInterval (snapshotExpiry snap))
       <> word64BE now
       <> word32BE (fromIntegral (length flows))
       <> mconcat flows
@@ -116,14 +116,14 @@ snapshotParser now version = do
   _ <- AP.word8 (protocolLevel version)
   clientLength <- anyWord16be
   clientBytes <- AP.take (fromIntegral clientLength)
-  expiry <- anyWord32be
+  expiry <- SessionExpiryInterval <$> anyWord32be
   saved <- anyWord64be
 
   let elapsed :: Word64
       elapsed = if now >= saved then now - saved else 0
 
   let expired :: Bool
-      expired = expiry /= maxBound && elapsed >= fromIntegral expiry
+      expired = expiry /= SessionNeverExpires && elapsed >= fromIntegral (getSessionExpiryInterval expiry)
 
   guard (not expired)
   clientId <- either (const (fail "client id is not UTF-8")) (pure . ClientId) (Text.decodeUtf8' clientBytes)

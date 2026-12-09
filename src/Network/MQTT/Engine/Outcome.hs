@@ -16,6 +16,7 @@ import Network.MQTT.ReasonCode (ReasonCode)
 -- | The result of an application request.
 data Outcome
   = ConnectResult ConnAck
+    -- ^ the CONNACK that accepted the connection
   | PublishSent
     -- ^ QoS 0: written to the transport
   | PublishAcknowledged ReasonCode

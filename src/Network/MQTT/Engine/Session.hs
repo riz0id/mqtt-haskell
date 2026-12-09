@@ -13,11 +13,11 @@ module Network.MQTT.Engine.Session
 where
 
 import Control.Monad (guard)
+import Data.Default (Default (..))
 import Data.Foldable (toList)
 import Data.Maybe (mapMaybe)
 import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
-import Data.Word (Word32)
 import Nanotime (MonoTime)
 
 import Network.MQTT.Core (ClientId, PacketId, ProtocolVersion)
@@ -25,7 +25,7 @@ import Network.MQTT.Engine.Expiry (ageSent, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.State
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet.Publish (PublishProperties)
-import Data.Default (Default(..))
+import Network.MQTT.Property (SessionExpiryInterval (..))
 
 endSession :: Engine -> Engine
 endSession engine
@@ -33,7 +33,7 @@ endSession engine
   | otherwise = engine
 
 sessionOutlives :: Engine -> Bool
-sessionOutlives engine = sessionExpiry (engineSession engine) > 0
+sessionOutlives engine = sessionExpiry (engineSession engine) /= SessionEndsOnClose
 
 discardSession :: Engine -> Engine
 discardSession engine =
@@ -68,7 +68,7 @@ savedFlows engine = mapMaybe saved (toList (engineInFlight engine))
 -- | The session state that outlives a connection.
 data Snapshot = Snapshot
   { snapshotClientId :: ClientId
-  , snapshotExpiry :: Word32
+  , snapshotExpiry :: SessionExpiryInterval
   , snapshotFlows :: [SavedFlow]
   , snapshotInbound :: [PacketId]
   }

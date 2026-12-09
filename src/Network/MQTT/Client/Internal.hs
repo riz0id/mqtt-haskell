@@ -9,6 +9,7 @@ module Network.MQTT.Client.Internal
     clientInboxLimit,
     clientReceiveLimit,
     deliveryCapacity,
+    forcePacket,
     -- * Phase
     Phase (..),
     closePhase,
@@ -35,6 +36,7 @@ module Network.MQTT.Client.Internal
 where
 
 import Control.Concurrent.STM (STM, TBQueue, TMVar, TQueue, TVar, modifyTVar', newTVarIO, readTVar, retry, writeTVar)
+import Control.Exception (evaluate)
 import Data.Foldable (toList)
 import Data.Map.Strict (Map)
 import Data.Sequence (Seq)
@@ -42,6 +44,7 @@ import Data.Sequence qualified as Seq
 import Data.Word (Word64)
 
 import Network.MQTT.Client.ConnectOptions (AuthHandler, ConnectOptions (..), Transport)
+import Network.MQTT.Codec (encodedLength)
 import Network.MQTT.Core (PacketId, ProtocolVersion (..))
 import Network.MQTT.Engine (Engine)
 import Network.MQTT.Engine.Input (Input)
@@ -99,6 +102,11 @@ clientReceiveLimit client =
 
 deliveryCapacity :: ConnectOptions -> Int
 deliveryCapacity options = max 1 (fromIntegral (getReceiveMaximum (optionsDeliveryCapacity options)))
+
+-- | Evaluate, in the calling thread, what encoding the packet evaluates. An
+-- exception in a lazy value of the packet is thrown here.
+forcePacket :: Client -> Packet -> IO ()
+forcePacket client packet = mapM_ evaluate (encodedLength (clientVersion client) packet)
 
 -- Phase -----------------------------------------------------------------------
 

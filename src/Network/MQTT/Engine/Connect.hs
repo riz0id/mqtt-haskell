@@ -8,11 +8,11 @@ module Network.MQTT.Engine.Connect
 where
 
 import Control.Monad (forM_)
-import Control.Monad.Trans.RWS.Strict (get, gets, put)
+import Control.Monad.Trans.RWS.Strict (get, put)
+import Data.Default (Default (..))
 import Data.Foldable (toList)
-import Data.Text (Text)
+import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
-import Data.Word (Word32)
 
 import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), nullClientId)
 import Network.MQTT.Engine.Close (closeConnAckError, closeWith)
@@ -26,9 +26,8 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Connect (Connect (..), ConnectProperties (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as CA
-import Network.MQTT.Property (ReceiveMaximum (..), SessionExpiryInterval (..))
+import Network.MQTT.Property (SessionExpiryInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode (..), reasonIsFailure)
-import Data.Default (Default(..))
 
 startConnect :: RequestId -> Connect -> Transition ()
 startConnect requestId connect = do
@@ -59,8 +58,7 @@ connectingState requestId connect engine =
       , engineAckQueue = mempty
       , engineSession =
           (engineSession session)
-            { sessionCleanStart = connectCleanStart connect
-            , sessionClientId =
+            { sessionClientId =
                 if nullClientId (connectClientId connect)
                   then Nothing
                   else Just (connectClientId connect)
@@ -86,16 +84,14 @@ connectingState requestId connect engine =
           Exchange ConnectAuth ServerTurn
       | otherwise = NoExchange
 
-sessionExpiryOf :: Connect -> Word32
+sessionExpiryOf :: Connect -> SessionExpiryInterval
 sessionExpiryOf connect
-  | connectVersion connect == MQTT50 = getSessionExpiryInterval (propSessionExpiryInterval (connectProperties connect))
-  | connectCleanStart connect = 0
-  | otherwise = maxBound
+  | connectVersion connect == MQTT50 = propSessionExpiryInterval (connectProperties connect)
+  | connectCleanStart connect = SessionEndsOnClose
+  | otherwise = SessionNeverExpires
 
 receiveConnAck :: ConnAck -> Transition ()
 receiveConnAck connAck = do
-  request <- gets engineConnectRequest
-  update (\e -> e {engineConnectRequest = Nothing})
   engine <- get
 
   let result :: ConnAckResult
@@ -104,24 +100,26 @@ receiveConnAck connAck = do
   let properties :: ConnAckProperties
       properties = connAckProperties connAck
 
-  forM_ request (\requestId -> complete requestId (ConnectResult connAck))
+  -- The connect request of a CONNACK that closes the connection is failed by
+  -- the close.
+  let answer :: Transition ()
+      answer = forM_ (engineConnectRequest engine) \requestId -> complete requestId (ConnectResult connAck)
+
   if
-    | not (accepted result), not (invalidConnAckCode result) ->
-        closeWith (ClosedRefused connAck)
     | invalidConnAckCode result ->
         closeConnAckError "CONNACK reason code from 0x01 to 0x7F"
-    | Just problem <- connAckPropertyError properties ->
-        closeConnAckError problem
+    | not (accepted result) ->
+        closeWith (ClosedRefused connAck)
     | CA.propAuthenticationMethod properties /= negotiatedAuthMethod (engineNegotiated engine) ->
         closeConnAckError "CONNACK's Authentication Method is not the CONNECT's"
-    | connAckSessionPresent connAck && sessionCleanStart (engineSession engine) ->
-        closeConnAckError "Session Present 1 after a clean-session CONNECT"
     | connAckSessionPresent connAck && not (sessionExists (engineSession engine)) ->
         closeConnAckError "Session Present 1 but the client has no session state"
     | connAckSessionPresent connAck -> do
+        answer
         put (connectedState connAck engine)
         resumeSession
     | otherwise -> do
+        answer
         put (forgetFlows (connectedState connAck engine))
         forM_ (toList (engineInFlight engine)) \flight ->
           forM_ (flightRequestId flight) \requestId ->
@@ -133,47 +131,36 @@ connectedState :: ConnAck -> Engine -> Engine
 connectedState connAck engine =
   engine
     { engineConnState = Connected
+    , engineConnectRequest = Nothing
     , engineSession =
         session
           { sessionExists = True
           , sessionAccepted = True
-          , sessionExpiry =
-              maybe (sessionExpiry session) getSessionExpiryInterval (CA.propSessionExpiryInterval properties)
+          , sessionExpiry = fromMaybe (sessionExpiry session) (CA.propSessionExpiryInterval properties)
           , sessionClientId =
               maybe
                 (sessionClientId session)
                 (Just . ClientId)
                 (textToMaybe (CA.propAssignedClientIdentifier properties))
           }
-    , engineNegotiated = serverLimits (serverKeepAlive (engineNegotiated engine))
+    , engineNegotiated =
+        negotiated
+          { negotiatedKeepAlive = fromMaybe (negotiatedKeepAlive negotiated) (CA.propServerKeepAlive properties)
+          , negotiatedSendMaxPacket = CA.propMaximumPacketSize properties
+          , negotiatedSendAliasMax = CA.propTopicAliasMaximum properties
+          , negotiatedMaxQoS = CA.propMaximumQoS properties
+          , negotiatedRetainAvailable = CA.propRetainAvailable properties
+          , negotiatedWildcardAvailable = CA.propWildcardSubscriptionAvailable properties
+          , negotiatedSharedAvailable = CA.propSharedSubscriptionAvailable properties
+          , negotiatedSubIdAvailable = CA.propSubscriptionIdentifierAvailable properties
+          , negotiatedServerReceiveMax = CA.propReceiveMaximum properties
+          }
     , engineAuthExchange = NoExchange
     }
   where
     properties = connAckProperties connAck
     session = engineSession engine
-
-    serverKeepAlive negotiated =
-      maybe
-        negotiated
-        (\keepAlive -> negotiated {negotiatedKeepAlive = keepAlive})
-        (CA.propServerKeepAlive properties)
-
-    serverLimits negotiated =
-      negotiated
-        { negotiatedSendMaxPacket = CA.propMaximumPacketSize properties
-        , negotiatedSendAliasMax = CA.propTopicAliasMaximum properties
-        , negotiatedMaxQoS = CA.propMaximumQoS properties
-        , negotiatedRetainAvailable = CA.propRetainAvailable properties
-        , negotiatedWildcardAvailable = CA.propWildcardSubscriptionAvailable properties
-        , negotiatedSharedAvailable = CA.propSharedSubscriptionAvailable properties
-        , negotiatedSubIdAvailable = CA.propSubscriptionIdentifierAvailable properties
-        , negotiatedServerReceiveMax = CA.propReceiveMaximum properties
-        }
-
-connAckPropertyError :: ConnAckProperties -> Maybe Text
-connAckPropertyError properties
-  | getReceiveMaximum (CA.propReceiveMaximum properties) == 0 = Just "Receive Maximum 0 in CONNACK"
-  | otherwise = Nothing
+    negotiated = engineNegotiated engine
 
 accepted :: ConnAckResult -> Bool
 accepted (ConnAckV311 ReturnAccepted) = True

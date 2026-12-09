@@ -36,7 +36,6 @@ import Control.Concurrent.STM
 import Control.Exception
   ( SomeException,
     displayException,
-    evaluate,
     fromException,
     try
   )
@@ -70,13 +69,14 @@ import Network.MQTT.Client.Internal
     endPhase,
     extractInbox,
     finishPhase,
+    forcePacket,
     phaseReason,
     pushInbox,
     tryTakeInbox
   )
 import Network.MQTT.Client.Session (persistSession)
 import Network.MQTT.Client.Transport (closeQuietly)
-import Network.MQTT.Codec (EncodeError, Parsed (..), decodePacket, encodedLength, encodeFrame, frameSize)
+import Network.MQTT.Codec (EncodeError, Parsed (..), decodePacket, encodeFrame, frameSize)
 import Network.MQTT.Core (QoS (..))
 import Network.MQTT.Engine (Engine (..), forgetInbound, step)
 import Network.MQTT.Engine.Config (Config (..))
@@ -264,7 +264,7 @@ authThread client handler = forever do
     answer :: Auth -> IO Auth
     answer auth = do
       reply <- handler auth
-      _ <- evaluate (encodedLength (clientVersion client) (AuthPacket reply))
+      forcePacket client (AuthPacket reply)
       pure reply
 
 complete :: Client -> RequestId -> Outcome -> STM ()

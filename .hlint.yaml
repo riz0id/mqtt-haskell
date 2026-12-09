@@ -1,1 +1,9 @@
 - arguments: [-XGHC2021, -XBlockArguments, -XDerivingStrategies]
+
+- warn: {name: "Use liftEither", lhs: either throwE pure x, rhs: liftEither x}
+- warn: {name: "Use liftEither", lhs: either failWith pure x, rhs: liftEither x}
+- warn: {name: "Use liftEither", lhs: either (const (failWith e)) pure x, rhs: liftEither (first (const e) x)}
+- warn: {name: "Use throwError", lhs: throwE x, rhs: throwError x}
+- warn: {name: "Use void", lhs: act >> pure (), rhs: void act}
+- warn: {name: "Use null", lhs: length x == 0, rhs: null x}
+- warn: {name: "Use elem", lhs: any (== c) x, rhs: elem c x}
