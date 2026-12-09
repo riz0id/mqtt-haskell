@@ -16,6 +16,10 @@ module Test.Gen.Engine
     genScenario,
     runScenario,
     renderScenario,
+    -- * Handshakes
+    genHandshake,
+    withMethod,
+    unlimited,
     -- * Steps
     Step (..),
     Action (..),
@@ -31,6 +35,7 @@ module Test.Gen.Engine
   )
 where
 
+import Data.ByteString (ByteString)
 import Data.Default (def)
 import Data.Foldable (toList)
 import Data.List (mapAccumL)
@@ -95,8 +100,10 @@ import Network.MQTT.Subscription
     TopicFilter (..),
   )
 import Network.MQTT.Topic (TopicName (..))
-import Test.Engine (Trace (..), fresh, renderTraces, testConfig)
+import Test.Engine (Trace (..), acceptFor, fresh, renderTraces, testConfig)
 import Test.Gen.Core (enumerated, genVersion)
+import Test.Gen.Packet qualified as Packet
+import Test.Gen.Property (genConnAckProperties)
 
 -- Scenario --------------------------------------------------------------------
 
@@ -140,6 +147,40 @@ renderScenario scenario = show (scenarioVersion scenario) <> dense <> "\n" <> re
   where
     dense :: String
     dense = if scenarioDense scenario then " dense" else ""
+
+-- Handshakes ------------------------------------------------------------------
+
+-- | A CONNECT valid for the version, and the CONNACK that accepts it with
+-- Session Present 0: on 5.0 with any limits and the CONNECT's
+-- Authentication Method (v5 [MQTT-4.12.0-5]).
+genHandshake :: ProtocolVersion -> Gen (C.Connect, CA.ConnAck)
+genHandshake version = do
+  connect <- Packet.genConnect version
+  limits <- case version of
+    MQTT311 -> pure def
+    MQTT50 -> genConnAckProperties
+  pure (connect, (acceptFor connect) {CA.connAckProperties = limits {CA.propAuthenticationMethod = connectMethod connect}})
+  where
+    connectMethod :: C.Connect -> Text
+    connectMethod = C.propAuthenticationMethod . C.connectProperties
+
+-- | The handshake with this Authentication Method in the CONNECT and its
+-- CONNACK, which on 5.0 starts an AUTH exchange (v5 §4.12).
+withMethod :: Text -> (C.Connect, CA.ConnAck) -> (C.Connect, CA.ConnAck)
+withMethod m (connect, accepted) =
+  ( connect {C.connectProperties = (C.connectProperties connect) {C.propAuthenticationMethod = m, C.propAuthenticationData = authData}},
+    accepted {CA.connAckProperties = (CA.connAckProperties accepted) {CA.propAuthenticationMethod = m}}
+  )
+  where
+    -- Authentication Data goes only with a method (v5 §3.1.2.11.10).
+    authData :: ByteString
+    authData = if m == "" then "" else C.propAuthenticationData (C.connectProperties connect)
+
+-- | The handshake with no Maximum Packet Size, so the server's limit
+-- refuses nothing.
+unlimited :: (C.Connect, CA.ConnAck) -> (C.Connect, CA.ConnAck)
+unlimited (connect, accepted) =
+  (connect, accepted {CA.connAckProperties = (CA.connAckProperties accepted) {CA.propMaximumPacketSize = PacketSizeUnspecified}})
 
 -- Steps -----------------------------------------------------------------------
 

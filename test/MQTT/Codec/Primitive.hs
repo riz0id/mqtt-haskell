@@ -32,7 +32,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Codec.Error (DecodeError (..), ErrorClass (..), Parsed (..))
+import Network.MQTT.Codec.Error (DecodeError (..), ErrorClass (..))
 import Network.MQTT.Codec.Primitive
 import Test.Gen.Core (genBytes, genSmallBytes, genSmallText, genText)
 import Test.Tree (example, hex, prop, spec)

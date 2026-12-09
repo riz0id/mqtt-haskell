@@ -424,7 +424,7 @@ acceptedThenClosed =
 -- | Session Present 1 after a clean-session CONNECT: 'connect' fails with a
 -- Protocol Error and the transport is closed (plan §8 and §5.1). The client
 -- is fresh, so it also has no session state (v5 [MQTT-3.2.2-4]); the engine
--- case 'Engine.Cases' checks the clean-flag rule alone.
+-- property 'MQTT.Engine.Session.prop_sessionPresentRule' checks the clean-flag rule.
 sessionPresentAfterClean :: Property
 sessionPresentAfterClean =
   once $ ioProperty $ do

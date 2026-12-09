@@ -107,9 +107,6 @@ test-suite mqtt-haskell-test
   main-is:          Main.hs
   other-modules:
     Client.Phase
-    Engine.Cases
-    Engine.Scenario
-    Engine.Timed
     Integration.Broker
     Integration.Runtime
     Integration.Suite
@@ -119,9 +116,16 @@ test-suite mqtt-haskell-test
     MQTT.Codec.Property
     MQTT.Core
     MQTT.Engine
+    MQTT.Engine.Auth
+    MQTT.Engine.Close
     MQTT.Engine.Connect
+    MQTT.Engine.Inbound
+    MQTT.Engine.Keepalive
+    MQTT.Engine.Outbound
+    MQTT.Engine.Session
     MQTT.Property
     MQTT.ReasonCode
+    MQTT.Session
     MQTT.Subscription
     MQTT.Topic
     Test.Engine

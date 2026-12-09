@@ -13,6 +13,7 @@ module Test.Engine
     Trace (..),
     run,
     runFrom,
+    runWith,
     finalEngine,
     -- * Handshake
     connectFor,
@@ -20,6 +21,13 @@ module Test.Engine
     acceptFor,
     opening,
     connected,
+    connectedBy,
+    -- * Builders
+    persistent,
+    accepting,
+    ackOf,
+    outbound,
+    inbound,
     -- * Observers
     sent,
     completed,
@@ -30,6 +38,7 @@ module Test.Engine
     -- * Assertions
     sendsNothing,
     failsLocally,
+    refuses,
     disconnectsThenCloses,
     -- * Rendering
     renderTraces,
@@ -40,18 +49,19 @@ module Test.Engine
   )
 where
 
+import Control.Monad (guard)
 import Data.Default (def)
 import Data.Foldable (toList)
 import Data.List (mapAccumL)
 import Data.Maybe (mapMaybe)
-import Data.Word (Word64)
+import Data.Word (Word16, Word64, Word8)
 import GHC.Stack (HasCallStack, withFrozenCallStack)
 import Hedgehog (MonadTest, (===))
 import Nanotime (MonoTime (..), timeDeltaFromNanos)
 import Numeric (showHex)
 
 import Network.MQTT.Codec (DecodeError (..))
-import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..))
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine (Engine (..), defaultEngine, step)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
@@ -64,7 +74,7 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Auth qualified as Auth
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
@@ -74,7 +84,7 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (KeepAlive (..), MessageExpiryInterval (..), TopicAlias (..))
+import Network.MQTT.Property (KeepAlive (..), MessageExpiryInterval (..), SessionExpiryInterval (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( SharedFilter (..),
@@ -84,6 +94,7 @@ import Network.MQTT.Subscription
     TopicFilter (..),
   )
 import Network.MQTT.Topic (TopicName (..))
+import Test.Gen.Packet (message)
 
 -- Running ---------------------------------------------------------------------
 
@@ -133,12 +144,16 @@ run version = runFrom (fresh version)
 
 -- | Run the inputs through this engine.
 runFrom :: Engine -> [Timed] -> [Trace]
-runFrom engine = snd . mapAccumL stepped engine
+runFrom = runWith testConfig
+
+-- | Run the inputs through this engine with this configuration.
+runWith :: Config -> Engine -> [Timed] -> [Trace]
+runWith config engine = snd . mapAccumL stepped engine
   where
     stepped :: Engine -> Timed -> (Engine, Trace)
     stepped before (Timed now input) = (engine', Trace now input before outputs engine')
       where
-        (engine', outputs) = step testConfig now input before
+        (engine', outputs) = step config now input before
 
 -- | The engine after the steps, or this one when there are none.
 finalEngine :: Engine -> [Trace] -> Engine
@@ -183,7 +198,47 @@ opening connect connAck = at 0 [Command (CmdConnect (RequestId 0) connect), Rece
 
 -- | A fresh engine connected by 'connectFor' and 'connAckFor' at time 0.
 connected :: ProtocolVersion -> Engine
-connected version = finalEngine (fresh version) (run version (opening (connectFor version) (connAckFor version)))
+connected version = connectedBy (connectFor version) (connAckFor version)
+
+-- | A fresh engine after this CONNECT and CONNACK at time 0.
+connectedBy :: Connect -> ConnAck -> Engine
+connectedBy connect connAck = finalEngine (fresh version) (run version (opening connect connAck))
+  where
+    version :: ProtocolVersion
+    version = connectVersion connect
+
+-- Builders --------------------------------------------------------------------
+
+-- | 'connectFor' with Clean Start 0 and, on 5.0, a Session Expiry Interval
+-- of 600 seconds, so its session outlives the connection.
+persistent :: ProtocolVersion -> Connect
+persistent version =
+  (connectFor version)
+    { connectCleanStart = False,
+      connectProperties = case version of
+        MQTT311 -> def
+        MQTT50 -> def {Connect.propSessionExpiryInterval = SessionExpiryInterval 600}
+    }
+
+-- | A CONNACK that accepts on this version, with this Session Present and
+-- these properties.
+accepting :: ProtocolVersion -> Bool -> ConnAckProperties -> ConnAck
+accepting version present properties =
+  (connAckFor version) {connAckSessionPresent = present, connAckProperties = properties}
+
+-- | An acknowledgement with this packet identifier and reason code, and no
+-- properties.
+ackOf :: Word16 -> Word8 -> SomeAck ReasonCode
+ackOf p rc = SomeAck {ackPacketId = PacketId p, ackReason = ReasonCode rc, ackProperties = def}
+
+-- | A message on topic @t@ with payload @x@ at this QoS.
+outbound :: QoS -> Message PublishProperties
+outbound qos = message "t" "x" qos False
+
+-- | A PUBLISH from the server of 'outbound' with this packet identifier,
+-- which QoS 0 drops.
+inbound :: QoS -> Word16 -> Packet
+inbound qos p = PublishPacket (Publish False (PacketId p <$ guard (qos /= AtMostOnce)) (outbound qos))
 
 -- Observers -------------------------------------------------------------------
 
@@ -218,6 +273,15 @@ sendsNothing outputs = withFrozenCallStack (sent outputs === [])
 failsLocally :: (MonadTest m, HasCallStack) => RequestId -> LocalError -> Trace -> m ()
 failsLocally requestId err t = withFrozenCallStack do
   traceOutputs t === [Complete requestId (LocalFailure err)]
+  traceEngine t === (traceBefore t) {engineClock = traceTime t}
+
+-- | The step only fails the request, with an error this accepts, and leaves
+-- the engine as it was but for its clock. For a request that breaks several
+-- rules, where the specification does not say which one it fails for.
+refuses :: (MonadTest m, HasCallStack) => (LocalError -> Bool) -> RequestId -> Trace -> m ()
+refuses allowed requestId t = withFrozenCallStack do
+  [(r, allowed err) | Complete r (LocalFailure err) <- traceOutputs t] === [(requestId, True)]
+  length (traceOutputs t) === 1
   traceEngine t === (traceBefore t) {engineClock = traceTime t}
 
 -- | The step writes DISCONNECT with this reason code and no properties, its

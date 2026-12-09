@@ -1,9 +1,9 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Tests for "Network.MQTT.Engine": the handshake first, then that generated
--- scenarios reach the states the invariants speak about, then the
--- invariants over those scenarios.
+-- | Tests for "Network.MQTT.Engine". The handshake runs first and every other
+-- group requires it; the invariants require that generated scenarios reach
+-- the states they speak about.
 module MQTT.Engine
   ( tests,
     -- * Properties
@@ -18,9 +18,15 @@ import Data.Foldable (toList)
 import Data.String (fromString)
 import Hedgehog (Property, annotate, cover, failure, footnote, forAllWith, property, withTests)
 import Hedgehog.Internal.Property (CoverPercentage)
-import Test.Tasty (TestTree)
+import Test.Tasty (TestTree, testGroup)
 
+import MQTT.Engine.Auth qualified as Auth
+import MQTT.Engine.Close qualified as Close
 import MQTT.Engine.Connect qualified as Connect
+import MQTT.Engine.Inbound qualified as Inbound
+import MQTT.Engine.Keepalive qualified as Keepalive
+import MQTT.Engine.Outbound qualified as Outbound
+import MQTT.Engine.Session qualified as Session
 import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Engine (ConnState (..), Engine (..), InFlight (..), Stage (..))
 import Network.MQTT.Engine.Input (Input (..))
@@ -34,7 +40,7 @@ import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Engine (Trace (..), challenged, closed, completed, renderTrace, sent)
 import Test.Engine.Model (firstViolation)
 import Test.Gen.Engine (Scenario (..), genScenario, renderScenario, runScenario)
-import Test.Tree (prop, requires, stages)
+import Test.Tree (prop, requires)
 
 --------------------------------------------------------------------------------
 
@@ -42,13 +48,18 @@ tests :: TestTree
 tests =
   requires
     ["MQTT.Codec.Packet.roundTrip"]
-    ( stages
+    ( testGroup
         "Engine"
-        [ Connect.tests,
-          prop "scenarioReach" prop_scenarioReach,
-          prop "invariants" prop_invariants
-        ]
+        ( [ Connect.tests,
+            requires [handshake] (prop "scenarioReach" prop_scenarioReach),
+            requires ["MQTT.Engine.scenarioReach"] (prop "invariants" prop_invariants)
+          ]
+            <> map (requires [handshake]) [Session.tests, Close.tests, Outbound.tests, Inbound.tests, Keepalive.tests, Auth.tests]
+        )
     )
+  where
+    handshake :: String
+    handshake = "MQTT.Engine.Connect.handshake"
 
 --------------------------------------------------------------------------------
 
