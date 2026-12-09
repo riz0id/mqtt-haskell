@@ -23,9 +23,11 @@ First release, 0.1.0.0.
   `sessionLoad`, `sessionSave` and `sessionDelete`. A `PersistentSession`
   connect with the same ClientId resumes the stored session, and a
   `CleanSession` connect deletes it.
+- `disconnectWith` sends a DISCONNECT with a reason code and properties, such
+  as 0x04, Disconnect with Will Message, or a Session Expiry Interval.
 - `clientDisconnectReason` checks a DISCONNECT reason code against the codes a
   client may send (v5 Table 3-10). A DISCONNECT with another code fails with
-  `InvalidDisconnectReason`, and nothing is sent.
+  `InvalidDisconnectReason`, nothing is sent, and the connection stays open.
 - On reconnect with no ClientId, the server-assigned ClientId of the session
   is used (v5 [MQTT-3.1.3-2]).
 
@@ -57,6 +59,23 @@ This is the first release, so these describe the API rather than changes:
 - A PUBLISH resent after a reconnect is checked against the new CONNACK's
   Maximum QoS and Retain Available. A resend the CONNACK no longer allows fails
   with `QoSNotSupported` or `RetainNotSupported`, and nothing is sent.
+- A QoS 1 publish whose PUBACK has a reason code of 0x80 or more gives
+  `PublishRejected`, as a PUBREC does (v5 §2.4). PUBCOMP always gives
+  `PublishAcknowledged`.
+- `ConnectReturnCode` is a newtype over the byte on the wire, with a pattern
+  for each named code. A reserved code is `ConnectReturnCode 9`; there is no
+  `ReturnReserved`.
+- `EncodeError` has the constructor `AuthenticationDataWithoutMethod`: a
+  CONNECT with Authentication Data and no Authentication Method is not sent
+  (v5 §3.1.2.11.10).
+- A `SharedSubscription` is refused on 3.1.1 with `UnsupportedInV311`. For a
+  3.1.1 server that offers `$share`, use a `PlainFilter` that starts with
+  `$share/`.
+- `mkClientId` and `mkSharedFilter` refuse U+0000. `SharedFilterError` has the
+  constructor `SharedGroupContainsNull`.
+- A stored session is not read when it holds a packet identifier of 0, one
+  identifier in two flows, a PUBLISH whose QoS does not fit its flow, or a
+  PUBLISH that cannot be sent again. The connect then starts without it.
 
 ### Known limits
 
