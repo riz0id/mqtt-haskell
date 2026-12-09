@@ -6,6 +6,8 @@ module Network.MQTT.Engine
     newEngine,
     step,
     AuthExchange (..),
+    AuthKind (..),
+    AuthTurn (..),
     ConnState (..),
     InFlight (..),
     Stage (..),
@@ -16,6 +18,7 @@ module Network.MQTT.Engine
     savedFlows,
     restoredEngine,
     sessionOutlives,
+    SessionState (..),
     PendingAck (..),
     Waiting (..)
   )
@@ -60,9 +63,9 @@ import Network.MQTT.Packet.Auth qualified as Auth
 -- | The engine's transition for one input, in the order the runtime must
 -- carry out its outputs.
 step :: Config -> Input -> Engine -> (Engine, [Output])
-step config input engine =
-  let ((), engine', outputs) = runRWS (dispatch input) config engine
-   in (engine', outputs)
+step config input engine = (engine', outputs)
+  where
+    ((), engine', outputs) = runRWS (dispatch input) config engine
 
 dispatch :: Input -> Transition ()
 dispatch input =

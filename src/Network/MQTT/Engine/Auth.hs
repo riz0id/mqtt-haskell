@@ -11,7 +11,7 @@ where
 
 import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (get, tell)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 
@@ -33,15 +33,20 @@ import Network.MQTT.ReasonCode
 startReauth :: RequestId -> Auth -> Transition ()
 startReauth requestId auth = do
   engine <- get
-  let method = negotiatedAuthMethod (engineNegotiated engine)
+
+  let method :: Maybe Text
+      method = negotiatedAuthMethod (engineNegotiated engine)
+
+  let packet :: Packet
       packet = AuthPacket (authWith reasonReAuthenticate method auth)
+
   if
     | engineConnState engine /= Connected -> refuse NotConnected
     | Nothing <- method -> refuse NotAuthenticated
     | engineAuthExchange engine /= NoExchange -> refuse AuthInProgress
     | Just err <- checkOutbound engine packet -> refuse err
     | otherwise -> do
-        update (\e -> stamp e {engineAuthExchange = ReauthExchange requestId, engineAuthPending = False})
+        update (\e -> stamp e {engineAuthExchange = Exchange (Reauth requestId) ServerTurn})
         send packet
   where
     refuse err = complete requestId (LocalFailure err)
@@ -56,54 +61,61 @@ authWith reason method auth =
 receiveAuth :: Auth -> Transition ()
 receiveAuth auth = do
   engine <- get
+
   let method = negotiatedAuthMethod (engineNegotiated engine)
+
   if
     | Nothing <- method ->
         protocolError "AUTH without an Authentication Method in CONNECT"
     | textToMaybe (propAuthenticationMethod (authProperties auth)) /= method ->
         protocolError "AUTH with a different Authentication Method than CONNECT"
-    | engineAuthPending engine ->
-        protocolError "AUTH while the previous one is still being answered"
     | otherwise -> case (engineAuthExchange engine, getReasonCode (authReason auth)) of
+        (Exchange _ HandlerTurn, _) ->
+          protocolError "AUTH while the previous one is still being answered"
         (NoExchange, _) ->
           protocolError "AUTH with no authentication exchange running"
-        (_, 0x18) -> do
-          update (\e -> e {engineAuthPending = True})
+        (Exchange kind ServerTurn, 0x18) -> do
+          update (\e -> e {engineAuthExchange = Exchange kind HandlerTurn})
           tell [AuthChallenge auth]
-        (ReauthExchange requestId, 0x00) -> do
+        (Exchange (Reauth requestId) ServerTurn, 0x00) -> do
           update (\e -> e {engineAuthExchange = NoExchange})
           complete requestId (Reauthenticated auth)
-        (ConnectExchange, _) ->
+        (Exchange ConnectAuth ServerTurn, _) ->
           protocolError "AUTH before CONNACK with a reason other than 0x18"
-        (ReauthExchange _, _) ->
+        (Exchange (Reauth _) ServerTurn, _) ->
           protocolError "AUTH during re-authentication with a reason other than 0x00 or 0x18"
 
 stepAuthAnswer :: Auth -> Transition ()
 stepAuthAnswer answer = do
   engine <- get
+
   let method = negotiatedAuthMethod (engineNegotiated engine)
-      packet = AuthPacket (authWith reasonContinueAuthentication method answer)
-  if
-    | not (awaitingAnswer engine) -> pure ()
-    | textToMaybe (propAuthenticationMethod (authProperties answer)) /= method ->
-        protocolError "authentication handler answered with a different Authentication Method"
-    | Just err <- checkOutbound engine packet ->
-        stepAuthFailed ("authentication answer cannot be sent: " <> Text.pack (show err))
-    | otherwise -> do
-        update (\e -> stamp e {engineAuthPending = False})
-        send packet
+
+  let packet = AuthPacket (authWith reasonContinueAuthentication method answer)
+
+  case awaitingAnswer engine of
+    Nothing -> pure ()
+    Just kind
+      | textToMaybe (propAuthenticationMethod (authProperties answer)) /= method ->
+          protocolError "authentication handler answered with a different Authentication Method"
+      | Just err <- checkOutbound engine packet ->
+          stepAuthFailed ("authentication answer cannot be sent: " <> Text.pack (show err))
+      | otherwise -> do
+          update (\e -> stamp e {engineAuthExchange = Exchange kind ServerTurn})
+          send packet
 
 stepAuthFailed :: Text -> Transition ()
 stepAuthFailed detail = do
   engine <- get
-  when (awaitingAnswer engine) $
+  when (isJust (awaitingAnswer engine)) $
     closeWithDisconnect
       (engineConnState engine == Connected)
       reasonUnspecifiedError
       (ClosedAuthFailed detail)
 
-awaitingAnswer :: Engine -> Bool
+-- | The exchange the handler has yet to answer, on an open connection.
+awaitingAnswer :: Engine -> Maybe AuthKind
 awaitingAnswer engine =
-  live engine
-    && engineAuthExchange engine /= NoExchange
-    && engineAuthPending engine
+  case engineAuthExchange engine of
+    Exchange kind HandlerTurn | live engine -> Just kind
+    _ -> Nothing

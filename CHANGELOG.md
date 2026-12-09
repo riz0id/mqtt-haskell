@@ -60,8 +60,10 @@ This is the first release, so these describe the API rather than changes:
   (v5 [MQTT-3.1.2-30]).
 - A received QoS 0 PUBLISH with DUP set is accepted with DUP cleared. The
   specification states DUP 0 as a rule for the sender only.
-- A publish that fails with `NotConnected` may still be sent later by
-  `reconnect`: delivery across a reconnect is at least once.
+- A publish already sent when the connection closes fails with
+  `NotConnected`, and `reconnect` sends it again if the session resumes
+  ([MQTT-4.4.0-1]): delivery across a reconnect is at least once. A publish
+  not yet sent fails with `NotConnected` and is never sent.
 - The client never follows a server redirection (Server Reference).
 - No automatic reconnect with backoff.
 - No TLS transport yet, and no WebSocket transport.

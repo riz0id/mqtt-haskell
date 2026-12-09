@@ -69,28 +69,30 @@ closeConnAckError detail = do
 protocolError :: Text -> Transition ()
 protocolError = closeProtocolError reasonProtocolError
 
--- | Fail the outstanding subscribe, unsubscribe, publish and re-authentication
--- requests, which cannot finish on a closed connection.
+-- | Fail the requests that cannot finish on a closed connection: the
+-- subscribes and unsubscribes sent, every request not yet sent, and a
+-- re-authentication. A publish already sent stays in flight, to be resent if
+-- the session resumes.
 abandonSubRequests :: Transition ()
 abandonSubRequests = do
   engine <- get
   let subscribes, flights :: Seq.Seq InFlight
       (subscribes, flights) = Seq.partition ((`elem` [SubackStage, UnsubackStage]) . stageKind . flightStage) (engineInFlight engine)
-      publishes, others :: Seq.Seq Waiting
-      (publishes, others) = Seq.partition isWaitingPublish (engineWaiting engine)
   put
     ( engine
         { engineInFlight = flights,
-          engineWaiting = publishes,
-          engineAuthExchange = NoExchange,
-          engineAuthPending = False
+          engineWaiting = mempty,
+          engineAuthExchange = NoExchange
         }
     )
-  mapM_ (\flight -> complete (flightRequestId flight) (LocalFailure NotConnected)) subscribes
-  mapM_ (\w -> complete (waitingRequestId w) (LocalFailure NotConnected)) others
+  mapM_ (mapM_ notConnected . flightRequestId) subscribes
+  mapM_ (notConnected . waitingRequestId) (engineWaiting engine)
   case engineAuthExchange engine of
-    ReauthExchange requestId -> complete requestId (LocalFailure NotConnected)
+    Exchange (Reauth requestId) _ -> notConnected requestId
     _ -> pure ()
+  where
+    notConnected :: RequestId -> Transition ()
+    notConnected requestId = complete requestId (LocalFailure NotConnected)
 
 startDisconnect :: RequestId -> Disconnect -> Transition ()
 startDisconnect requestId disconnect = do

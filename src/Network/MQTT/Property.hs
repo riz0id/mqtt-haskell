@@ -58,8 +58,8 @@ instance Ord PacketSize where
 
 -- | @since 1.0.0
 instance Show PacketSize where
-  show PacketSizeUnspecified = "PacketSizeUnspecified"
-  show (PacketSize n) = showString "PacketSize " (show n)
+  showsPrec _ PacketSizeUnspecified = showString "PacketSizeUnspecified"
+  showsPrec p (PacketSize n) = showsConstructor "PacketSize" p n
 
 pattern PacketSizeUnspecified :: PacketSize
 pattern PacketSizeUnspecified = PacketSize { getPacketSize = 0 }
@@ -83,9 +83,9 @@ newtype SessionExpiryInterval = SessionExpiryInterval
 
 -- | @since 1.0.0
 instance Show SessionExpiryInterval where
-  show SessionEndsOnClose = "SessionEndsOnClose"
-  show SessionNeverExpires = "SessionNeverExpires"
-  show (SessionExpiryInterval n) = showString "SessionExpiryInterval " (show n)
+  showsPrec _ SessionEndsOnClose = showString "SessionEndsOnClose"
+  showsPrec _ SessionNeverExpires = showString "SessionNeverExpires"
+  showsPrec p (SessionExpiryInterval n) = showsConstructor "SessionExpiryInterval" p n
 
 pattern SessionEndsOnClose :: SessionExpiryInterval
 pattern SessionEndsOnClose = SessionExpiryInterval { getSessionExpiryInterval = 0 }
@@ -109,8 +109,8 @@ instance Default KeepAlive where
 
 -- | @since 1.0.0
 instance Show KeepAlive where
-  show KeepAliveDisabled = "KeepAliveDisabled"
-  show (KeepAlive n) = showString "KeepAlive " (show n)
+  showsPrec _ KeepAliveDisabled = showString "KeepAliveDisabled"
+  showsPrec p (KeepAlive n) = showsConstructor "KeepAlive" p n
 
 pattern KeepAliveDisabled :: KeepAlive
 pattern KeepAliveDisabled = KeepAlive { getKeepAlive = 0 }
@@ -142,8 +142,8 @@ instance Ord MessageExpiryInterval where
 
 -- | @since 1.0.0
 instance Show MessageExpiryInterval where
-  show NoMessageExpiryInterval = "NoMessageExpiryInterval"
-  show (MessageExpiryInterval n) = showString "MessageExpiryInterval " (show n)
+  showsPrec _ NoMessageExpiryInterval = showString "NoMessageExpiryInterval"
+  showsPrec p (MessageExpiryInterval n) = showsConstructor "MessageExpiryInterval" p n
 
 pattern NoMessageExpiryInterval :: MessageExpiryInterval
 pattern NoMessageExpiryInterval = MessageExpiryInterval { getMessageExpiryInterval = Nothing }
@@ -169,8 +169,8 @@ instance Default TopicAlias where
 
 -- | @since 1.0.0
 instance Show TopicAlias where
-  show NoTopicAlias = "NoTopicAlias"
-  show (TopicAlias n) = showString "TopicAlias " (show n)
+  showsPrec _ NoTopicAlias = showString "NoTopicAlias"
+  showsPrec p (TopicAlias n) = showsConstructor "TopicAlias" p n
 
 pattern NoTopicAlias :: TopicAlias
 pattern NoTopicAlias = TopicAlias { getTopicAlias = 0 }
@@ -204,7 +204,7 @@ instance Enum ReceiveMaximum where
 
 -- | @since 1.0.0
 instance Show ReceiveMaximum where
-  show (ReceiveMaximum n) = showString "ReceiveMaximum " (show n)
+  showsPrec p (ReceiveMaximum n) = showsConstructor "ReceiveMaximum" p n
 
 -- ReceiveMaximum - Basic Operations -------------------------------------------
 
@@ -235,7 +235,7 @@ instance Enum SubscriptionIdentifier where
 
 -- | @since 1.0.0
 instance Show SubscriptionIdentifier where
-  show (SubscriptionIdentifier n) = showString "SubscriptionIdentifier " (show n)
+  showsPrec p (SubscriptionIdentifier n) = showsConstructor "SubscriptionIdentifier" p n
 
 -- SubscriptionIdentifier - Basic Operations -----------------------------------
 
@@ -246,3 +246,8 @@ mkSubscriptionIdentifier :: Alternative m => Word32 -> m SubscriptionIdentifier
 mkSubscriptionIdentifier n
   | getSubscriptionIdentifier maxBound < n || n < getSubscriptionIdentifier minBound = empty
   | otherwise = pure SubscriptionIdentifier { getSubscriptionIdentifier = n }
+
+-- Show ------------------------------------------------------------------------
+
+showsConstructor :: Show a => String -> Int -> a -> ShowS
+showsConstructor name p x = showParen (p > 10) (showString name . showChar ' ' . showsPrec 11 x)

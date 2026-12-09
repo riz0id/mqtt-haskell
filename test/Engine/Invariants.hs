@@ -413,7 +413,7 @@ input (Received packet) model =
                   }
            in if connAckSessionPresent ca
                 then opened {modelResendable = [pid | (pid, stage) <- modelOut model, publishStage stage]}
-                else opened {modelOut = filter (isSubStage . snd) (modelOut model), modelResendable = []}
+                else opened {modelOut = filter (isSubStage . snd) (modelOut model), modelResendable = [], modelPubrelOrder = []}
       | otherwise -> model
     (Open, PublishPacket p) ->
       case (messageQoS (publishMessage p), publishPacketId p) of
@@ -919,10 +919,10 @@ messageExpiry model trace =
     held pid flight
       | flightPacketId flight == pid
       , Engine.AwaitingPuback {} <- flightStage flight =
-          Just (flightRequestId flight)
+          flightRequestId flight
       | flightPacketId flight == pid
       , Engine.AwaitingPubrec {} <- flightStage flight =
-          Just (flightRequestId flight)
+          flightRequestId flight
       | otherwise = Nothing
 
 -- | The engine's own record agrees: no identifier is held twice by the

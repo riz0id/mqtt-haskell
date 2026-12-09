@@ -36,6 +36,8 @@ import Data.Attoparsec.ByteString qualified as AP
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
+import Data.IntMap.Strict (IntMap)
+import Data.IntMap.Strict qualified as IntMap
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -96,6 +98,36 @@ data PropertyContext
   | ForAuth
   deriving stock (Bounded, Enum, Eq, Show)
 
+data Property
+  = PropPayloadFormatIndicator
+  | PropMessageExpiryInterval
+  | PropContentType
+  | PropResponseTopic
+  | PropCorrelationData
+  | PropSubscriptionIdentifier
+  | PropSessionExpiryInterval
+  | PropAssignedClientIdentifier
+  | PropServerKeepAlive
+  | PropAuthenticationMethod
+  | PropAuthenticationData
+  | PropRequestProblemInformation
+  | PropWillDelayInterval
+  | PropRequestResponseInformation
+  | PropResponseInformation
+  | PropServerReference
+  | PropReasonString
+  | PropReceiveMaximum
+  | PropTopicAliasMaximum
+  | PropTopicAlias
+  | PropMaximumQoS
+  | PropRetainAvailable
+  | PropUserProperty
+  | PropMaximumPacketSize
+  | PropWildcardSubscriptionAvailable
+  | PropSubscriptionIdentifierAvailable
+  | PropSharedSubscriptionAvailable
+  deriving stock (Bounded, Enum, Eq, Show)
+
 type Field = (Word8, Maybe ByteString)
 
 encodeFields :: [Field] -> Maybe ByteString
@@ -106,107 +138,107 @@ encodeFields fields = do
   where
     entry (ident, value) = ByteString.cons ident <$> value
 
-whenNot :: Eq a => a -> Word8 -> (a -> Maybe ByteString) -> a -> [Field]
-whenNot d ident enc x
+whenNot :: Eq a => a -> Property -> (a -> Maybe ByteString) -> a -> [Field]
+whenNot d property enc x
   | x == d = []
-  | otherwise = [(ident, enc x)]
+  | otherwise = [(propertyId property, enc x)]
 
-whenJust :: Word8 -> (a -> Maybe ByteString) -> Maybe a -> [Field]
-whenJust ident enc = maybe [] (\x -> [(ident, enc x)])
+whenJust :: Property -> (a -> Maybe ByteString) -> Maybe a -> [Field]
+whenJust property enc = maybe [] (\x -> [(propertyId property, enc x)])
 
-each :: Word8 -> (a -> Maybe ByteString) -> [a] -> [Field]
-each ident enc xs = [(ident, enc x) | x <- xs]
+each :: Property -> (a -> Maybe ByteString) -> [a] -> [Field]
+each property enc xs = [(propertyId property, enc x) | x <- xs]
 
 connectFields :: Connect.ConnectProperties -> [Field]
 connectFields c@Connect.ConnectProperties {Connect.propUserProperties = users} =
   concat
-    [ whenNot SessionEndsOnClose 0x11 sessionExpiry (Connect.propSessionExpiryInterval c),
-      whenNot Text.empty 0x15 encodeString (Connect.propAuthenticationMethod c),
-      whenNot ByteString.empty 0x16 encodeBinary (Connect.propAuthenticationData c),
-      whenNot True 0x17 flag (Connect.propRequestProblemInformation c),
-      whenNot False 0x19 flag (Connect.propRequestResponseInformation c),
-      whenNot def 0x21 receiveMaximum (Connect.propReceiveMaximum c),
-      whenNot 0 0x22 word16 (Connect.propTopicAliasMaximum c),
-      each 0x26 encodeStringPair users,
-      whenNot def 0x27 packetSize (Connect.propMaximumPacketSize c)
+    [ whenNot SessionEndsOnClose PropSessionExpiryInterval sessionExpiry (Connect.propSessionExpiryInterval c),
+      whenNot Text.empty PropAuthenticationMethod encodeString (Connect.propAuthenticationMethod c),
+      whenNot ByteString.empty PropAuthenticationData encodeBinary (Connect.propAuthenticationData c),
+      whenNot True PropRequestProblemInformation flag (Connect.propRequestProblemInformation c),
+      whenNot False PropRequestResponseInformation flag (Connect.propRequestResponseInformation c),
+      whenNot def PropReceiveMaximum receiveMaximum (Connect.propReceiveMaximum c),
+      whenNot 0 PropTopicAliasMaximum word16 (Connect.propTopicAliasMaximum c),
+      each PropUserProperty encodeStringPair users,
+      whenNot def PropMaximumPacketSize packetSize (Connect.propMaximumPacketSize c)
     ]
 
 willFields :: Connect.WillProperties -> [Field]
 willFields w@Connect.WillProperties {Connect.propUserProperties = users} =
   concat
-    [ whenNot False 0x01 flag (Connect.propPayloadFormatIndicator w),
-      whenNot def 0x02 messageExpiry (Connect.propMessageExpiryInterval w),
-      whenJust 0x03 encodeString (Connect.propContentType w),
-      whenJust 0x08 encodeString (Connect.propResponseTopic w),
-      whenJust 0x09 encodeBinary (Connect.propCorrelationData w),
-      whenNot 0 0x18 word32 (Connect.propWillDelayInterval w),
-      each 0x26 encodeStringPair users
+    [ whenNot False PropPayloadFormatIndicator flag (Connect.propPayloadFormatIndicator w),
+      whenNot def PropMessageExpiryInterval messageExpiry (Connect.propMessageExpiryInterval w),
+      whenJust PropContentType encodeString (Connect.propContentType w),
+      whenJust PropResponseTopic encodeString (Connect.propResponseTopic w),
+      whenJust PropCorrelationData encodeBinary (Connect.propCorrelationData w),
+      whenNot 0 PropWillDelayInterval word32 (Connect.propWillDelayInterval w),
+      each PropUserProperty encodeStringPair users
     ]
 
 connAckFields :: ConnAck.ConnAckProperties -> [Field]
 connAckFields a =
   concat
-    [ whenNot SessionEndsOnClose 0x11 sessionExpiry (ConnAck.propSessionExpiryInterval a),
-      whenNot Text.empty 0x12 encodeString (ConnAck.propAssignedClientIdentifier a),
-      whenNot def 0x13 keepAlive (ConnAck.propServerKeepAlive a),
-      whenNot Text.empty 0x15 encodeString (ConnAck.propAuthenticationMethod a),
-      whenNot ByteString.empty 0x16 encodeBinary (ConnAck.propAuthenticationData a),
-      whenNot Text.empty 0x1A encodeString (ConnAck.propResponseInformation a),
-      whenNot Text.empty 0x1C encodeString (ConnAck.propServerReference a),
-      whenNot Text.empty 0x1F encodeString (ConnAck.propReasonString a),
-      whenNot def 0x21 receiveMaximum (ConnAck.propReceiveMaximum a),
-      whenNot 0 0x22 word16 (ConnAck.propTopicAliasMaximum a),
-      whenNot ExactlyOnce 0x24 qosByte (ConnAck.propMaximumQoS a),
-      whenNot True 0x25 flag (ConnAck.propRetainAvailable a),
-      each 0x26 encodeStringPair (ConnAck.propUserProperties a),
-      whenNot def 0x27 packetSize (ConnAck.propMaximumPacketSize a),
-      whenNot True 0x28 flag (ConnAck.propWildcardSubscriptionAvailable a),
-      whenNot True 0x29 flag (ConnAck.propSubscriptionIdentifierAvailable a),
-      whenNot True 0x2A flag (ConnAck.propSharedSubscriptionAvailable a)
+    [ whenNot SessionEndsOnClose PropSessionExpiryInterval sessionExpiry (ConnAck.propSessionExpiryInterval a),
+      whenNot Text.empty PropAssignedClientIdentifier encodeString (ConnAck.propAssignedClientIdentifier a),
+      whenNot def PropServerKeepAlive keepAlive (ConnAck.propServerKeepAlive a),
+      whenNot Text.empty PropAuthenticationMethod encodeString (ConnAck.propAuthenticationMethod a),
+      whenNot ByteString.empty PropAuthenticationData encodeBinary (ConnAck.propAuthenticationData a),
+      whenNot Text.empty PropResponseInformation encodeString (ConnAck.propResponseInformation a),
+      whenNot Text.empty PropServerReference encodeString (ConnAck.propServerReference a),
+      whenNot Text.empty PropReasonString encodeString (ConnAck.propReasonString a),
+      whenNot def PropReceiveMaximum receiveMaximum (ConnAck.propReceiveMaximum a),
+      whenNot 0 PropTopicAliasMaximum word16 (ConnAck.propTopicAliasMaximum a),
+      whenNot ExactlyOnce PropMaximumQoS qosByte (ConnAck.propMaximumQoS a),
+      whenNot True PropRetainAvailable flag (ConnAck.propRetainAvailable a),
+      each PropUserProperty encodeStringPair (ConnAck.propUserProperties a),
+      whenNot def PropMaximumPacketSize packetSize (ConnAck.propMaximumPacketSize a),
+      whenNot True PropWildcardSubscriptionAvailable flag (ConnAck.propWildcardSubscriptionAvailable a),
+      whenNot True PropSubscriptionIdentifierAvailable flag (ConnAck.propSubscriptionIdentifierAvailable a),
+      whenNot True PropSharedSubscriptionAvailable flag (ConnAck.propSharedSubscriptionAvailable a)
     ]
 
 publishFields :: Publish.PublishProperties -> [Field]
 publishFields p =
   concat
-    [ whenNot False 0x01 flag (Publish.propPayloadFormatIndicator p),
-      whenNot def 0x02 messageExpiry (Publish.propMessageExpiryInterval p),
-      whenJust 0x03 encodeString (Publish.propContentType p),
-      whenJust 0x08 encodeString (Publish.propResponseTopic p),
-      whenJust 0x09 encodeBinary (Publish.propCorrelationData p),
-      each 0x0B subscriptionIdentifier (Publish.propSubscriptionIdentifiers p),
-      whenNot def 0x23 topicAlias (Publish.propTopicAlias p),
-      each 0x26 encodeStringPair (Publish.propUserProperties p)
+    [ whenNot False PropPayloadFormatIndicator flag (Publish.propPayloadFormatIndicator p),
+      whenNot def PropMessageExpiryInterval messageExpiry (Publish.propMessageExpiryInterval p),
+      whenJust PropContentType encodeString (Publish.propContentType p),
+      whenJust PropResponseTopic encodeString (Publish.propResponseTopic p),
+      whenJust PropCorrelationData encodeBinary (Publish.propCorrelationData p),
+      each PropSubscriptionIdentifier subscriptionIdentifier (Publish.propSubscriptionIdentifiers p),
+      whenNot def PropTopicAlias topicAlias (Publish.propTopicAlias p),
+      each PropUserProperty encodeStringPair (Publish.propUserProperties p)
     ]
 
 ackFields :: Ack.AckProperties -> [Field]
 ackFields a =
-  whenJust 0x1F encodeString (Ack.propReasonString a)
-    ++ each 0x26 encodeStringPair (Ack.propUserProperties a)
+  whenJust PropReasonString encodeString (Ack.propReasonString a)
+    ++ each PropUserProperty encodeStringPair (Ack.propUserProperties a)
 
 subscribeFields :: Subscribe.SubscribeProperties -> [Field]
 subscribeFields s =
-  whenJust 0x0B subscriptionIdentifier (Subscribe.propSubscriptionIdentifier s)
-    ++ each 0x26 encodeStringPair (Subscribe.propUserProperties s)
+  whenJust PropSubscriptionIdentifier subscriptionIdentifier (Subscribe.propSubscriptionIdentifier s)
+    ++ each PropUserProperty encodeStringPair (Subscribe.propUserProperties s)
 
 unsubscribeFields :: Unsubscribe.UnsubscribeProperties -> [Field]
-unsubscribeFields u = each 0x26 encodeStringPair (Unsubscribe.propUserProperties u)
+unsubscribeFields u = each PropUserProperty encodeStringPair (Unsubscribe.propUserProperties u)
 
 disconnectFields :: Disconnect.DisconnectProperties -> [Field]
 disconnectFields d =
   concat
-    [ whenNot 0 0x11 word32 (Disconnect.propSessionExpiryInterval d),
-      whenNot Text.empty 0x1C encodeString (Disconnect.propServerReference d),
-      whenJust 0x1F encodeString (Disconnect.propReasonString d),
-      each 0x26 encodeStringPair (Disconnect.propUserProperties d)
+    [ whenNot 0 PropSessionExpiryInterval word32 (Disconnect.propSessionExpiryInterval d),
+      whenNot Text.empty PropServerReference encodeString (Disconnect.propServerReference d),
+      whenJust PropReasonString encodeString (Disconnect.propReasonString d),
+      each PropUserProperty encodeStringPair (Disconnect.propUserProperties d)
     ]
 
 authFields :: Auth.AuthProperties -> [Field]
 authFields a =
   concat
-    [ whenNot Text.empty 0x15 encodeString (Auth.propAuthenticationMethod a),
-      whenNot ByteString.empty 0x16 encodeBinary (Auth.propAuthenticationData a),
-      whenJust 0x1F encodeString (Auth.propReasonString a),
-      each 0x26 encodeStringPair (Auth.propUserProperties a)
+    [ whenNot Text.empty PropAuthenticationMethod encodeString (Auth.propAuthenticationMethod a),
+      whenNot ByteString.empty PropAuthenticationData encodeBinary (Auth.propAuthenticationData a),
+      whenJust PropReasonString encodeString (Auth.propReasonString a),
+      each PropUserProperty encodeStringPair (Auth.propUserProperties a)
     ]
 
 flag :: Bool -> Maybe ByteString
@@ -267,52 +299,68 @@ entries ctx = do
     then pure []
     else do
       ident <- parseVarInt
-      (contexts, parseValue) <- maybe (throwE (malformed "unknown property identifier")) pure (propertyRule ident)
-      unless (ctx `elem` contexts) (throwE (malformed "property not allowed in this packet"))
-      value <- parseValue
-      ((fromIntegral ident, value) :) <$> entries ctx
+      rule <- maybe (throwE (malformed "unknown property identifier")) pure (IntMap.lookup ident rules)
+      unless (ctx `elem` ruleContexts rule) (throwE (malformed "property not allowed in this packet"))
+      value <- ruleParser rule
+      ((ruleId rule, value) :) <$> entries ctx
 
--- | The contexts a property may appear in, and the parser of its value.
-propertyRule :: Int -> Maybe ([PropertyContext], Parser PropertyValue)
-propertyRule ident =
-  case ident of
-    0x01 -> Just ([ForPublish, ForWill], PByte <$> parseWord8)
-    0x02 -> Just ([ForPublish, ForWill], PWord32 <$> parseWord32)
-    0x03 -> Just ([ForPublish, ForWill], PString <$> parseString)
-    0x08 -> Just ([ForPublish, ForWill], PString <$> parseString)
-    0x09 -> Just ([ForPublish, ForWill], PBinary <$> parseBinary)
-    0x0B -> Just ([ForPublish, ForSubscribe], PVarInt <$> parseVarInt)
-    0x11 -> Just ([ForConnect, ForConnack, ForDisconnect], PWord32 <$> parseWord32)
-    0x12 -> Just ([ForConnack], PString <$> parseString)
-    0x13 -> Just ([ForConnack], PWord16 <$> parseWord16)
-    0x15 -> Just ([ForConnect, ForConnack, ForAuth], PString <$> parseString)
-    0x16 -> Just ([ForConnect, ForConnack, ForAuth], PBinary <$> parseBinary)
-    0x17 -> Just ([ForConnect], PByte <$> parseWord8)
-    0x18 -> Just ([ForWill], PWord32 <$> parseWord32)
-    0x19 -> Just ([ForConnect], PByte <$> parseWord8)
-    0x1A -> Just ([ForConnack], PString <$> parseString)
-    0x1C -> Just ([ForConnack, ForDisconnect], PString <$> parseString)
-    0x1F -> Just ([ForConnack, ForAck, ForDisconnect, ForAuth], PString <$> parseString)
-    0x21 -> Just ([ForConnect, ForConnack], PWord16 <$> parseWord16)
-    0x22 -> Just ([ForConnect, ForConnack], PWord16 <$> parseWord16)
-    0x23 -> Just ([ForPublish], PWord16 <$> parseWord16)
-    0x24 -> Just ([ForConnack], PByte <$> parseWord8)
-    0x25 -> Just ([ForConnack], PByte <$> parseWord8)
-    0x26 -> Just ([minBound .. maxBound], uncurry PStringPair <$> parseStringPair)
-    0x27 -> Just ([ForConnect, ForConnack], PWord32 <$> parseWord32)
-    0x28 -> Just ([ForConnack], PByte <$> parseWord8)
-    0x29 -> Just ([ForConnack], PByte <$> parseWord8)
-    0x2A -> Just ([ForConnack], PByte <$> parseWord8)
-    _ -> Nothing
+data Rule = Rule
+  { ruleId :: Word8
+  , ruleName :: Text
+  , ruleContexts :: [PropertyContext]
+  , ruleParser :: Parser PropertyValue
+  }
 
-once :: Text -> (PropertyValue -> Either DecodeError a) -> Word8 -> [Entry] -> Either DecodeError (Maybe a)
-once name p ident es = case [v | (i, v) <- es, i == ident] of
+-- | The identifier and name of a property, the contexts it may appear in, and
+-- the parser of its value.
+propertyRule :: Property -> Rule
+propertyRule property =
+  case property of
+    PropPayloadFormatIndicator -> Rule 0x01 "Payload Format Indicator" [ForPublish, ForWill] (PByte <$> parseWord8)
+    PropMessageExpiryInterval -> Rule 0x02 "Message Expiry Interval" [ForPublish, ForWill] (PWord32 <$> parseWord32)
+    PropContentType -> Rule 0x03 "Content Type" [ForPublish, ForWill] (PString <$> parseString)
+    PropResponseTopic -> Rule 0x08 "Response Topic" [ForPublish, ForWill] (PString <$> parseString)
+    PropCorrelationData -> Rule 0x09 "Correlation Data" [ForPublish, ForWill] (PBinary <$> parseBinary)
+    PropSubscriptionIdentifier -> Rule 0x0B "Subscription Identifier" [ForPublish, ForSubscribe] (PVarInt <$> parseVarInt)
+    PropSessionExpiryInterval -> Rule 0x11 "Session Expiry Interval" [ForConnect, ForConnack, ForDisconnect] (PWord32 <$> parseWord32)
+    PropAssignedClientIdentifier -> Rule 0x12 "Assigned Client Identifier" [ForConnack] (PString <$> parseString)
+    PropServerKeepAlive -> Rule 0x13 "Server Keep Alive" [ForConnack] (PWord16 <$> parseWord16)
+    PropAuthenticationMethod -> Rule 0x15 "Authentication Method" [ForConnect, ForConnack, ForAuth] (PString <$> parseString)
+    PropAuthenticationData -> Rule 0x16 "Authentication Data" [ForConnect, ForConnack, ForAuth] (PBinary <$> parseBinary)
+    PropRequestProblemInformation -> Rule 0x17 "Request Problem Information" [ForConnect] (PByte <$> parseWord8)
+    PropWillDelayInterval -> Rule 0x18 "Will Delay Interval" [ForWill] (PWord32 <$> parseWord32)
+    PropRequestResponseInformation -> Rule 0x19 "Request Response Information" [ForConnect] (PByte <$> parseWord8)
+    PropResponseInformation -> Rule 0x1A "Response Information" [ForConnack] (PString <$> parseString)
+    PropServerReference -> Rule 0x1C "Server Reference" [ForConnack, ForDisconnect] (PString <$> parseString)
+    PropReasonString -> Rule 0x1F "Reason String" [ForConnack, ForAck, ForDisconnect, ForAuth] (PString <$> parseString)
+    PropReceiveMaximum -> Rule 0x21 "Receive Maximum" [ForConnect, ForConnack] (PWord16 <$> parseWord16)
+    PropTopicAliasMaximum -> Rule 0x22 "Topic Alias Maximum" [ForConnect, ForConnack] (PWord16 <$> parseWord16)
+    PropTopicAlias -> Rule 0x23 "Topic Alias" [ForPublish] (PWord16 <$> parseWord16)
+    PropMaximumQoS -> Rule 0x24 "Maximum QoS" [ForConnack] (PByte <$> parseWord8)
+    PropRetainAvailable -> Rule 0x25 "Retain Available" [ForConnack] (PByte <$> parseWord8)
+    PropUserProperty -> Rule 0x26 "User Property" [minBound .. maxBound] (uncurry PStringPair <$> parseStringPair)
+    PropMaximumPacketSize -> Rule 0x27 "Maximum Packet Size" [ForConnect, ForConnack] (PWord32 <$> parseWord32)
+    PropWildcardSubscriptionAvailable -> Rule 0x28 "Wildcard Subscription Available" [ForConnack] (PByte <$> parseWord8)
+    PropSubscriptionIdentifierAvailable -> Rule 0x29 "Subscription Identifier Available" [ForConnack] (PByte <$> parseWord8)
+    PropSharedSubscriptionAvailable -> Rule 0x2A "Shared Subscription Available" [ForConnack] (PByte <$> parseWord8)
+
+propertyId :: Property -> Word8
+propertyId = ruleId . propertyRule
+
+propertyName :: Property -> Text
+propertyName = ruleName . propertyRule
+
+rules :: IntMap Rule
+rules = IntMap.fromList [(fromIntegral (ruleId rule), rule) | rule <- map propertyRule [minBound .. maxBound]]
+
+once :: Property -> (PropertyValue -> Either DecodeError a) -> [Entry] -> Either DecodeError (Maybe a)
+once property p es = case [v | (i, v) <- es, i == propertyId property] of
   [] -> Right Nothing
   [v] -> Just <$> p v
-  _ -> Left (duplicate name)
+  _ -> Left (duplicate property)
 
-repeated :: (PropertyValue -> Either DecodeError a) -> Word8 -> [Entry] -> Either DecodeError [a]
-repeated p ident es = traverse p [v | (i, v) <- es, i == ident]
+repeated :: Property -> (PropertyValue -> Either DecodeError a) -> [Entry] -> Either DecodeError [a]
+repeated property p es = traverse p [v | (i, v) <- es, i == propertyId property]
 
 asByte :: PropertyValue -> Either DecodeError Word8
 asByte (PByte b) = Right b
@@ -357,10 +405,10 @@ messageExpiryValue :: PropertyValue -> Either DecodeError MessageExpiryInterval
 messageExpiryValue = fmap (MessageExpiryInterval . Just) . asWord32
 
 receiveMaximumValue :: PropertyValue -> Either DecodeError ReceiveMaximum
-receiveMaximumValue v = ReceiveMaximum <$> (asWord16 v >>= require "Receive Maximum" (/= 0))
+receiveMaximumValue v = ReceiveMaximum <$> (asWord16 v >>= require PropReceiveMaximum (/= 0))
 
 packetSizeValue :: PropertyValue -> Either DecodeError PacketSize
-packetSizeValue v = PacketSize <$> (asWord32 v >>= require "Maximum Packet Size" (/= 0))
+packetSizeValue v = PacketSize <$> (asWord32 v >>= require PropMaximumPacketSize (/= 0))
 
 topicAliasValue :: PropertyValue -> Either DecodeError TopicAlias
 topicAliasValue v = TopicAlias <$> (asWord16 v >>= requireTopicAlias)
@@ -368,19 +416,19 @@ topicAliasValue v = TopicAlias <$> (asWord16 v >>= requireTopicAlias)
 subscriptionIdentifierValue :: PropertyValue -> Either DecodeError SubscriptionIdentifier
 subscriptionIdentifierValue v = do
   n <- asVarInt v
-  maybe (Left (protocolError "Subscription Identifier has an invalid value")) pure (integralToSubscriptionIdentifier n)
+  maybe (Left (invalid protocolError PropSubscriptionIdentifier)) pure (integralToSubscriptionIdentifier n)
 
 connectFromEntries :: [Entry] -> Either DecodeError Connect.ConnectProperties
 connectFromEntries es = do
-  sessionExpiryV <- once "Session Expiry Interval" sessionExpiryValue 0x11 es
-  authMethod <- once "Authentication Method" asText 0x15 es
-  authData <- once "Authentication Data" asBinary 0x16 es
-  problemInfo <- once "Request Problem Information" (flagValue protocolError "Request Problem Information") 0x17 es
-  responseInfo <- once "Request Response Information" (flagValue protocolError "Request Response Information") 0x19 es
-  receiveMax <- once "Receive Maximum" receiveMaximumValue 0x21 es
-  aliasMax <- once "Topic Alias Maximum" asWord16 0x22 es
-  users <- repeated asStringPair 0x26 es
-  maxPacket <- once "Maximum Packet Size" packetSizeValue 0x27 es
+  sessionExpiryV <- once PropSessionExpiryInterval sessionExpiryValue es
+  authMethod <- once PropAuthenticationMethod asText es
+  authData <- once PropAuthenticationData asBinary es
+  problemInfo <- once PropRequestProblemInformation (flagValue protocolError PropRequestProblemInformation) es
+  responseInfo <- once PropRequestResponseInformation (flagValue protocolError PropRequestResponseInformation) es
+  receiveMax <- once PropReceiveMaximum receiveMaximumValue es
+  aliasMax <- once PropTopicAliasMaximum asWord16 es
+  users <- repeated PropUserProperty asStringPair es
+  maxPacket <- once PropMaximumPacketSize packetSizeValue es
   pure
     Connect.ConnectProperties
       { Connect.propSessionExpiryInterval = fromMaybe SessionEndsOnClose sessionExpiryV,
@@ -396,13 +444,13 @@ connectFromEntries es = do
 
 willFromEntries :: [Entry] -> Either DecodeError Connect.WillProperties
 willFromEntries es = do
-  payloadFormat <- once "Payload Format Indicator" (flagValue malformed "Payload Format Indicator") 0x01 es
-  expiry <- once "Message Expiry Interval" messageExpiryValue 0x02 es
-  contentType <- once "Content Type" asText 0x03 es
-  responseTopic <- once "Response Topic" asText 0x08 es
-  correlation <- once "Correlation Data" asBinary 0x09 es
-  willDelay <- once "Will Delay Interval" asWord32 0x18 es
-  users <- repeated asStringPair 0x26 es
+  payloadFormat <- once PropPayloadFormatIndicator (flagValue malformed PropPayloadFormatIndicator) es
+  expiry <- once PropMessageExpiryInterval messageExpiryValue es
+  contentType <- once PropContentType asText es
+  responseTopic <- once PropResponseTopic asText es
+  correlation <- once PropCorrelationData asBinary es
+  willDelay <- once PropWillDelayInterval asWord32 es
+  users <- repeated PropUserProperty asStringPair es
   pure
     Connect.WillProperties
       { Connect.propPayloadFormatIndicator = fromMaybe False payloadFormat,
@@ -416,23 +464,23 @@ willFromEntries es = do
 
 connAckFromEntries :: [Entry] -> Either DecodeError ConnAck.ConnAckProperties
 connAckFromEntries es = do
-  sessionExpiryV <- once "Session Expiry Interval" sessionExpiryValue 0x11 es
-  clientId <- once "Assigned Client Identifier" asText 0x12 es
-  serverKeepAlive <- once "Server Keep Alive" keepAliveValue 0x13 es
-  authMethod <- once "Authentication Method" asText 0x15 es
-  authData <- once "Authentication Data" asBinary 0x16 es
-  responseInfo <- once "Response Information" asText 0x1A es
-  serverRef <- once "Server Reference" asText 0x1C es
-  reasonString <- once "Reason String" asText 0x1F es
-  receiveMax <- once "Receive Maximum" receiveMaximumValue 0x21 es
-  aliasMax <- once "Topic Alias Maximum" asWord16 0x22 es
-  maxQoS <- once "Maximum QoS" maximumQoSValue 0x24 es
-  retain <- once "Retain Available" (flagValue protocolError "Retain Available") 0x25 es
-  users <- repeated asStringPair 0x26 es
-  maxPacket <- once "Maximum Packet Size" packetSizeValue 0x27 es
-  wildcard <- once "Wildcard Subscription Available" (flagValue protocolError "Wildcard Subscription Available") 0x28 es
-  subIdAvailable <- once "Subscription Identifier Available" (flagValue protocolError "Subscription Identifier Available") 0x29 es
-  shared <- once "Shared Subscription Available" (flagValue protocolError "Shared Subscription Available") 0x2A es
+  sessionExpiryV <- once PropSessionExpiryInterval sessionExpiryValue es
+  clientId <- once PropAssignedClientIdentifier asText es
+  serverKeepAlive <- once PropServerKeepAlive keepAliveValue es
+  authMethod <- once PropAuthenticationMethod asText es
+  authData <- once PropAuthenticationData asBinary es
+  responseInfo <- once PropResponseInformation asText es
+  serverRef <- once PropServerReference asText es
+  reasonString <- once PropReasonString asText es
+  receiveMax <- once PropReceiveMaximum receiveMaximumValue es
+  aliasMax <- once PropTopicAliasMaximum asWord16 es
+  maxQoS <- once PropMaximumQoS maximumQoSValue es
+  retain <- once PropRetainAvailable (flagValue protocolError PropRetainAvailable) es
+  users <- repeated PropUserProperty asStringPair es
+  maxPacket <- once PropMaximumPacketSize packetSizeValue es
+  wildcard <- once PropWildcardSubscriptionAvailable (flagValue protocolError PropWildcardSubscriptionAvailable) es
+  subIdAvailable <- once PropSubscriptionIdentifierAvailable (flagValue protocolError PropSubscriptionIdentifierAvailable) es
+  shared <- once PropSharedSubscriptionAvailable (flagValue protocolError PropSharedSubscriptionAvailable) es
   pure
     ConnAck.ConnAckProperties
       { ConnAck.propSessionExpiryInterval = fromMaybe SessionEndsOnClose sessionExpiryV,
@@ -456,14 +504,14 @@ connAckFromEntries es = do
 
 publishFromEntries :: [Entry] -> Either DecodeError Publish.PublishProperties
 publishFromEntries es = do
-  payloadFormat <- once "Payload Format Indicator" (flagValue malformed "Payload Format Indicator") 0x01 es
-  expiry <- once "Message Expiry Interval" messageExpiryValue 0x02 es
-  contentType <- once "Content Type" asText 0x03 es
-  responseTopic <- once "Response Topic" asText 0x08 es
-  correlation <- once "Correlation Data" asBinary 0x09 es
-  subIds <- repeated subscriptionIdentifierValue 0x0B es
-  alias <- once "Topic Alias" topicAliasValue 0x23 es
-  users <- repeated asStringPair 0x26 es
+  payloadFormat <- once PropPayloadFormatIndicator (flagValue malformed PropPayloadFormatIndicator) es
+  expiry <- once PropMessageExpiryInterval messageExpiryValue es
+  contentType <- once PropContentType asText es
+  responseTopic <- once PropResponseTopic asText es
+  correlation <- once PropCorrelationData asBinary es
+  subIds <- repeated PropSubscriptionIdentifier subscriptionIdentifierValue es
+  alias <- once PropTopicAlias topicAliasValue es
+  users <- repeated PropUserProperty asStringPair es
   pure
     Publish.PublishProperties
       { Publish.propPayloadFormatIndicator = fromMaybe False payloadFormat,
@@ -478,27 +526,27 @@ publishFromEntries es = do
 
 ackFromEntries :: [Entry] -> Either DecodeError Ack.AckProperties
 ackFromEntries es = do
-  reasonString <- once "Reason String" asText 0x1F es
-  users <- repeated asStringPair 0x26 es
+  reasonString <- once PropReasonString asText es
+  users <- repeated PropUserProperty asStringPair es
   pure Ack.AckProperties {Ack.propReasonString = reasonString, Ack.propUserProperties = users}
 
 subscribeFromEntries :: [Entry] -> Either DecodeError Subscribe.SubscribeProperties
 subscribeFromEntries es = do
-  subId <- once "Subscription Identifier" subscriptionIdentifierValue 0x0B es
-  users <- repeated asStringPair 0x26 es
+  subId <- once PropSubscriptionIdentifier subscriptionIdentifierValue es
+  users <- repeated PropUserProperty asStringPair es
   pure Subscribe.SubscribeProperties {Subscribe.propSubscriptionIdentifier = subId, Subscribe.propUserProperties = users}
 
 unsubscribeFromEntries :: [Entry] -> Either DecodeError Unsubscribe.UnsubscribeProperties
 unsubscribeFromEntries es = do
-  users <- repeated asStringPair 0x26 es
+  users <- repeated PropUserProperty asStringPair es
   pure Unsubscribe.UnsubscribeProperties {Unsubscribe.propUserProperties = users}
 
 disconnectFromEntries :: [Entry] -> Either DecodeError Disconnect.DisconnectProperties
 disconnectFromEntries es = do
-  sessionExpiryV <- once "Session Expiry Interval" asWord32 0x11 es
-  serverRef <- once "Server Reference" asText 0x1C es
-  reasonString <- once "Reason String" asText 0x1F es
-  users <- repeated asStringPair 0x26 es
+  sessionExpiryV <- once PropSessionExpiryInterval asWord32 es
+  serverRef <- once PropServerReference asText es
+  reasonString <- once PropReasonString asText es
+  users <- repeated PropUserProperty asStringPair es
   pure
     Disconnect.DisconnectProperties
       { Disconnect.propSessionExpiryInterval = fromMaybe 0 sessionExpiryV,
@@ -509,10 +557,10 @@ disconnectFromEntries es = do
 
 authFromEntries :: [Entry] -> Either DecodeError Auth.AuthProperties
 authFromEntries es = do
-  authMethod <- once "Authentication Method" asText 0x15 es
-  authData <- once "Authentication Data" asBinary 0x16 es
-  reasonString <- once "Reason String" asText 0x1F es
-  users <- repeated asStringPair 0x26 es
+  authMethod <- once PropAuthenticationMethod asText es
+  authData <- once PropAuthenticationData asBinary es
+  reasonString <- once PropReasonString asText es
+  users <- repeated PropUserProperty asStringPair es
   pure
     Auth.AuthProperties
       { Auth.propAuthenticationMethod = fromMaybe Text.empty authMethod,
@@ -521,28 +569,31 @@ authFromEntries es = do
         Auth.propUserProperties = users
       }
 
-duplicate :: Text -> DecodeError
-duplicate name = DecodeError ProtocolError (name <> " included more than once")
+duplicate :: Property -> DecodeError
+duplicate property = DecodeError ProtocolError (propertyName property <> " included more than once")
 
-require :: Text -> (a -> Bool) -> a -> Either DecodeError a
-require name ok v =
+invalid :: (Text -> DecodeError) -> Property -> DecodeError
+invalid err property = err (propertyName property <> " has an invalid value")
+
+require :: Property -> (a -> Bool) -> a -> Either DecodeError a
+require property ok v =
   if ok v
     then pure v
-    else Left (DecodeError ProtocolError (name <> " has an invalid value"))
+    else Left (invalid (DecodeError ProtocolError) property)
 
 requireTopicAlias :: Word16 -> Either DecodeError Word16
 requireTopicAlias v =
   if v /= 0
     then pure v
-    else Left (DecodeError TopicAliasInvalid "Topic Alias has an invalid value")
+    else Left (invalid (DecodeError TopicAliasInvalid) PropTopicAlias)
 
-flagValue :: (Text -> DecodeError) -> Text -> PropertyValue -> Either DecodeError Bool
-flagValue err name v = do
+flagValue :: (Text -> DecodeError) -> Property -> PropertyValue -> Either DecodeError Bool
+flagValue err property v = do
   b <- asByte v
   case b of
     0 -> pure False
     1 -> pure True
-    _ -> Left (err (name <> " has an invalid value"))
+    _ -> Left (invalid err property)
 
 maximumQoSValue :: PropertyValue -> Either DecodeError QoS
 maximumQoSValue v = do
@@ -550,4 +601,4 @@ maximumQoSValue v = do
   case b of
     0 -> pure AtMostOnce
     1 -> pure AtLeastOnce
-    _ -> Left (protocolError "Maximum QoS has an invalid value")
+    _ -> Left (invalid protocolError PropMaximumQoS)

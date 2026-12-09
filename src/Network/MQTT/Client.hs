@@ -28,7 +28,6 @@ import Control.Concurrent.STM
     newTQueueIO,
     newTVarIO,
     orElse,
-    putTMVar,
     readTBQueue,
     readTMVar,
     readTVar,
@@ -52,7 +51,7 @@ import Data.Word (Word64)
 import System.IO.Error (eofErrorType, mkIOError)
 import System.Timeout (timeout)
 
-import Network.MQTT.ClientId (ClientId (..))
+import Network.MQTT.ClientId (nullClientId)
 import Network.MQTT.Client.ConnectOptions
   ( ConnectOptions (..),
     SessionPolicy (..),
@@ -90,34 +89,29 @@ import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
 connect :: ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
 connect options = do
   next <- newTVarIO 0
-  initial <- startingEngine options next
+  initial <- startingEngine options next `onException` closeQuietly (optionsTransport options)
   result <- connectFrom options next initial
   pure (either (Left . fst) Right result)
 
 connectFrom :: ConnectOptions -> TVar Word64 -> Engine -> IO (Either (ConnectError, Maybe Engine) (Client, ConnAck))
 connectFrom options next initial
   | optionsVersion options == MQTT311
-  , Text.null (getClientId (optionsClientId options))
-  , PersistentSession _ <- optionsSession options = do
-      closeQuietly transport
-      pure (Left (ConnectEmptyClientId, Nothing))
+  , nullClientId (optionsClientId options)
+  , PersistentSession _ <- optionsSession options =
+      refuseConnect options (ConnectEmptyClientId, Nothing)
   | Just _ <- optionsAuth options
-  , Text.null (propAuthenticationMethod (optionsProperties options)) = do
-      closeQuietly transport
-      pure (Left (ConnectLocalFailure AuthMethodMissing, Nothing))
-  | otherwise =
-      case encodedLength version (ConnectPacket packet) of
+  , Text.null (propAuthenticationMethod (optionsProperties options)) =
+      refuseConnect options (ConnectLocalFailure AuthMethodMissing, Nothing)
+  | Left err <- encodedLength version (ConnectPacket packet) =
+      refuseConnect options (ConnectLocalFailure (InvalidRequest err), Nothing)
+  | otherwise = mask \restore -> do
+      client <- start `onException` closeQuietly transport
+      result <- restore (awaitConnack client) `onException` shutdown client
+      case result of
         Left err -> do
-          closeQuietly transport
-          pure (Left (ConnectLocalFailure (InvalidRequest err), Nothing))
-        Right _ -> mask \restore -> do
-          client <- start `onException` closeQuietly transport
-          result <- restore (awaitConnack client) `onException` shutdown client
-          case result of
-            Left err -> do
-              final <- atomically (tryTakeTMVar (clientFinalEngine client))
-              pure (Left (err, final))
-            Right connected -> pure (Right connected)
+          final <- atomically (tryTakeTMVar (clientFinalEngine client))
+          pure (Left (err, final))
+        Right connected -> pure (Right connected)
   where
     version :: ProtocolVersion
     version = optionsVersion options
@@ -133,8 +127,7 @@ connectFrom options next initial
       client <- newClient options next
       workers <- mapM (\worker -> asyncWithUnmask (\unmask -> unmask (worker client))) [readerThread, tickerThread, deliveryThread]
       atomically (writeTVar (clientWorkers client) workers)
-      engine <- asyncWithUnmask (\unmask -> engineThread unmask (optionsConfig options) client initial)
-      atomically (putTMVar (clientEngineThread client) engine)
+      void (asyncWithUnmask (\unmask -> unmask (engineThread (optionsConfig options) client initial)))
       pure client
 
     awaitConnack :: Client -> IO (Either ConnectError (Client, ConnAck))
@@ -151,6 +144,11 @@ connectFrom options next initial
 
     micros :: Word64 -> Int
     micros ns = fromIntegral (min (fromIntegral (maxBound :: Int)) ((ns + 999) `div` 1000))
+
+refuseConnect :: ConnectOptions -> e -> IO (Either e a)
+refuseConnect options err = do
+  closeQuietly (optionsTransport options)
+  pure (Left err)
 
 optionsConfig :: ConnectOptions -> Config
 optionsConfig options =
@@ -244,7 +242,7 @@ newClient options next = do
   closed <- newTVarIO Nothing
   finished <- newEmptyTMVarIO
   workers <- newTVarIO []
-  engine <- newEmptyTMVarIO
+  stop <- newEmptyTMVarIO
   final <- newEmptyTMVarIO
   pure
     Client
@@ -258,7 +256,7 @@ newClient options next = do
       , clientClosed = closed
       , clientFinished = finished
       , clientWorkers = workers
-      , clientEngineThread = engine
+      , clientStop = stop
       , clientFinalEngine = final
       , clientTransport = optionsTransport options
       , clientVersion = optionsVersion options
@@ -344,9 +342,7 @@ reconnect old options = do
                   Right connected -> pure (Right connected)
   where
     refuse :: LocalError -> IO (Either ConnectError (Client, ConnAck))
-    refuse err = do
-      closeQuietly (optionsTransport options)
-      pure (Left (ConnectLocalFailure err))
+    refuse = refuseConnect options . ConnectLocalFailure
 
     putBack :: Engine -> IO ()
     putBack engine = atomically (void (tryPutTMVar (clientFinalEngine old) engine))

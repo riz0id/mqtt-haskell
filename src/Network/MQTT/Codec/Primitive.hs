@@ -34,11 +34,11 @@ import Data.Attoparsec.Binary (anyWord16be, anyWord32be)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
-import qualified Data.ByteString as ByteString
+import Data.ByteString qualified as ByteString
 import Data.List (intercalate)
 import Data.Text (Text)
-import qualified Data.Text as Text
-import qualified Data.Text.Encoding as Text
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 import Data.Word (Word16, Word32, Word8)
 
 import Network.MQTT.Codec.Error

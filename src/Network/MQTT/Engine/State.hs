@@ -6,8 +6,12 @@ module Network.MQTT.Engine.State
     newEngine,
     ConnState (..),
     AuthExchange (..),
+    AuthKind (..),
+    AuthTurn (..),
     Negotiated (..),
-    initialNegotiated,
+    defaultNegotiated,
+    SessionState (..),
+    defaultSession,
     InFlight (..),
     Stage (..),
     StageKind (..),
@@ -30,7 +34,6 @@ module Network.MQTT.Engine.State
     disconnectWith,
     successAck,
     textToMaybe,
-    defaultReceiveMaximum,
     nanosPerSecond
   )
 where
@@ -66,12 +69,14 @@ import Network.MQTT.ReasonCode (ReasonCode, reasonSuccess)
 import Network.MQTT.Subscription (Subscription)
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
 import Network.MQTT.TopicName (TopicName)
+import Data.Default (Default (..))
+
+-- Engine ----------------------------------------------------------------------
 
 data Engine = Engine
   { engineVersion :: ProtocolVersion
   , engineConnState :: ConnState
   , engineNegotiated :: Negotiated
-  , engineReserved :: Set PacketId
   , engineInFlight :: Seq InFlight
   , engineWaiting :: Seq Waiting
   , engineInboundQoS2 :: Set PacketId
@@ -82,14 +87,9 @@ data Engine = Engine
   , engineLastSent :: Maybe MonoTime
   , enginePingSent :: Maybe MonoTime
   , engineConnectRequest :: Maybe RequestId
-  , engineCleanStart :: Bool
-  , engineHasSession :: Bool
-  , engineSessionClientId :: Maybe ClientId
-  , engineSessionExpiry :: Word32
-  , engineAccepted :: Bool
+  , engineSession :: SessionState
   , engineClock :: Maybe MonoTime
   , engineAuthExchange :: AuthExchange
-  , engineAuthPending :: Bool
   }
   deriving stock (Eq, Show)
 
@@ -116,8 +116,7 @@ newEngine version =
   Engine
     { engineVersion = version
     , engineConnState = Idle
-    , engineNegotiated = initialNegotiated
-    , engineReserved = mempty
+    , engineNegotiated = def
     , engineInFlight = mempty
     , engineWaiting = mempty
     , engineInboundQoS2 = mempty
@@ -128,28 +127,44 @@ newEngine version =
     , engineLastSent = Nothing
     , enginePingSent = Nothing
     , engineConnectRequest = Nothing
-    , engineCleanStart = False
-    , engineHasSession = False
-    , engineSessionClientId = Nothing
-    , engineSessionExpiry = 0
-    , engineAccepted = False
+    , engineSession = def
     , engineClock = Nothing
     , engineAuthExchange = NoExchange
-    , engineAuthPending = False
     }
+
+-- ConnState -------------------------------------------------------------------
 
 data ConnState
   = Idle
   | Connecting
   | Connected
   | Disconnecting
-  deriving stock (Eq, Show)
+  deriving stock (Bounded, Enum, Eq, Ord, Show)
+
+-- AuthExchange ----------------------------------------------------------------
 
 data AuthExchange
   = NoExchange
-  | ConnectExchange
-  | ReauthExchange RequestId
+  | Exchange AuthKind AuthTurn
   deriving stock (Eq, Show)
+
+-- AuthKind --------------------------------------------------------------------
+
+data AuthKind
+  = ConnectAuth
+  | Reauth RequestId
+  deriving stock (Eq, Show)
+
+-- AuthTurn --------------------------------------------------------------------
+
+-- | Who acts next in an exchange: the server, or the handler answering the
+-- server's AUTH.
+data AuthTurn
+  = ServerTurn
+  | HandlerTurn
+  deriving stock (Bounded, Enum, Eq, Show)
+
+-- Negotiated ------------------------------------------------------------------
 
 data Negotiated = Negotiated
   { negotiatedKeepAlive :: Word16
@@ -169,8 +184,16 @@ data Negotiated = Negotiated
   }
   deriving stock (Eq, Show)
 
-initialNegotiated :: Negotiated
-initialNegotiated =
+-- | Implemented via 'defaultSession'.
+--
+-- @since 1.0.0
+instance Default Negotiated where
+  def = defaultNegotiated
+
+-- Negotiated - Basic Operations ----------------------------------------------
+
+defaultNegotiated :: Negotiated
+defaultNegotiated =
   Negotiated
     { negotiatedKeepAlive = 0
     , negotiatedSendMaxPacket = Nothing
@@ -183,19 +206,69 @@ initialNegotiated =
     , negotiatedSharedAvailable = True
     , negotiatedSubIdAvailable = True
     , negotiatedAuthMethod = Nothing
-    , negotiatedReceiveQuota = defaultReceiveMaximum
-    , negotiatedServerReceiveMax = defaultReceiveMaximum
+    , negotiatedReceiveQuota = maxBound
+    , negotiatedServerReceiveMax = maxBound
     , negotiatedProblemInfoOff = False
     }
 
+-- SessionState ----------------------------------------------------------------
+
+-- | The session the engine holds, and the CONNECT that last opened or resumed
+-- it.
+data SessionState = SessionState
+  { sessionCleanStart :: Bool
+  , sessionExists :: Bool
+  , sessionClientId :: Maybe ClientId
+  , sessionExpiry :: Word32
+  , sessionAccepted :: Bool
+  }
+  deriving stock (Eq, Show)
+
+-- | Implemented via 'defaultSession'.
+--
+-- @since 1.0.0
+instance Default SessionState where
+  def = defaultSession
+
+-- SessionState - Basic Operations ---------------------------------------------
+
+defaultSession :: SessionState
+defaultSession =
+  SessionState
+    { sessionCleanStart = False
+    , sessionExists = False
+    , sessionClientId = Nothing
+    , sessionExpiry = 0
+    , sessionAccepted = False
+    }
+
+-- InFlight --------------------------------------------------------------------
+
+-- | A packet identifier in use. A publish dropped when its session resumed
+-- has no request: its caller is answered, and it holds the identifier until
+-- the server's acknowledgements end it.
 data InFlight = InFlight
-  { flightRequestId :: RequestId
+  { flightRequestId :: Maybe RequestId
   , flightPacketId :: PacketId
   , flightStage :: Stage
   , flightHoldsQuota :: Bool
   }
   deriving stock (Eq, Show)
 
+-- StageKind -------------------------------------------------------------------
+
+data StageKind
+  = PubackStage
+  | PubrecStage
+  | PubcompStage
+  | SubackStage
+  | UnsubackStage
+  deriving stock (Bounded, Enum, Eq, Ord, Show)
+
+-- Stage -----------------------------------------------------------------------
+
+-- | What an in-flight request waits for. A publish keeps its message as
+-- requested and the time the message expires, if it does.
 data Stage
   = AwaitingPuback (Message PublishProperties) (Maybe MonoTime)
   | AwaitingPubrec (Message PublishProperties) (Maybe MonoTime)
@@ -204,13 +277,7 @@ data Stage
   | AwaitingUnsuback Int
   deriving stock (Eq, Show)
 
-data StageKind
-  = PubackStage
-  | PubrecStage
-  | PubcompStage
-  | SubackStage
-  | UnsubackStage
-  deriving stock (Bounded, Enum, Eq, Show)
+-- Stage - Basic Operations ----------------------------------------------------
 
 stageKind :: Stage -> StageKind
 stageKind AwaitingPuback {} = PubackStage
@@ -232,6 +299,8 @@ quotaLeft engine
     held :: Word16
     held = fromIntegral (length (filter flightHoldsQuota (toList (engineInFlight engine))))
 
+-- | A request not yet sent. A publish keeps the time its message expires, if
+-- it does.
 data Waiting
   = WaitingPublish RequestId (Message PublishProperties) (Maybe MonoTime)
   | WaitingSubscribe RequestId (NonEmpty Subscription) SubscribeProperties
@@ -262,7 +331,6 @@ toIdle engine =
   (resetTimers engine)
     { engineConnState = Idle
     , engineAuthExchange = NoExchange
-    , engineAuthPending = False
     }
 
 resetTimers :: Engine -> Engine
@@ -282,7 +350,11 @@ checkOutbound engine packet =
       | otherwise -> Nothing
 
 forgetFlows :: Engine -> Engine
-forgetFlows engine = engine {engineInFlight = mempty, engineInboundQoS2 = mempty, engineReserved = mempty}
+forgetFlows engine =
+  engine
+    { engineInFlight = mempty
+    , engineInboundQoS2 = mempty
+    }
 
 disconnectWith :: ReasonCode -> Disconnect
 disconnectWith reason =
@@ -309,9 +381,6 @@ textToMaybe :: Text -> Maybe Text
 textToMaybe text
   | Text.null text = Nothing
   | otherwise = Just text
-
-defaultReceiveMaximum :: Word16
-defaultReceiveMaximum = 65535
 
 nanosPerSecond :: Word64
 nanosPerSecond = 1000000000

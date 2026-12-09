@@ -12,7 +12,6 @@ import Data.Word (Word64)
 
 import Network.MQTT.Engine.Close (closeWith)
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine.Expiry (expiryInterval, remainingExpiry)
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
@@ -23,22 +22,20 @@ import Network.MQTT.Packet (Packet (..))
 
 stepTick :: MonoTime -> Transition ()
 stepTick now = do
-  expireWaiting
+  expireWaiting now
   tickKeepAlive now
 
 -- | Fail the publishes whose Message Expiry Interval has run out while waiting.
-expireWaiting :: Transition ()
-expireWaiting = do
+expireWaiting :: MonoTime -> Transition ()
+expireWaiting now = do
   engine <- get
-  let (expired, kept) = Seq.partition (hasExpired engine) (engineWaiting engine)
+  let (expired, kept) = Seq.partition hasExpired (engineWaiting engine)
   put engine {engineWaiting = kept}
   mapM_ (\w -> complete (waitingRequestId w) (LocalFailure MessageExpired)) expired
   where
-    hasExpired :: Engine -> Waiting -> Bool
-    hasExpired engine (WaitingPublish _ message requested@(Just _))
-      | Just interval <- expiryInterval message =
-          remainingExpiry engine requested interval <= 0
-    hasExpired _ _ = False
+    hasExpired :: Waiting -> Bool
+    hasExpired (WaitingPublish _ _ (Just deadline)) = deadline <= now
+    hasExpired _ = False
 
 tickKeepAlive :: MonoTime -> Transition ()
 tickKeepAlive now = do

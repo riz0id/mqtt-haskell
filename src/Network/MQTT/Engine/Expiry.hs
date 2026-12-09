@@ -1,14 +1,12 @@
 module Network.MQTT.Engine.Expiry
   ( expiryInterval,
-    withExpiry,
+    expiryDeadline,
     remainingExpiry,
     ageMessage
   )
 where
 
 import Data.Word (Word32)
-
-import GHC.Word (Word64)
 
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.State (Engine (..), nanosPerSecond)
@@ -29,28 +27,37 @@ withExpiry seconds message =
           {propMessageExpiryInterval = MessageExpiryInterval (Just (fromInteger seconds))}
     }
 
+-- | When a message requested at this clock reading expires. 'Nothing' when
+-- the message has no Message Expiry Interval, or there is no clock yet.
+expiryDeadline :: Maybe MonoTime -> Message PublishProperties -> Maybe MonoTime
+expiryDeadline clock message = do
+  MonoTime now <- clock
+  interval <- expiryInterval message
+  pure (MonoTime (now + fromIntegral interval * nanosPerSecond))
+
+-- | The seconds left before the deadline, rounded up and never more than the
+-- interval; zero once the deadline has passed. With no deadline or no clock,
+-- the whole interval.
 remainingExpiry :: Engine -> Maybe MonoTime -> Word32 -> Integer
-remainingExpiry engine requested interval =
-  toInteger interval - toInteger (elapsedNanos `div` nanosPerSecond)
-  where
-    elapsedNanos :: Word64
-    elapsedNanos =
-      case (requested, engineClock engine) of
-        (Just (MonoTime before), Just (MonoTime now)) | now >= before -> now - before
-        _ -> 0
+remainingExpiry engine deadline interval =
+  case (deadline, engineClock engine) of
+    (Just (MonoTime end), Just (MonoTime now))
+      | now >= end -> 0
+      | otherwise -> min (toInteger interval) (toInteger ((end - now - 1) `div` nanosPerSecond) + 1)
+    _ -> toInteger interval
 
 -- | The message with its Message Expiry Interval set to the seconds left, given
 -- by @remaining@ for that interval; 'Nothing' when none are left. A PUBLISH
 -- awaiting PUBREC keeps at least one second, since it no longer expires once
 -- sent (v5 [MQTT-4.3.3-7]).
 ageMessage ::
-  -- | TODO: docs
+  -- | Whether the PUBLISH is awaiting PUBREC, which keeps at least one second.
   Bool ->
-  -- | TODO: docs
+  -- | The seconds left for an expiry interval in seconds; zero or less means expired.
   (Word32 -> Integer) ->
-  -- | TODO: docs
+  -- | The message to age.
   Message PublishProperties ->
-  -- | TODO: docs
+  -- | The aged message, or 'Nothing' when it has expired.
   Maybe (Message PublishProperties)
 ageMessage awaitingRec remaining message =
   case expiryInterval message of

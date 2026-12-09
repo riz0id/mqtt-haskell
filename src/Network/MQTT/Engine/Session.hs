@@ -17,7 +17,7 @@ import Data.Set qualified as Set
 import Data.Word (Word32)
 
 import Network.MQTT.ClientId (ClientId)
-import Network.MQTT.Engine.Expiry (ageMessage, remainingExpiry)
+import Network.MQTT.Engine.Expiry (ageMessage, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.MonoTime (MonoTime)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.State
@@ -25,6 +25,7 @@ import Network.MQTT.Message (Message)
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.PacketId (PacketId)
 import Network.MQTT.ProtocolVersion (ProtocolVersion)
+import Data.Default (Default(..))
 
 endSession :: Engine -> Engine
 endSession engine
@@ -32,14 +33,14 @@ endSession engine
   | otherwise = engine
 
 sessionOutlives :: Engine -> Bool
-sessionOutlives engine = engineSessionExpiry engine > 0
+sessionOutlives engine = sessionExpiry (engineSession engine) > 0
 
 discardSession :: Engine -> Engine
 discardSession engine =
   (forgetFlows engine)
     { engineAliasSend = mempty
     , engineAliasReceive = mempty
-    , engineHasSession = False
+    , engineSession = (engineSession engine) {sessionExists = False}
     }
 
 data PublishWait = AwaitingAck | AwaitingRec
@@ -55,42 +56,48 @@ savedFlows engine = mapMaybe saved (toList (engineInFlight engine))
   where
     saved :: InFlight -> Maybe SavedFlow
     saved inFlight =
-      case flightStage inFlight of
-        AwaitingPuback message requested -> publishFlow AwaitingAck packetId message requested
-        AwaitingPubrec message requested -> publishFlow AwaitingRec packetId message requested
-        AwaitingPubcomp -> Just (SavedRelease packetId)
+      case (flightRequestId inFlight, flightStage inFlight) of
+        (Just _, AwaitingPuback message deadline) -> publishFlow AwaitingAck packetId message deadline
+        (Just _, AwaitingPubrec message deadline) -> publishFlow AwaitingRec packetId message deadline
+        (_, AwaitingPubcomp) -> Just (SavedRelease packetId)
         _ -> Nothing
       where
         packetId = flightPacketId inFlight
 
     publishFlow :: PublishWait -> PacketId -> Message PublishProperties -> Maybe MonoTime -> Maybe SavedFlow
-    publishFlow wait packetId message requested =
+    publishFlow wait packetId message deadline =
       ( \aged ->
           SavedPublish wait packetId Publish {publishDup = False, publishPacketId = Just packetId, publishMessage = aged}
       )
-        <$> ageMessage (wait == AwaitingRec) (remainingExpiry engine requested) message
+        <$> ageMessage (wait == AwaitingRec) (remainingExpiry engine deadline) message
 
 restoredEngine :: ProtocolVersion -> ClientId -> Word32 -> MonoTime -> [RequestId] -> [SavedFlow] -> [PacketId] -> Engine
 restoredEngine version clientId expiry restoredAt requests flows inbound =
   (newEngine version)
     { engineInFlight = Seq.fromList (zipWith inFlightOf requests flows)
     , engineInboundQoS2 = Set.fromList inbound
-    , engineSessionClientId = Just clientId
-    , engineSessionExpiry = expiry
-    , engineHasSession = True
+    , engineSession =
+        def
+          { sessionClientId = Just clientId
+          , sessionExpiry = expiry
+          , sessionExists = True
+          }
     }
   where
     inFlightOf :: RequestId -> SavedFlow -> InFlight
     inFlightOf requestId flow =
       case flow of
-        SavedPublish AwaitingRec packetId publish -> restored requestId packetId (AwaitingPubrec (publishMessage publish) (Just restoredAt))
-        SavedPublish AwaitingAck packetId publish -> restored requestId packetId (AwaitingPuback (publishMessage publish) (Just restoredAt))
+        SavedPublish AwaitingRec packetId publish -> restored requestId packetId (AwaitingPubrec (publishMessage publish) (deadlineOf publish))
+        SavedPublish AwaitingAck packetId publish -> restored requestId packetId (AwaitingPuback (publishMessage publish) (deadlineOf publish))
         SavedRelease packetId -> restored requestId packetId AwaitingPubcomp
+
+    deadlineOf :: Publish -> Maybe MonoTime
+    deadlineOf publish = expiryDeadline (Just restoredAt) (publishMessage publish)
 
     restored :: RequestId -> PacketId -> Stage -> InFlight
     restored requestId packetId stage =
       InFlight
-        { flightRequestId = requestId,
+        { flightRequestId = Just requestId,
           flightPacketId = packetId,
           flightStage = stage,
           flightHoldsQuota = False

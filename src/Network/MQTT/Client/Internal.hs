@@ -32,7 +32,7 @@ data Client = Client
   , clientClosed :: TVar (Maybe CloseReason)
   , clientFinished :: TMVar ()
   , clientWorkers :: TVar [Async ()]
-  , clientEngineThread :: TMVar (Async ())
+  , clientStop :: TMVar ()
   , clientFinalEngine :: TMVar Engine
   , clientTransport :: Transport
   , clientVersion :: ProtocolVersion

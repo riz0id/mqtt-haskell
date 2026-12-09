@@ -23,7 +23,7 @@ import Data.Foldable (find, toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (isJust, isNothing)
 import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
 import Data.Set (Set)
@@ -33,7 +33,7 @@ import Data.Text qualified as Text
 import Data.Word (Word16)
 
 import Network.MQTT.Engine.Close (protocolError)
-import Network.MQTT.Engine.Expiry (ageMessage, expiryInterval, remainingExpiry, withExpiry)
+import Network.MQTT.Engine.Expiry (ageMessage, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.MonoTime (MonoTime)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.RequestId (RequestId)
@@ -56,15 +56,20 @@ import Network.MQTT.TopicName (TopicName (..))
 startPublish :: RequestId -> Message PublishProperties -> Transition ()
 startPublish requestId message = do
   engine <- get
-  let requested = engineClock engine
+
+  let deadline :: Maybe MonoTime
+      deadline = expiryDeadline (engineClock engine) message
+
+  let publish :: Publish
       publish = publishWith Nothing message
+
   if
     | engineConnState engine /= Connected ->
         complete requestId (LocalFailure NotConnected)
     | Just err <- publishRefusal engine message ->
         complete requestId (LocalFailure err)
     | messageQoS message == AtMostOnce ->
-        case wirePublish engine requested publish of
+        case wirePublish engine False deadline publish of
           Left err -> complete requestId (LocalFailure err)
           Right (wire, aliases) -> do
             update (\e -> stamp e {engineAliasSend = aliases})
@@ -73,17 +78,17 @@ startPublish requestId message = do
     | publishOpen engine
     , not (any isWaitingPublish (engineWaiting engine))
     , Just packetId <- allocatePacketId engine ->
-        sendTracked requestId message requested packetId
+        sendTracked requestId message deadline packetId
     | otherwise ->
-        update (\e -> e {engineWaiting = engineWaiting e Seq.|> WaitingPublish requestId message requested})
+        update (\e -> e {engineWaiting = engineWaiting e Seq.|> WaitingPublish requestId message deadline})
 
 publishWith :: Maybe PacketId -> Message PublishProperties -> Publish
 publishWith packetId message = Publish {publishDup = False, publishPacketId = packetId, publishMessage = message}
 
 sendTracked :: RequestId -> Message PublishProperties -> Maybe MonoTime -> PacketId -> Transition ()
-sendTracked requestId message requested packetId = do
+sendTracked requestId message deadline packetId = do
   engine <- get
-  case wirePublish engine requested publish of
+  case wirePublish engine False deadline publish of
     Left err -> complete requestId (LocalFailure err)
     Right (wire, aliases) -> do
       update \e ->
@@ -100,7 +105,7 @@ sendTracked requestId message requested packetId = do
     inFlight :: InFlight
     inFlight =
       InFlight
-        { flightRequestId = requestId,
+        { flightRequestId = Just requestId,
           flightPacketId = packetId,
           flightStage = stage,
           flightHoldsQuota = True
@@ -109,8 +114,8 @@ sendTracked requestId message requested packetId = do
     stage :: Stage
     stage =
       case messageQoS message of
-        ExactlyOnce -> AwaitingPubrec message requested
-        _ -> AwaitingPuback message requested
+        ExactlyOnce -> AwaitingPubrec message deadline
+        _ -> AwaitingPuback message deadline
 
 publishRefusal :: Engine -> Message PublishProperties -> Maybe LocalError
 publishRefusal engine message
@@ -129,17 +134,14 @@ limitRefusal engine message
   where
     negotiated = engineNegotiated engine
 
-wirePublish :: Engine -> Maybe MonoTime -> Publish -> Either LocalError (Publish, Map TopicName Word16)
-wirePublish engine requested publish =
-  case expiryInterval message of
-    Nothing -> aliasFor engine publish
-    Just interval
-      | left <= 0 -> Left MessageExpired
-      | otherwise -> aliasFor engine publish {publishMessage = withExpiry left message}
-      where
-        left = remainingExpiry engine requested interval
-  where
-    message = publishMessage publish
+-- | The PUBLISH as it goes on the wire now: with the seconds its message has
+-- left, and a topic alias where one fits. The flag says whether it is a resend
+-- of a PUBLISH awaiting PUBREC (see 'ageMessage').
+wirePublish :: Engine -> Bool -> Maybe MonoTime -> Publish -> Either LocalError (Publish, Map TopicName Word16)
+wirePublish engine awaitingRec deadline publish =
+  case ageMessage awaitingRec (remainingExpiry engine deadline) (publishMessage publish) of
+    Nothing -> Left MessageExpired
+    Just aged -> aliasFor engine publish {publishMessage = aged}
 
 aliasFor :: Engine -> Publish -> Either LocalError (Publish, Map TopicName Word16)
 aliasFor engine publish =
@@ -176,10 +178,7 @@ allocatePacketId :: Engine -> Maybe PacketId
 allocatePacketId engine = go 1 (map getPacketId (Set.toAscList inUse))
   where
     inUse :: Set PacketId
-    inUse =
-      Set.union (engineReserved engine) $
-        Set.fromList $
-          map flightPacketId (toList (engineInFlight engine))
+    inUse = Set.fromList (map flightPacketId (toList (engineInFlight engine)))
     go :: Word16 -> [Word16] -> Maybe PacketId
     go candidate [] = Just (PacketId candidate)
     go candidate (used : rest)
@@ -214,7 +213,7 @@ sendSubRequest requestId stage packetId packet = do
     flight :: InFlight
     flight =
       InFlight
-        { flightRequestId = requestId,
+        { flightRequestId = Just requestId,
           flightPacketId = packetId,
           flightStage = stage,
           flightHoldsQuota = False
@@ -268,16 +267,18 @@ drainQueue = do
         Seq.Empty -> update (\e -> e {engineWaiting = kept})
         request Seq.:<| rest -> do
           e <- get
-          let isPublish = isWaitingPublish request
+
+          let isPublish :: Bool
+              isPublish = isWaitingPublish request
+
+          let blocked :: Bool
               blocked
                 | isPublish = publishBlocked || not (publishOpen e)
                 | otherwise = requestBlocked
+
           if
             | blocked ->
                 go (kept Seq.|> request) rest (publishBlocked || isPublish) (requestBlocked || not isPublish)
-            | Just err <- waitingRefusal e request -> do
-                complete (waitingRequestId request) (LocalFailure err)
-                go kept rest publishBlocked requestBlocked
             | Just packetId <- allocatePacketId e -> do
                 sendWaiting request packetId
                 go kept rest publishBlocked requestBlocked
@@ -296,7 +297,7 @@ waitingRefusal engine request =
 sendWaiting :: Waiting -> PacketId -> Transition ()
 sendWaiting request packetId =
   case request of
-    WaitingPublish requestId message requested -> sendTracked requestId message requested packetId
+    WaitingPublish requestId message deadline -> sendTracked requestId message deadline packetId
     WaitingSubscribe requestId subscriptions properties ->
       sendSubRequest requestId (AwaitingSuback (length subscriptions)) packetId (subscribePacket subscriptions properties packetId)
     WaitingUnsubscribe requestId filters properties ->
@@ -307,7 +308,9 @@ pendingResend engine = find unsent (engineInFlight engine)
   where
     unsent :: InFlight -> Bool
     unsent inFlight =
-      stageKind (flightStage inFlight) `elem` [PubackStage, PubrecStage] && not (flightHoldsQuota inFlight)
+      isJust (flightRequestId inFlight)
+        && stageKind (flightStage inFlight) `elem` [PubackStage, PubrecStage]
+        && not (flightHoldsQuota inFlight)
 
 -- | On a resumed session, resend the unacknowledged publishes and the releases
 -- of the publishes awaiting PUBCOMP, in flight order.
@@ -329,24 +332,19 @@ resumeSession = do
 resendPublish :: InFlight -> Transition ()
 resendPublish inFlight = do
   engine <- get
-  case flightStage inFlight of
-    AwaitingPuback message requested -> resend engine requested message
-    AwaitingPubrec message requested ->
-      resend engine (engineClock engine) (fromMaybe message (ageMessage True (remainingExpiry engine requested) message))
+  case (flightRequestId inFlight, flightStage inFlight) of
+    (Just requestId, AwaitingPuback message deadline) -> resend engine requestId False deadline message
+    (Just requestId, AwaitingPubrec message deadline) -> resend engine requestId True deadline message
     _ -> pure ()
   where
     packetId = flightPacketId inFlight
 
-    resend :: Engine -> Maybe MonoTime -> Message PublishProperties -> Transition ()
-    resend engine requested message =
-      case maybe (wirePublish engine requested resent) Left (limitRefusal engine message) of
+    resend :: Engine -> RequestId -> Bool -> Maybe MonoTime -> Message PublishProperties -> Transition ()
+    resend engine requestId awaitingRec deadline message =
+      case maybe (wirePublish engine awaitingRec deadline resent) Left (limitRefusal engine message) of
         Left err -> do
-          update \e ->
-            e
-              { engineInFlight = Seq.filter ((/= packetId) . flightPacketId) (engineInFlight e),
-                engineReserved = Set.insert packetId (engineReserved e)
-              }
-          complete (flightRequestId inFlight) (LocalFailure err)
+          update (\e -> e {engineInFlight = fmap answered (engineInFlight e)})
+          complete requestId (LocalFailure err)
         Right (wire, aliases) -> do
           update \e ->
             stamp
@@ -358,6 +356,11 @@ resendPublish inFlight = do
       where
         resent :: Publish
         resent = (publishWith (Just packetId) message) {publishDup = True}
+
+        answered :: InFlight -> InFlight
+        answered flight
+          | flightPacketId flight == packetId = flight {flightRequestId = Nothing}
+          | otherwise = flight
 
         hold :: InFlight -> InFlight
         hold flight
@@ -389,12 +392,7 @@ receiveFinalAck kind ack = do
   case findInFlight kind (ackPacketId ack) engine of
     Just (index, flight) ->
       finishInFlight index (flightRequestId flight) (PublishAcknowledged (ackReason ack))
-    Nothing -> releaseReserved (ackPacketId ack)
-
--- | A dropped publish keeps its identifier reserved until the server's final
--- acknowledgement, which may still arrive; the reservation then ends.
-releaseReserved :: PacketId -> Transition ()
-releaseReserved packetId = update (\e -> e {engineReserved = Set.delete packetId (engineReserved e)})
+    Nothing -> pure ()
 
 findInFlight :: StageKind -> PacketId -> Engine -> Maybe (Int, InFlight)
 findInFlight kind packetId engine = do
@@ -405,16 +403,16 @@ findInFlight kind packetId engine = do
     matches :: InFlight -> Bool
     matches flight = flightPacketId flight == packetId && stageKind (flightStage flight) == kind
 
-finishInFlight :: Int -> RequestId -> Outcome -> Transition ()
+finishInFlight :: Int -> Maybe RequestId -> Outcome -> Transition ()
 finishInFlight index requestId outcome = do
   update (\e -> e {engineInFlight = Seq.deleteAt index (engineInFlight e)})
-  complete requestId outcome
+  mapM_ (`complete` outcome) requestId
   drainWaiting
 
 receiveSubAck :: SubAck -> Transition ()
 receiveSubAck subAck = do
   engine <- get
-  case findInFlight SubackStage(ackPacketId subAck) engine of
+  case findInFlight SubackStage (ackPacketId subAck) engine of
     Just (index, InFlight {flightRequestId = requestId, flightStage = AwaitingSuback count})
       | length reasons /= count ->
           protocolError (reasonCountDetail "SUBACK" count (toList reasons))
@@ -428,7 +426,7 @@ receiveSubAck subAck = do
 receiveUnsubAck :: UnsubAck -> Transition ()
 receiveUnsubAck unsubAck = do
   engine <- get
-  case findInFlight UnsubackStage(ackPacketId unsubAck) engine of
+  case findInFlight UnsubackStage (ackPacketId unsubAck) engine of
     Just (index, InFlight {flightRequestId = requestId, flightStage = AwaitingUnsuback count}) ->
       case engineVersion engine of
         MQTT311 -> finishInFlight index requestId (UnsubscribeResult [])

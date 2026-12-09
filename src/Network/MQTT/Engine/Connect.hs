@@ -12,10 +12,9 @@ import Control.Monad.Trans.RWS.Strict (get, put)
 import Data.Foldable (toList)
 import Data.Maybe (isJust)
 import Data.Text (Text)
-import Data.Text qualified as Text
 import Data.Word (Word32)
 
-import Network.MQTT.ClientId (ClientId (..))
+import Network.MQTT.ClientId (ClientId (..), nullClientId)
 import Network.MQTT.Engine.Close (closeConnAckError, closeWith)
 import Network.MQTT.Engine.Outbound (resumeSession)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
@@ -30,6 +29,7 @@ import Network.MQTT.Packet.ConnAck qualified as CA
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..), packetSizeToWord32)
 import Network.MQTT.ReasonCode (getReasonCode)
+import Data.Default (Default(..))
 
 startConnect :: RequestId -> Connect -> Transition ()
 startConnect requestId connect = do
@@ -43,9 +43,8 @@ connectingState requestId connect engine =
   session
     { engineConnState = Connecting
     , engineConnectRequest = Just requestId
-    , engineCleanStart = connectCleanStart connect
     , engineNegotiated =
-        initialNegotiated
+        def
           { negotiatedKeepAlive = getKeepAlive (connectKeepAlive connect)
           , negotiatedReceiveMaxPacket = packetSizeToWord32 (propMaximumPacketSize properties)
           , negotiatedReceiveAliasMax = propTopicAliasMaximum properties
@@ -60,14 +59,17 @@ connectingState requestId connect engine =
     , engineAckQueue = mempty
     , engineLastSent = engineClock engine
     , enginePingSent = Nothing
-    , engineSessionClientId =
-        if Text.null (getClientId (connectClientId connect))
-          then Nothing
-          else Just (connectClientId connect)
-    , engineSessionExpiry = sessionExpiryOf connect
-    , engineAccepted = False
+    , engineSession =
+        (engineSession session)
+          { sessionCleanStart = connectCleanStart connect
+          , sessionClientId =
+              if nullClientId (connectClientId connect)
+                then Nothing
+                else Just (connectClientId connect)
+          , sessionExpiry = sessionExpiryOf connect
+          , sessionAccepted = False
+          }
     , engineAuthExchange = exchange
-    , engineAuthPending = False
     }
   where
     properties = connectProperties connect
@@ -77,7 +79,7 @@ connectingState requestId connect engine =
     exchange
       | engineVersion engine == MQTT50
       , isJust (textToMaybe (propAuthenticationMethod properties)) =
-          ConnectExchange
+          Exchange ConnectAuth ServerTurn
       | otherwise = NoExchange
 
 sessionExpiryOf :: Connect -> Word32
@@ -89,9 +91,16 @@ sessionExpiryOf connect
 receiveConnAck :: ConnAck -> Transition ()
 receiveConnAck connAck = do
   engine <- get
-  let result = connAckResult connAck
+
+  let result :: ConnAckResult
+      result = connAckResult connAck
+
+  let properties :: ConnAckProperties
       properties = connAckProperties connAck
+
+  let serverMethod :: Maybe Text
       serverMethod = textToMaybe (CA.propAuthenticationMethod properties)
+
   forM_ (engineConnectRequest engine) (\requestId -> complete requestId (ConnectResult connAck))
   put (engine {engineConnectRequest = Nothing})
   if
@@ -105,9 +114,9 @@ receiveConnAck connAck = do
         closeConnAckError "CONNACK without the CONNECT's Authentication Method"
     | Nothing <- negotiatedAuthMethod (engineNegotiated engine), Just _ <- serverMethod ->
         closeConnAckError "CONNACK with an Authentication Method the CONNECT did not have"
-    | connAckSessionPresent connAck && engineCleanStart engine ->
+    | connAckSessionPresent connAck && sessionCleanStart (engineSession engine) ->
         closeConnAckError "Session Present 1 after a clean-session CONNECT"
-    | connAckSessionPresent connAck && not (engineHasSession engine) ->
+    | connAckSessionPresent connAck && not (sessionExists (engineSession engine)) ->
         closeConnAckError "Session Present 1 but the client has no session state"
     | connAckSessionPresent connAck -> do
         put (connectedState connAck engine)
@@ -115,7 +124,8 @@ receiveConnAck connAck = do
     | otherwise -> do
         put (forgetFlows (connectedState connAck engine))
         forM_ (toList (engineInFlight engine)) \flight ->
-          complete (flightRequestId flight) (LocalFailure SessionDiscarded)
+          forM_ (flightRequestId flight) \requestId ->
+            complete requestId (LocalFailure SessionDiscarded)
 
 -- | The engine once the CONNACK is accepted: connected, with the limits the
 -- server states.
@@ -123,20 +133,23 @@ connectedState :: ConnAck -> Engine -> Engine
 connectedState connAck engine =
   answering
     { engineConnState = Connected
-    , engineHasSession = True
-    , engineAccepted = True
-    , engineSessionClientId =
-        maybe
-          (engineSessionClientId answering)
-          (Just . ClientId)
-          (textToMaybe (CA.propAssignedClientIdentifier properties))
+    , engineSession =
+        session
+          { sessionExists = True
+          , sessionAccepted = True
+          , sessionClientId =
+              maybe
+                (sessionClientId session)
+                (Just . ClientId)
+                (textToMaybe (CA.propAssignedClientIdentifier properties))
+          }
     , engineNegotiated = serverLimits (serverKeepAlive (engineNegotiated engine))
     , engineAuthExchange = NoExchange
-    , engineAuthPending = False
     }
   where
     properties = connAckProperties connAck
     answering = engine {engineConnectRequest = Nothing}
+    session = engineSession engine
 
     serverKeepAlive negotiated
       | keepAlive == KeepAliveDisabled = negotiated

@@ -17,13 +17,13 @@ import Data.Bifunctor (first)
 import Data.Bits (shiftL, shiftR, testBit, (.&.), (.|.))
 import Data.Either (isLeft)
 import Data.ByteString (ByteString)
-import qualified Data.ByteString as ByteString
+import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust, isNothing, maybeToList)
 import Data.Text (Text)
-import qualified Data.Text as Text
-import qualified Data.Text.Encoding as Text
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 import Data.Word (Word16, Word8)
 
 import Network.MQTT.ClientId (ClientId (..), mkClientId)

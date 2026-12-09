@@ -59,11 +59,13 @@ import Network.MQTT.Codec.Property
   )
 import Network.MQTT.Engine
   ( AuthExchange (..),
+    AuthTurn (..),
     ConnState (..),
     Engine (..),
     InFlight (..),
     Negotiated (..),
     PendingAck (..),
+    SessionState (sessionCleanStart, sessionExists),
     Stage (..),
     newEngine,
     step
@@ -385,7 +387,9 @@ genInput dense version engine now requestId =
     -- the handler's answer while a challenge is pending.
     hasMethod = isJust (negotiatedAuthMethod (engineNegotiated engine))
     running = engineAuthExchange engine /= NoExchange
-    pending = engineAuthPending engine
+    pending = case engineAuthExchange engine of
+      Exchange _ HandlerTurn -> True
+      _ -> False
 
     inFlight :: [InFlight]
     inFlight = toList (engineInFlight engine)
@@ -631,7 +635,7 @@ genConnAck version engine = do
   let properties = limits {CA.propAuthenticationMethod = method}
   ok <- frequency [(8, pure True), (1, pure False)]
   present <-
-    if engineCleanStart engine || not (engineHasSession engine)
+    if sessionCleanStart (engineSession engine) || not (sessionExists (engineSession engine))
       then frequency [(9, pure False), (1, pure True)]
       else frequency [(3, pure True), (1, pure False)]
   -- A refused 5.0 CONNACK is sometimes 0x01 to 0x7F, which is not a Connect

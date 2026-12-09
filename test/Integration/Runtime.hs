@@ -112,6 +112,22 @@ fakeTransportHooked version hook script = do
         pure True
   pure (Transport {transportSend = send, transportRecv = recv, transportClose = close}, Fake sent closed inject)
 
+-- | A transport whose server answers the first write with these bytes, as one
+-- stream: each read returns at most the bytes asked for. Once they are all
+-- read, a read waits for the close and returns end of stream.
+streamTransport :: ByteString -> IO Transport
+streamTransport bytes = do
+  unread <- newIORef bytes
+  started <- newEmptyMVar
+  closed <- newEmptyMVar
+  let send _ = void (tryPutMVar started ())
+      recv n = do
+        readMVar started
+        chunk <- atomicModifyIORef' unread (\rest -> (ByteString.drop n rest, ByteString.take n rest))
+        if ByteString.null chunk then ByteString.empty <$ readMVar closed else pure chunk
+      close = void (tryPutMVar closed ())
+  pure Transport {transportSend = send, transportRecv = recv, transportClose = close}
+
 -- | A server that never answers.
 silent :: Packet -> [Packet]
 silent = const []
@@ -131,8 +147,9 @@ tests =
   testGroup
     "Runtime (fake transport)"
     [ testProperty "no CONNACK within optionsConnectTimeout fails with ConnectTimeout" connackTimeout
+    , testProperty "a CONNECT write blocked until the transport closes still fails with ConnectTimeout" blockedSendTimeout
     , testProperty "an interrupted connect closes the transport" interruptedConnect
-    , testProperty "empty ClientId with PersistentSession fails with ConnectEmptyClientId ([MQTT-3.1.3-7])" emptyClientId
+    , testProperty "empty ClientId with PersistentSession fails with ConnectEmptyClientId ([MQTT-3.1.3-7])" emptyClientIdRefused
     , testProperty "CONNACK 0x02 from the server is ConnectRefused" refused
     , testProperty "Session Present 1 after a clean session closes (plan §8)" sessionPresentAfterClean
     , testProperty "5.0: connect returns the CONNACK's Assigned Client Identifier (v5 §3.2.2.3.7)" assignedClientId
@@ -141,6 +158,7 @@ tests =
     , testProperty "5.0: CONNACK 0x9C returns ConnectRefused; serverReference reads it (v5 §4.11)" refusedUseAnotherServer
     , testProperty "5.0: DISCONNECT 0x9D mid-session: closeReason is ClosedByServer with its properties (v5 §4.11)" redirectedMidSession
     , testProperty "5.0: an inbound packet above our Maximum Packet Size is not read; DISCONNECT 0x95 (v5 §3.1.2.11.4)" oversizedInbound
+    , testProperty "a frame spanning several reads, with the next packet starting in its last read, is received whole and in order" frameAcrossReads
     , testProperty "5.0: CONNACK Receive Maximum 2: two QoS 1 PUBLISHes on the wire, the third waits for a PUBACK ([MQTT-4.9.0-2])" receiveMaximumOnWire
     , testProperty "5.0: an inbound Topic Alias above our maximum: DISCONNECT 0x94 ([MQTT-3.1.2-26])" inboundAliasTooHigh
     , testProperty "5.0: an inbound unknown alias with an empty topic: DISCONNECT 0x82 (v5 §3.3.4)" inboundAliasUnknown
@@ -164,6 +182,8 @@ tests =
         , testProperty "5.0: an empty session in the store is stored, and resumes with Session Present 1 ([MQTT-3.1.2-23])" (storeResumesEmpty MQTT50)
         , testProperty "a CleanSession connect deletes the stored session before it starts ([MQTT-3.1.2-6])" (storeCleanDeletes MQTT50)
         , testProperty "a connect the server refuses leaves the stored session as it was ([MQTT-3.2.2-4], [MQTT-3.1.2-23])" storeKeptOnRefusal
+        , testProperty "a store that throws on load does not leave the transport open" (storeThrows (PersistentSession 600))
+        , testProperty "a store that throws on delete does not leave the transport open" (storeThrows CleanSession)
         , testProperty "3.1.1: Session Present 1 resends QoS 1 and 2 with DUP=1 and the original identifiers ([MQTT-4.4.0-1], [MQTT-3.3.1-1])" (reconnectResend MQTT311)
         , testProperty "5.0: Session Present 1 resends QoS 1 and 2 with DUP=1 and the original identifiers ([MQTT-4.4.0-1], [MQTT-3.3.1-1])" (reconnectResend MQTT50)
         , testProperty "3.1.1: Session Present 0 discards the in-flight messages, nothing resent ([MQTT-3.2.2-5])" (reconnectDiscarded MQTT311)
@@ -227,6 +247,27 @@ connackTimeout =
     result <- guarded (options transport) {optionsConnectTimeout = Just 200000000}
     expectFailure "connect" (== ConnectTimeout) fake result
 
+-- | The CONNECT write blocks until the transport is closed: 'connect' still
+-- gives up with 'ConnectTimeout', because giving up closes the transport.
+-- 'connect' runs in its own thread, so a hang fails instead of blocking the
+-- suite.
+blockedSendTimeout :: Property
+blockedSendTimeout =
+  once $ ioProperty $ do
+    closed <- newEmptyMVar :: IO (MVar ())
+    let transport =
+          Transport
+            { transportSend = \_ -> readMVar closed >> throwIO (userError "closed")
+            , transportRecv = \_ -> ByteString.empty <$ readMVar closed
+            , transportClose = void (tryPutMVar closed ())
+            }
+    done <- newEmptyMVar
+    _ <- forkIO (connect (options transport) {optionsConnectTimeout = Just 200000000} >>= putMVar done)
+    result <- timeout 5000000 (readMVar done)
+    pure $
+      counterexample ("connect: " ++ maybe "no result within 5 s" (either show (const "connected")) result) $
+        property (maybe False (either (== ConnectTimeout) (const False)) result)
+
 -- | 'connect' to a silent server, interrupted by 'timeout' after 100 ms: when
 -- 'timeout' returns, the transport has been closed.
 interruptedConnect :: Property
@@ -241,8 +282,8 @@ interruptedConnect =
 
 -- | On MQTT 3.1.1, an empty ClientId with 'PersistentSession' fails locally:
 -- nothing is written and the transport is closed (v3 [MQTT-3.1.3-7]).
-emptyClientId :: Property
-emptyClientId =
+emptyClientIdRefused :: Property
+emptyClientIdRefused =
   once $ ioProperty $ do
     (transport, fake) <- fakeTransport MQTT311 (answering False (ConnAckV311 ReturnIdentifierRejected))
     result <-
@@ -456,6 +497,32 @@ redirectedMidSession =
                 [ConnectPacket _, PublishPacket _] -> True
                 _ -> False
           )
+
+-- | The server's bytes arrive in reads of at most 4096. A 20,000-byte PUBLISH
+-- spans several of them, and a small PUBLISH starts in the read that ends
+-- it. Both are received, whole and in order. The payload's pattern repeats
+-- every 251 bytes, so reads joined in the wrong order would show.
+frameAcrossReads :: Property
+frameAcrossReads =
+  once $ ioProperty $ do
+    let large = ByteString.pack [fromIntegral (i `mod` 251) | i <- [0 .. 19999 :: Int]]
+        inbound payload =
+          PublishPacket
+            Publish {publishDup = False, publishPacketId = Nothing, publishMessage = messageOf AtMostOnce (TopicName "t") payload}
+        packets = [accepted MQTT311 False noConnAck, inbound large, inbound "end"]
+    transport <- streamTransport (foldMap (either (const ByteString.empty) id . encodePacket MQTT311) packets)
+    result <- guarded (options transport)
+    received <-
+      case result of
+        Just (Right (client, _)) -> do
+          messages <- forM [1, 2 :: Int] \_ -> timeout 5000000 (receive client)
+          disconnect client
+          pure messages
+        _ -> pure []
+    let payloads = map (fmap (getPayload . messagePayload)) received
+    pure $
+      counterexample ("payload sizes: " ++ show (map (fmap ByteString.length) payloads)) $
+        property (payloads == [Just large, Just "end"])
 
 -- | With our Maximum Packet Size 64 in the CONNECT, the server answers the
 -- client's PUBLISH with a 200-byte PUBLISH and then a small one. The reader
@@ -1217,6 +1284,35 @@ storeCleanDeletes version =
           )
       _ -> pure (counterexample "the first connect failed" False)
 
+-- | A store whose every action throws. 'connect' reads the store before it
+-- starts ('sessionLoad' for 'PersistentSession', 'sessionDelete' for
+-- 'CleanSession'). Whatever it does with the exception, the transport is
+-- closed once it has failed, as on every other failure of 'connect'.
+storeThrows :: SessionPolicy -> Property
+storeThrows policy =
+  once $ ioProperty $ do
+    (transport, fake) <- fakeTransport MQTT50 (resuming MQTT50 False noConnAck)
+    result <- try (guarded ((storedOptions MQTT50 throwingStore transport) {optionsSession = policy}))
+    outcome <-
+      case result of
+        Left err -> pure ("threw " ++ show (err :: IOException))
+        Right Nothing -> pure "gave no result within 5 s"
+        Right (Just (Left err)) -> pure ("failed with " ++ show err)
+        Right (Just (Right (client, _))) -> "connected" <$ disconnect client
+    closed <- readMVar (fakeClosed fake)
+    pure (counterexample ("connect " ++ outcome ++ ", closed=" ++ show closed) closed)
+  where
+    throwingStore :: SessionStore
+    throwingStore =
+      SessionStore
+        { sessionLoad = \_ -> unavailable
+        , sessionSave = \_ _ -> unavailable
+        , sessionDelete = \_ -> unavailable
+        }
+
+    unavailable :: IO a
+    unavailable = throwIO (userError "store unavailable")
+
 -- | A fresh client has no session state, so 'connect' with
 -- 'PersistentSession' to a server that answers Session Present 1 fails with
 -- 'ConnectProtocolError' 0x82 (v5 §3.2.2.2 [MQTT-3.2.2-4]; v3 §3.2.2.2) and
@@ -1361,11 +1457,11 @@ reconnectDiscarded version =
 
 -- | 5.0. The first connection has Receive Maximum 1 and Topic Alias Maximum
 -- 5: the first QoS 1 publish on "a" defines alias 1 and takes the whole
--- quota, so the second waits. After a Session Present 1 reconnect with
--- Receive Maximum 2, the resend defines alias 1 again with the full topic,
--- since the table starts empty on each connection ([MQTT-3.3.2-7]), and the
--- waiting publish goes out at once with the alias alone, since the quota
--- starts again from the new Receive Maximum ([MQTT-4.9.0-1]).
+-- quota. After a Session Present 1 reconnect with Receive Maximum 2, the
+-- resend defines alias 1 again with the full topic, since the table starts
+-- empty on each connection ([MQTT-3.3.2-7]), and a second publish goes out at
+-- once with the alias alone, since the quota starts again from the new
+-- Receive Maximum ([MQTT-4.9.0-1]).
 reconnectQuotaAliases :: Property
 reconnectQuotaAliases =
   once $ ioProperty $ do
@@ -1373,17 +1469,18 @@ reconnectQuotaAliases =
     (old, oldFake) <- connectPersistent MQTT50 (resuming MQTT50 False (limits 1))
     first <- forkPublish old (messageOf AtLeastOnce (TopicName "a") "one")
     _ <- waitPending old 1
-    second <- forkPublish old (messageOf AtLeastOnce (TopicName "a") "two")
-    _ <- waitPending old 2
     disconnect old
-    outcomes <- mapM (timeout 5000000 . readMVar) [first, second]
     (transport, fake) <- fakeTransport MQTT50 (resuming MQTT50 True (limits 2))
     result <- guardedReconnect old (persistent MQTT50 transport)
-    connected <-
+    outcomes <-
       case result of
-        -- 'disconnect' waits until every packet of the CONNACK step is sent.
-        Just (Right (new, _)) -> True <$ disconnect new
-        _ -> pure False
+        Just (Right (new, _)) -> do
+          second <- forkPublish new (messageOf AtLeastOnce (TopicName "a") "two")
+          _ <- waitPending new 1
+          -- 'disconnect' waits until every packet of the steps before it is sent.
+          disconnect new
+          mapM (timeout 5000000 . readMVar) [first, second]
+        _ -> pure []
     oldSent <- sentPackets MQTT50 oldFake
     sent <- sentPackets MQTT50 fake
     let aliased packets =
@@ -1394,8 +1491,7 @@ reconnectQuotaAliases =
     pure $
       counterexample ("outcomes: " ++ show outcomes ++ ", old: " ++ show (aliased oldSent) ++ ", new: " ++ show (aliased sent)) $
         property
-          ( connected
-              && outcomes == [Just (LocalFailure NotConnected), Just (LocalFailure NotConnected)]
+          ( outcomes == [Just (LocalFailure NotConnected), Just (LocalFailure NotConnected)]
               && aliased oldSent == [(pidOf 1, False, TopicName "a", TopicAlias 1)]
               && aliased sent
                 == [ (pidOf 1, True, TopicName "a", TopicAlias 1)

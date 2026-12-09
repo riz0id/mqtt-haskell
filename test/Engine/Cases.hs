@@ -35,7 +35,7 @@ import Engine.Scenario
 import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeError (..), EncodeError (..), ErrorClass (..), encodePacket)
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine (AuthExchange (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), SavedFlow (..), Stage (..), newEngine, quotaLeft, savedFlows, step)
+import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), PublishWait (..), SavedFlow (..), SessionState (..), Stage (..), newEngine, quotaLeft, savedFlows, step)
 import Network.MQTT.Session (Snapshot (..), loadSession, restoreSession, snapshotFlowCount, snapshotSession)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
@@ -110,8 +110,9 @@ tests =
     , testProperty "a restored message counts its expiry from the restore, in this process (v5 §3.3.2.3.3)" restoredAgesInProcess
     , testProperty "a session whose expiry has passed is not read back ([MQTT-3.1.2-23])" snapshotExpires
     , testProperty "a snapshot is read only at its version, in full, in its format" snapshotRejects
-    , testProperty "a snapshot of a busy session is the format 1 layout, byte for byte" snapshotFormat
-    , testProperty "format 1 bytes load back to the same snapshot" snapshotFormatLoads
+    , testProperty "a snapshot of a busy session is the format 2 layout, byte for byte" snapshotFormat
+    , testProperty "format 2 bytes load back to the same snapshot" snapshotFormatLoads
+    , testProperty "a stored deadline shortens a message's expiry and never lengthens it" snapshotDeadline
     , testProperty "PUBREL for an unknown packet identifier is answered with PUBCOMP (plan §8)" pubrelUnknown
     , testProperty "3.1.1: PUBCOMP for an unknown PUBREL has no reason code (plan §8)" (pubrelUnknownReason MQTT311)
     , testProperty "5.0: PUBCOMP for an unknown PUBREL has reason 0x92 (plan §8)" (pubrelUnknownReason MQTT50)
@@ -130,6 +131,7 @@ tests =
         , testProperty "QoS above Maximum QoS fails locally, nothing sent ([MQTT-3.2.2-11])" maxQoSRefused
         , testProperty "Retain with Retain Available 0 fails locally, nothing sent ([MQTT-3.2.2-14])" retainRefused
         , testProperty "A resend above the new Maximum QoS or with Retain Available 0 fails, nothing sent ([MQTT-3.2.2-11], [MQTT-3.2.2-14])" resumedLimitsRefused
+        , testProperty "A QoS 2 PUBLISH dropped on resume is still released: PUBREC is answered with PUBREL, PUBCOMP frees the identifier ([MQTT-4.3.3-4])" droppedQoS2Released
         ]
     , testGroup
         "Protocol errors and DISCONNECT"
@@ -162,7 +164,7 @@ tests =
         , testProperty "the quota never rises above the initial quota ([MQTT-4.9.0-1])" quotaCapped
         , testProperty "a SUBSCRIBE is sent while a publish waits for quota ([MQTT-3.3.4-8])" subscribeNotBlocked
         , testProperty "waiting publishes keep their order ([MQTT-4.6.0-1])" waitingOrder
-        , testProperty "a drained publish is checked against the new CONNACK ([MQTT-3.2.2-11], [MQTT-3.2.2-15])" drainedRefused
+        , testProperty "a publish still queued when the connection closes fails with NotConnected and is never sent" queuedFailAtClose
         , testProperty "resends count against the new quota, PUBRELs do not wait ([MQTT-4.6.0-1], [MQTT-4.9.0-2])" resendQuota
         , testProperty "PUBRELs resent after a resume follow PUBREC arrival order ([MQTT-4.6.0-4])" pubrelOrderResumed
         , testProperty "a CONNECT with no ClientId: the session belongs to the one the server assigned ([MQTT-3.1.3-2])" assignedClientId
@@ -208,6 +210,7 @@ tests =
         [ testProperty "a waiting publish that expires fails with MessageExpired, nothing sent (v5 §3.3.2.3.3)" expiryWaitingExpired
         , testProperty "a waiting publish still alive goes out with the seconds left (v5 §3.3.2.3.3)" expiryWaitingAlive
         , testProperty "an expired resend is dropped with MessageExpired; its identifier stays reserved ([MQTT-2.2.1-3])" expiryResendExpired
+        , testProperty "the identifier of a dropped QoS 1 resend is freed by its PUBACK, not by a PUBCOMP ([MQTT-2.2.1-3])" droppedFreedByPubAck
         , testProperty "a QoS 2 resend after its PUBLISH was sent never expires ([MQTT-4.3.3-7])" expiryQoS2Resend
         , testProperty "with no clock the elapsed time is 0 (plan Step 5)" expiryNoClock
         , testProperty "a message with no interval has none on the wire (v5 §3.3.2.3.3)" expiryAbsent
@@ -383,7 +386,7 @@ sessionPresentNoState version =
                 && length (filter isSend outputs) == length expectedSends
                 && or [True | Complete (RequestId 0) (ConnectResult _) <- outputs]
                 && engineConnState final == Idle
-                && not (engineHasSession final)
+                && not (sessionExists (engineSession final))
             )
   where
     connectFor = case connectCmd 0 False of
@@ -423,7 +426,7 @@ sessionResumedSameEngine version =
                 && sentPublishes outputs == [(pid 1, True)]
                 && or [True | Complete (RequestId 9) (ConnectResult _) <- outputs]
                 && engineConnState final == Connected
-                && engineHasSession final
+                && sessionExists (engineSession final)
             )
   where
     connectFor r = case connectCmd r False of
@@ -738,7 +741,7 @@ cleanStartDiscards =
             ( length (engineInFlight failed) == 1
                 && null (engineInFlight connecting)
                 && null (inUse connecting)
-                && not (engineHasSession connecting)
+                && not (sessionExists (engineSession connecting))
                 && null (sentPublishes (concat (drop (length before) steps)))
                 && [code | Close (ClosedProtocolError code _) <- outputs] == [reasonProtocolError]
                 && sentDisconnects outputs == [reasonProtocolError]
@@ -1153,9 +1156,7 @@ pid = Just . PacketId . fromIntegral
 -- of the SUBSCRIBEs and UNSUBSCRIBEs awaiting their acknowledgement, and of
 -- the dropped publishes that the server may still acknowledge.
 inUse :: Engine -> [PacketId]
-inUse engine =
-  map flightPacketId (toList (engineInFlight engine))
-    ++ toList (engineReserved engine)
+inUse engine = map flightPacketId (toList (engineInFlight engine))
 
 -- 5.0 flow control and packet size --------------------------------------------
 
@@ -1280,30 +1281,30 @@ waitingOrder =
             ( map sizes (drop 2 steps) == [[1], [], [], [4], [2], [3]]
             )
 
--- | A publish that waited across a reconnect is checked against the new
--- CONNACK when it leaves the queue: above the new Maximum QoS it fails with
--- 'QoSNotSupported' ([MQTT-3.2.2-11]), above the new Maximum Packet Size with
--- 'PacketTooLarge' ([MQTT-3.2.2-15]); neither is sent, and the next one goes
--- out.
-drainedRefused :: Property
-drainedRefused =
+-- | A publish still queued when the connection closes fails with
+-- 'NotConnected' and is never sent: it leaves the queue, and the resumed
+-- session resends only the PUBLISH that was sent, with DUP=1.
+queuedFailAtClose :: Property
+queuedFailAtClose =
   once $
     let inputs =
-          connected50 (receiveMax 1)
-            ++ [ publishN 5 AtLeastOnce 1
-               , publishN 6 ExactlyOnce 1
-               , publishN 7 AtLeastOnce 40
-               , publishN 8 AtLeastOnce 1
-               , TransportFailed (userError "gone")
-               , connectClean50 9 True noConnectProperties
-               , connAckPresent50 False noConnAckProperties {CA.propMaximumQoS = AtLeastOnce, CA.propMaximumPacketSize = PacketSize 20}
-               ]
-        outputs = lastOutputs50 inputs
-     in counterexample (show outputs) $
+          [ connectClean50 0 False persistent
+          , connAckPresent50 False (receiveMax 1)
+          , publishN 5 AtLeastOnce 1
+          , publishN 6 ExactlyOnce 1
+          , publishN 7 AtLeastOnce 1
+          , TransportFailed (userError "gone")
+          , connectClean50 9 False persistent
+          , connAckPresent50 True noConnAckProperties
+          ]
+        (steps, final) = runVersion MQTT50 inputs
+        afterClose = snd (runVersion MQTT50 (take 6 inputs))
+     in counterexample (show (drop 2 steps)) $
           property
-            ( Complete (RequestId 6) (LocalFailure QoSNotSupported) `elem` outputs
-                && Complete (RequestId 7) (LocalFailure PacketTooLarge) `elem` outputs
-                && sentPublishes outputs == [(pid 1, False)]
+            ( [r | Complete r (LocalFailure NotConnected) <- steps !! 5] == [RequestId 6, RequestId 7]
+                && null (engineWaiting afterClose)
+                && sentPublishes (last steps) == [(pid 1, True)]
+                && null (engineWaiting final)
             )
 
 -- | After Session Present 1 with a smaller Receive Maximum, resends count
@@ -1381,6 +1382,37 @@ resumedLimitsRefused =
               , messageProperties = noPublishProperties
               }
         )
+
+-- | A QoS 2 PUBLISH dropped on resume, above the new Maximum QoS, still ends
+-- by the protocol. Its request fails once, at the resume. The server's PUBREC
+-- for the earlier PUBLISH is answered with PUBREL ([MQTT-4.3.3-4]), and the
+-- PUBCOMP frees the identifier. The session saves no PUBLISH for it, and its
+-- PUBREL once the PUBREC has arrived.
+droppedQoS2Released :: Property
+droppedQoS2Released =
+  once $
+    let inputs =
+          [ connectClean50 0 False persistent
+          , connAckPresent50 False noConnAckProperties
+          , publishN 5 ExactlyOnce 1
+          , TransportFailed (userError "gone")
+          , connectClean50 9 False persistent
+          , connAckPresent50 True noConnAckProperties {CA.propMaximumQoS = AtLeastOnce}
+          , Received (PubRecPacket (ack 1))
+          , Received (PubCompPacket (ack 1))
+          ]
+        (steps, final) = runVersion MQTT50 inputs
+        engineAt n = snd (runVersion MQTT50 (take n inputs))
+     in counterexample (show (drop 2 steps)) $
+          property
+            ( [outcome | Complete (RequestId 5) outcome <- concat steps] == [LocalFailure QoSNotSupported]
+                && null (sentPublishes (steps !! 5))
+                && null (savedFlows (engineAt 6))
+                && [ackPacketId a | Send (PubRelPacket a) <- steps !! 6] == [PacketId 1]
+                && savedFlows (engineAt 7) == [SavedRelease (PacketId 1)]
+                && inUse (engineAt 7) == [PacketId 1]
+                && null (inUse final)
+            )
 
 -- | With Request Problem Information 0 in the CONNECT, the server may not send
 -- a Reason String on a PUBACK: the client answers DISCONNECT 0x82 and closes
@@ -1568,8 +1600,8 @@ assignedClientId =
             )
         inputs = [connectEmpty, connAckPresent50 False noConnAckProperties {CA.propAssignedClientIdentifier = "X"}]
         (_, final) = runVersion MQTT50 inputs
-     in counterexample (show (engineSessionClientId final)) $
-          property (engineSessionClientId final == Just (ClientId "X"))
+     in counterexample (show (sessionClientId (engineSession final))) $
+          property (sessionClientId (engineSession final) == Just (ClientId "X"))
 
 -- Session store --------------------------------------------------------------
 
@@ -1619,9 +1651,9 @@ snapshotRoundTrip version =
                     property
                       ( savedFlows restored == savedFlows final
                           && engineInboundQoS2 restored == engineInboundQoS2 final
-                          && engineSessionClientId restored == engineSessionClientId final
-                          && engineSessionExpiry restored == engineSessionExpiry final
-                          && engineHasSession restored
+                          && sessionClientId (engineSession restored) == sessionClientId (engineSession final)
+                          && sessionExpiry (engineSession restored) == sessionExpiry (engineSession final)
+                          && sessionExists (engineSession restored)
                       )
 
 -- | A restored message counts its Message Expiry Interval from the moment the
@@ -1723,16 +1755,16 @@ snapshotRejects =
               )
 
 -- | The session that 'snapshotFormat' and 'snapshotFormatLoads' write and
--- read: a QoS 1 PUBLISH awaiting PUBACK, a QoS 2 PUBLISH awaiting PUBREC, a
--- QoS 2 PUBLISH awaiting PUBCOMP, and a QoS 2 identifier received, with a
--- Session Expiry Interval of 600.
+-- read: a QoS 1 PUBLISH awaiting PUBACK with a Message Expiry Interval of 10,
+-- a QoS 2 PUBLISH awaiting PUBREC, a QoS 2 PUBLISH awaiting PUBCOMP, and a
+-- QoS 2 identifier received, with a Session Expiry Interval of 600.
 formatEngine :: Engine
 formatEngine =
   snd
     ( runVersion
         MQTT50
         ( openSession MQTT50
-            ++ [ publishN 5 AtLeastOnce 1
+            ++ [ expiring 5 AtLeastOnce (Just 10)
                , publishN 6 ExactlyOnce 1
                , Received (PubRecPacket (ack 2))
                , publishN 7 ExactlyOnce 1
@@ -1741,24 +1773,26 @@ formatEngine =
         )
     )
 
--- | The bytes of 'formatEngine' saved at 1000 seconds, in format 1.
+-- | The bytes of 'formatEngine' saved at 1000 seconds, in format 2. The first
+-- message expires at 1010 seconds; the other does not expire, so its deadline
+-- is 0.
 formatBytes :: [Word8]
 formatBytes =
-  [ 1, 5, 0, 1, 99, 0, 0, 2, 88, 0, 0, 0, 0, 0, 0, 3, 232, 0, 0, 0, 3
-  , 1, 0, 1, 0, 0, 0, 9, 50, 7, 0, 1, 116, 0, 1, 0, 120
+  [ 2, 5, 0, 1, 99, 0, 0, 2, 88, 0, 0, 0, 0, 0, 0, 3, 232, 0, 0, 0, 3
+  , 1, 0, 1, 0, 0, 0, 0, 0, 0, 3, 242, 0, 0, 0, 14, 50, 12, 0, 1, 116, 0, 1, 5, 2, 0, 0, 0, 10, 120
   , 3, 0, 2
-  , 2, 0, 3, 0, 0, 0, 9, 52, 7, 0, 1, 116, 0, 3, 0, 120
+  , 2, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 52, 7, 0, 1, 116, 0, 3, 0, 120
   , 0, 0, 0, 1, 0, 7
   ]
 
--- | A snapshot of 'formatEngine' is the format 1 layout, byte for byte.
+-- | A snapshot of 'formatEngine' is the format 2 layout, byte for byte.
 snapshotFormat :: Property
 snapshotFormat =
   once $
     let actual = fmap ByteString.unpack (snapshotSession 1000 formatEngine)
      in counterexample (show actual) $ property (actual == Just formatBytes)
 
--- | The format 1 bytes of 'formatEngine' load back to the same snapshot: the
+-- | The format 2 bytes of 'formatEngine' load back to the same snapshot: the
 -- same flows, the QoS 2 identifier received, the ClientId and the expiry.
 snapshotFormatLoads :: Property
 snapshotFormatLoads =
@@ -1772,6 +1806,29 @@ snapshotFormatLoads =
             }
         loaded = loadSession 1000 MQTT50 (ByteString.pack formatBytes)
      in counterexample (show loaded) $ property (loaded == Just expected)
+
+-- | The deadline stored with a message decides what it has left when read,
+-- up to the interval stored in its PUBLISH. The first message of
+-- 'formatBytes' has an interval of 10. Read at 1000 seconds, a deadline of
+-- 1004 leaves 4, a deadline of 2000 leaves the 10 and no more, and a deadline
+-- of 1000 has passed, so the message is left out.
+snapshotDeadline :: Property
+snapshotDeadline =
+  once $
+    let withDeadline :: [Word8] -> ByteString.ByteString
+        withDeadline deadline = ByteString.pack (take 24 formatBytes ++ deadline ++ drop 32 formatBytes)
+        firstExpiry :: [Word8] -> Maybe [Maybe Word32]
+        firstExpiry deadline =
+          fmap
+            (\snap -> [expiryOf (publishMessage p) | SavedPublish AwaitingAck _ p <- snapshotFlows snap])
+            (loadSession 1000 MQTT50 (withDeadline deadline))
+        results =
+          ( firstExpiry [0, 0, 0, 0, 0, 0, 3, 236]
+          , firstExpiry [0, 0, 0, 0, 0, 0, 7, 208]
+          , firstExpiry [0, 0, 0, 0, 0, 0, 3, 232]
+          )
+     in counterexample (show results) $
+          property (results == (Just [Just 4], Just [Just 10], Just []))
 
 -- | A PUBLISH or SUBSCRIBE above the server's Maximum Packet Size fails with
 -- 'PacketTooLarge'; nothing is sent and no packet identifier or quota is
@@ -2523,10 +2580,10 @@ expiryWaitingAlive =
 
 -- | A QoS 1 publish with an interval of 3 is sent, the connection fails, and
 -- the session resumes 3 seconds later. The resend has expired: it is not
--- sent, its request fails with 'MessageExpired', it leaves the in-flight
--- messages, and its packet identifier stays reserved, because the server may
--- hold the earlier PUBLISH under it (v5 [MQTT-2.2.1-3]). The next publish
--- takes identifier 2.
+-- sent, its request fails with 'MessageExpired', and its in-flight entry
+-- stays, with no request, so its packet identifier stays reserved, because
+-- the server may hold the earlier PUBLISH under it (v5 [MQTT-2.2.1-3]). The
+-- next publish takes identifier 2.
 expiryResendExpired :: Property
 expiryResendExpired =
   once $
@@ -2538,9 +2595,32 @@ expiryResendExpired =
           property
             ( Complete (RequestId 5) (LocalFailure MessageExpired) `elem` resumed
                 && null (sentExpiries resumed)
-                && null (engineInFlight afterResume)
+                && map flightRequestId (toList (engineInFlight afterResume)) == [Nothing]
                 && inUse afterResume == [PacketId 1]
                 && sentPublishes (last steps) == [(pid 2, False)]
+            )
+
+-- | The identifier of a QoS 1 publish dropped on resume is freed by its
+-- PUBACK alone. A PUBCOMP for it changes nothing: the identifier stays in
+-- use and the next publish takes identifier 2. The PUBACK then frees it and
+-- completes nothing, the request having failed at the resume.
+droppedFreedByPubAck :: Property
+droppedFreedByPubAck =
+  once $
+    let inputs =
+          resumedAfter [expiring 5 AtLeastOnce (Just 3)] 3000
+            ++ [ Received (PubCompPacket (ack 1))
+               , publishN 7 AtLeastOnce 1
+               , Received (PubAckPacket (ack 1))
+               ]
+        (steps, final) = runVersion MQTT50 inputs
+        afterPubComp = snd (runVersion MQTT50 (take 9 inputs))
+     in counterexample (show (drop 3 steps)) $
+          property
+            ( inUse afterPubComp == [PacketId 1]
+                && sentPublishes (steps !! 9) == [(pid 2, False)]
+                && null (last steps)
+                && inUse final == [PacketId 2]
             )
 
 -- | A QoS 2 publish with an interval of 3 and a QoS 1 one with 10 are sent,
@@ -2749,7 +2829,7 @@ authHappy =
         started = snd (runVersion MQTT50 connectingAuth)
      in counterexample (show steps) $
           property
-            ( engineAuthExchange started == ConnectExchange
+            ( engineAuthExchange started == Exchange ConnectAuth ServerTurn
                 && steps !! 1 == [AuthChallenge challenge]
                 && steps !! 2 == [Send (AuthPacket (authOf 0x18 (Just "M") "client-final"))]
                 && [() | Complete (RequestId 0) (ConnectResult _) <- steps !! 3] == [()]
@@ -2936,7 +3016,7 @@ reauthHappy =
      in counterexample (show (drop 2 steps)) $
           property
             ( steps !! 2 == [Send (AuthPacket (authOf 0x19 (Just "M") "first"))]
-                && engineAuthExchange started == ReauthExchange (RequestId 7)
+                && engineAuthExchange started == Exchange (Reauth (RequestId 7)) ServerTurn
                 && steps !! 3 == [AuthChallenge challenge]
                 && steps !! 4 == [Send (AuthPacket (authOf 0x18 (Just "M") "second"))]
                 && steps !! 5 == [Complete (RequestId 7) (Reauthenticated final0)]
@@ -2956,7 +3036,7 @@ reauthInProgress =
      in counterexample (show (last steps)) $
           property
             ( last steps == [Complete (RequestId 8) (LocalFailure AuthInProgress)]
-                && engineAuthExchange final == ReauthExchange (RequestId 7)
+                && engineAuthExchange final == Exchange (Reauth (RequestId 7)) ServerTurn
             )
 
 -- | Other packets flow during the exchange, in both directions (v5 §4.12.1):
@@ -3341,7 +3421,7 @@ sessionKeptWhileOpen =
           property
             ( null dropped
                 && [flightPacketId f | f <- toList (engineInFlight final), AwaitingPuback {} <- [flightStage f]] == [PacketId 1]
-                && engineHasSession final
+                && sessionExists (engineSession final)
                 && engineConnState final == Connected
                 && Complete (RequestId 5) (PublishAcknowledged (ReasonCode 0)) `elem` last ackSteps
             )

@@ -16,6 +16,7 @@ import Control.Concurrent.STM
   ( STM,
     atomically,
     modifyTVar',
+    orElse,
     readTMVar,
     readTQueue,
     readTVar,
@@ -34,10 +35,8 @@ import Control.Exception
     displayException,
     evaluate,
     fromException,
-    mask_,
     throwIO,
-    try,
-    uninterruptibleMask_
+    try
   )
 import Control.Exception.Safe (tryAny)
 import Control.Monad (filterM, forM_, forever, void, when)
@@ -69,34 +68,39 @@ import Network.MQTT.Packet.Auth (Auth)
 
 shutdown :: Client -> IO ()
 shutdown client = do
-  engine <- atomically (readTMVar (clientEngineThread client))
-  cancel engine
+  atomically (void (tryPutTMVar (clientStop client) ()))
+  closeQuietly (clientTransport client)
   atomically (readTMVar (clientFinished client))
 
 post :: Client -> Input -> STM ()
 post client = writeTQueue (clientEvents client)
 
-engineThread :: (forall a. IO a -> IO a) -> Config -> Client -> Engine -> IO ()
-engineThread unmask config client engine = do
-  result <- try (unmask (engineLoop config client engine))
-  uninterruptibleMask_ $
-    case result of
-      Right (reason, final) -> finish client reason (Just final)
-      Left (err :: SomeException) ->
-        finish client (ClosedTransport (fromMaybe (userError (displayException err)) (fromException err))) Nothing
+engineThread :: Config -> Client -> Engine -> IO ()
+engineThread config client engine = do
+  result <- try (engineLoop config client engine)
+  case result of
+    Right (reason, final) -> finish client reason final
+    Left (err :: SomeException) ->
+      finish client (ClosedTransport (fromMaybe (userError (displayException err)) (fromException err))) Nothing
 
-engineLoop :: Config -> Client -> Engine -> IO (CloseReason, Engine)
+engineLoop :: Config -> Client -> Engine -> IO (CloseReason, Maybe Engine)
 engineLoop config client = go
   where
-    go :: Engine -> IO (CloseReason, Engine)
+    go :: Engine -> IO (CloseReason, Maybe Engine)
     go engine = do
-      input <- atomically (readTQueue (clientEvents client))
-      let next :: Engine
-          outputs :: [Output]
-          (next, outputs) = step config input engine
-      forM_ [reason | Close reason <- outputs] (atomically . markClosed client)
-      closing <- perform True outputs
-      maybe (go next) (\reason -> pure (reason, next)) closing
+      event <-
+        atomically $
+          (Nothing <$ readTMVar (clientStop client))
+            `orElse` (Just <$> readTQueue (clientEvents client))
+      case event of
+        Nothing -> pure (ClosedByUser, Nothing)
+        Just input -> do
+          let next :: Engine
+              outputs :: [Output]
+              (next, outputs) = step config input engine
+          forM_ [reason | Close reason <- outputs] (atomically . markClosed client)
+          closing <- perform True outputs
+          maybe (go next) (\reason -> pure (reason, Just next)) closing
 
     perform :: Bool -> [Output] -> IO (Maybe CloseReason)
     perform _ [] = pure Nothing
@@ -131,7 +135,7 @@ startAuthHandler client auth =
   case clientAuth client of
     Nothing ->
       atomically (post client (AuthFailed (Text.pack "no authentication handler: optionsAuth is Nothing")))
-    Just handler -> mask_ $ do
+    Just handler -> do
       worker <- asyncWithUnmask \unmask -> do
         result <- try (unmask (answer handler))
         case result of
@@ -190,7 +194,16 @@ readerThread :: Client -> IO ()
 readerThread client = readMore ByteString.empty
   where
     readMore :: ByteString -> IO ()
-    readMore buffer = do
+    readMore buffer = receiveChunk (\chunk -> decodeAll (buffer <> chunk))
+
+    -- | Read the rest of a frame of this size, joining its chunks once.
+    fill :: Int -> [ByteString] -> Int -> IO ()
+    fill size chunks held
+      | held >= size = decodeAll (ByteString.concat (reverse chunks))
+      | otherwise = receiveChunk (\chunk -> fill size (chunk : chunks) (held + ByteString.length chunk))
+
+    receiveChunk :: (ByteString -> IO ()) -> IO ()
+    receiveChunk continue = do
       atomically $ do
         size <- readTVar (clientInboxSize client)
         when (size >= clientInboxLimit client) retry
@@ -201,7 +214,7 @@ readerThread client = readMore ByteString.empty
         Left err -> atomically (post client (TransportFailed err))
         Right chunk
           | ByteString.null chunk -> atomically (post client (TransportFailed endOfStream))
-          | otherwise -> decodeAll (buffer <> chunk)
+          | otherwise -> continue chunk
 
     decodeAll :: ByteString -> IO ()
     decodeAll buffer
@@ -211,7 +224,11 @@ readerThread client = readMore ByteString.empty
           atomically (post client Oversized)
       | otherwise =
           case decodePacket (clientVersion client) buffer of
-            NeedMore -> readMore buffer
+            NeedMore
+              | Just size <- frameSize buffer
+              , size > ByteString.length buffer ->
+                  fill size [buffer] (ByteString.length buffer)
+              | otherwise -> readMore buffer
             Decoded packet rest -> do
               atomically (post client (Received packet))
               decodeAll rest

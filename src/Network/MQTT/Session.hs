@@ -35,8 +35,8 @@ import Data.Word (Word16, Word32, Word64, Word8)
 
 import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeResult (..), decodePacket, encodePacket)
-import Network.MQTT.Engine (Engine (..), PublishWait (..), SavedFlow (..), restoredEngine, savedFlows, sessionOutlives)
-import Network.MQTT.Engine.Expiry (ageMessage)
+import Network.MQTT.Engine (Engine (..), PublishWait (..), SavedFlow (..), SessionState (..), restoredEngine, savedFlows, sessionOutlives)
+import Network.MQTT.Engine.Expiry (ageMessage, expiryInterval)
 import Network.MQTT.Engine.MonoTime (MonoTime)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Packet (Packet (..))
@@ -59,13 +59,13 @@ data Snapshot = Snapshot
   deriving stock (Eq, Show)
 
 formatVersion :: Word8
-formatVersion = 1
+formatVersion = 2
 
 snapshotSession :: Word64 -> Engine -> Maybe ByteString
 snapshotSession now engine = do
-  guard (engineHasSession engine && sessionOutlives engine)
-  clientId <- engineSessionClientId engine
-  flows <- traverse (encodeFlow (engineVersion engine)) (savedFlows engine)
+  guard (sessionExists session && sessionOutlives engine)
+  clientId <- sessionClientId session
+  flows <- traverse (encodeFlow (engineVersion engine) now) (savedFlows engine)
   let clientBytes = Text.encodeUtf8 (getClientId clientId)
       inbound = Set.toList (engineInboundQoS2 engine)
   pure . Lazy.toStrict . toLazyByteString $
@@ -73,15 +73,20 @@ snapshotSession now engine = do
       <> word8 (levelOf (engineVersion engine))
       <> word16BE (fromIntegral (ByteString.length clientBytes))
       <> byteString clientBytes
-      <> word32BE (engineSessionExpiry engine)
+      <> word32BE (sessionExpiry session)
       <> word64BE now
       <> word32BE (fromIntegral (length flows))
       <> mconcat flows
       <> word32BE (fromIntegral (length inbound))
       <> mconcat [word16BE (packetIdValue packetId) | packetId <- inbound]
+  where
+    session :: SessionState
+    session = engineSession engine
 
-encodeFlow :: ProtocolVersion -> SavedFlow -> Maybe Builder
-encodeFlow version flow =
+-- | A publish is written with the time its message expires, in seconds on
+-- the clock of 'nowSeconds', or 0 when it does not expire.
+encodeFlow :: ProtocolVersion -> Word64 -> SavedFlow -> Maybe Builder
+encodeFlow version now flow =
   case flow of
     SavedPublish wait packetId publish -> do
       bytes <-
@@ -90,6 +95,7 @@ encodeFlow version flow =
       pure
         ( word8 (publishKind wait)
             <> word16BE (packetIdValue packetId)
+            <> word64BE (maybe 0 ((now +) . fromIntegral) (expiryInterval (publishMessage publish)))
             <> word32BE (fromIntegral (ByteString.length bytes))
             <> byteString bytes
         )
@@ -132,7 +138,7 @@ snapshotParser now version = do
   guard (not expired)
   clientId <- either (const (fail "client id is not UTF-8")) (pure . ClientId) (Text.decodeUtf8' clientBytes)
   flowCount <- anyWord32be
-  flows <- catMaybes <$> AP.count (fromIntegral flowCount) (flowParser version elapsed)
+  flows <- catMaybes <$> AP.count (fromIntegral flowCount) (flowParser version now)
   inboundCount <- anyWord32be
   inbound <- AP.count (fromIntegral inboundCount) (PacketId <$> anyWord16be)
   pure
@@ -145,9 +151,10 @@ snapshotParser now version = do
 
 -- | A flow is dropped (Nothing) when its message has expired by the time it
 -- is read; a flow that is not exactly one PUBLISH with its own identifier
--- fails the whole parse.
+-- fails the whole parse. A message is read with the seconds left before its
+-- stored deadline, and never more than the interval it was stored with.
 flowParser :: ProtocolVersion -> Word64 -> AP.Parser (Maybe SavedFlow)
-flowParser version elapsed = do
+flowParser version now = do
   kind <- AP.anyWord8
   case kind of
     1 -> publishFlow AwaitingAck
@@ -158,18 +165,22 @@ flowParser version elapsed = do
     publishFlow :: PublishWait -> AP.Parser (Maybe SavedFlow)
     publishFlow wait = do
       packetId <- PacketId <$> anyWord16be
+      deadline <- anyWord64be
       len <- anyWord32be
       bytes <- AP.take (fromIntegral len)
       case decodePacket version bytes of
         Decoded (PublishPacket publish) rest -> do
           guard (ByteString.null rest && publishPacketId publish == Just packetId)
-          pure (aged wait packetId publish)
+          pure (aged wait packetId deadline publish)
         _ -> fail "outbound PUBLISH does not decode"
 
-    aged :: PublishWait -> PacketId -> Publish -> Maybe SavedFlow
-    aged wait packetId publish =
+    aged :: PublishWait -> PacketId -> Word64 -> Publish -> Maybe SavedFlow
+    aged wait packetId deadline publish =
       (\message -> SavedPublish wait packetId publish {publishMessage = message})
-        <$> ageMessage (wait == AwaitingRec) (\interval -> toInteger interval - toInteger elapsed) (publishMessage publish)
+        <$> ageMessage
+          (wait == AwaitingRec)
+          (\interval -> min (toInteger interval) (toInteger deadline - toInteger now))
+          (publishMessage publish)
 
 levelOf :: ProtocolVersion -> Word8
 levelOf MQTT311 = 4
