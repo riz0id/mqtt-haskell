@@ -3,7 +3,6 @@ module Network.MQTT.Engine.Session
     endSession,
     discardSession,
     sessionOutlives,
-    PublishWait (..),
     SavedFlow (..),
     savedFlows,
     Snapshot (..),
@@ -22,10 +21,10 @@ import Data.Word (Word32)
 import Nanotime (MonoTime)
 
 import Network.MQTT.Core (ClientId, PacketId, ProtocolVersion)
-import Network.MQTT.Engine.Expiry (ageMessage, expiryDeadline, remainingExpiry)
+import Network.MQTT.Engine.Expiry (ageSent, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.State
 import Network.MQTT.Message (Message)
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish (PublishProperties)
 import Data.Default (Default(..))
 
 endSession :: Engine -> Engine
@@ -44,11 +43,10 @@ discardSession engine =
     , engineSession = (engineSession engine) {sessionExists = False}
     }
 
-data PublishWait = AwaitingAck | AwaitingRec
-  deriving stock (Eq, Show)
-
+-- | An outbound flow of a session: a PUBLISH with its message, or the
+-- PUBREL of one the server has received.
 data SavedFlow
-  = SavedPublish PublishWait PacketId Publish
+  = SavedPublish PublishWait PacketId (Message PublishProperties)
   | SavedRelease PacketId
   deriving stock (Eq, Show)
 
@@ -58,23 +56,14 @@ savedFlows engine = mapMaybe saved (toList (engineInFlight engine))
     saved :: InFlight -> Maybe SavedFlow
     saved inFlight =
       case flightStage inFlight of
-        AwaitingPuback message deadline | kept -> publishFlow AwaitingAck packetId message deadline
-        AwaitingPubrec message deadline | kept -> publishFlow AwaitingRec packetId message deadline
+        Published wait message deadline
+          | flightHold inFlight /= Dropped ->
+              SavedPublish wait packetId <$> ageSent wait (remainingExpiry engine deadline) message
         AwaitingPubcomp -> Just (SavedRelease packetId)
         _ -> Nothing
       where
         packetId :: PacketId
         packetId = flightPacketId inFlight
-
-        kept :: Bool
-        kept = not (flightDropped inFlight)
-
-    publishFlow :: PublishWait -> PacketId -> Message PublishProperties -> Maybe MonoTime -> Maybe SavedFlow
-    publishFlow wait packetId message deadline =
-      ( \aged ->
-          SavedPublish wait packetId Publish {publishDup = False, publishPacketId = Just packetId, publishMessage = aged}
-      )
-        <$> ageMessage (wait == AwaitingRec) (remainingExpiry engine deadline) message
 
 -- | The session state that outlives a connection.
 data Snapshot = Snapshot
@@ -120,12 +109,8 @@ restoredEngine version restoredAt snap =
     inFlightOf :: SavedFlow -> InFlight
     inFlightOf flow =
       case flow of
-        SavedPublish AwaitingRec packetId publish -> restored packetId (AwaitingPubrec (publishMessage publish) (deadlineOf publish))
-        SavedPublish AwaitingAck packetId publish -> restored packetId (AwaitingPuback (publishMessage publish) (deadlineOf publish))
+        SavedPublish wait packetId message -> restored packetId (Published wait message (expiryDeadline restoredAt message))
         SavedRelease packetId -> restored packetId AwaitingPubcomp
-
-    deadlineOf :: Publish -> Maybe MonoTime
-    deadlineOf publish = expiryDeadline restoredAt (publishMessage publish)
 
     restored :: PacketId -> Stage -> InFlight
     restored packetId stage =
@@ -133,8 +118,7 @@ restoredEngine version restoredAt snap =
         { flightRequestId = Nothing,
           flightPacketId = packetId,
           flightStage = stage,
-          flightHoldsQuota = False,
-          flightDropped = False
+          flightHold = NotHolding
         }
 
 -- | Forget inbound QoS 2 messages by their identifiers: the next PUBLISH

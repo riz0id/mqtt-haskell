@@ -14,12 +14,11 @@ where
 import Control.Monad (when)
 import Control.Monad.Except (MonadError (..))
 
-import Data.ByteString qualified as ByteString
 import Data.Coerce (coerce)
 import Data.String (IsString)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding qualified as Text
+import Data.Text.Foreign (lengthWord8)
 
 import Network.MQTT.SubscriptionFilter (TopicFilter (..))
 
@@ -44,7 +43,7 @@ mkTopicName text = do
   pure TopicName { getTopicName = text }
   where
     len :: Int
-    len = ByteString.length (Text.encodeUtf8 text)
+    len = lengthWord8 text
 
     invalidChar :: Char -> Bool
     invalidChar c = c == '+' || c == '#'

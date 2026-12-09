@@ -4,6 +4,7 @@ module Network.MQTT.Codec.Packet
   (
     encodePacket,
     encodedLength,
+    encodeFrame,
     decodePacket,
     frameSize
   )
@@ -17,7 +18,6 @@ import Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.Bifunctor (first)
 import Data.Bits (shiftL, shiftR, testBit, (.&.), (.|.))
-import Data.Either (isLeft)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
@@ -25,12 +25,11 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust, isNothing, maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding qualified as Text
 import Data.Word (Word16, Word8)
 
 import Network.MQTT.Codec.Error
   ( DecodeError (..),
-    DecodeResult (..),
+    DecodeResult,
     EncodeError (..),
     malformed,
     protocolError
@@ -82,13 +81,16 @@ import Network.MQTT.Core
     ProtocolVersion (..),
     QoS (..),
     mkClientId,
-    word16ToPacketId
+    protocolLevel,
+    qosToWord8,
+    word16ToPacketId,
+    word8ToQoS
   )
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..), SubAck, UnsubAck)
 import Network.MQTT.Packet.Auth (Auth (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
@@ -108,12 +110,14 @@ import Network.MQTT.SubscriptionFilter
   ( SharedFilter (..),
     SubscriptionFilter (..),
     TopicFilter (..),
+    isShared,
     mkSharedFilter,
     mkTopicFilter,
-    parseSubscriptionFilter
+    parseSubscriptionFilter,
+    renderSubscriptionFilter,
+    sharePrefix
   )
 import Network.MQTT.TopicName (TopicName (..), mkTopicName)
-import Control.Applicative (Alternative(..))
 
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString
 encodePacket v pkt = ByteString.concat <$> encodeFrame v pkt
@@ -170,7 +174,7 @@ encodeConnect v c = do
         Nothing -> 0
         Just m ->
           0x04
-            .|. (qosBits (messageQoS m) `shiftL` 3)
+            .|. (qosToWord8 (messageQoS m) `shiftL` 3)
             .|. flag 0x20 (messageRetain m)
       flags =
         flag 0x80 (isJust user)
@@ -208,7 +212,7 @@ encodeConnect v c = do
 encodeConnAck :: MonadError EncodeError m => ProtocolVersion -> ConnAck -> m [ByteString]
 encodeConnAck v c = do
   code <- case (v, connAckResult c) of
-    (MQTT311, ConnAckV311 rc) -> pure (fromIntegral (fromEnum rc))
+    (MQTT311, ConnAckV311 rc) -> pure (getConnectReturnCode rc)
     (MQTT50, ConnAckV50 (ReasonCode rc)) -> pure rc
     _ -> throwError (VersionMismatch "CONNACK result")
   props <- putProperties v "CONNACK Properties" (connAckFields (connAckProperties c))
@@ -226,7 +230,8 @@ encodePublish v p = do
     (_, Nothing) -> throwError PacketIdQoSMismatch
     (_, Just i) -> pure <$> putPacketId i
   when (qos == AtMostOnce && publishDup p) (throwError DupWithQoS0)
-  unless (null (Publish.propSubscriptionIdentifiers props0)) (throwError SubscriptionIdentifierInPublish)
+  when (any ((== 0) . getSubscriptionIdentifier) (Publish.propSubscriptionIdentifiers props0)) $
+    throwError (InvalidProperties "PUBLISH Properties")
   topic <- encodeTopic
   props <- putProperties v "PUBLISH Properties" (publishFields props0)
   checkMessageProperties
@@ -238,7 +243,7 @@ encodePublish v p = do
   let header =
         0x30
           .|. flag 0x08 (publishDup p)
-          .|. (qosBits qos `shiftL` 1)
+          .|. (qosToWord8 qos `shiftL` 1)
           .|. flag 0x01 (messageRetain m)
   pure (header, topic : pid ++ [props, getPayload (messagePayload m)])
   where
@@ -285,10 +290,10 @@ encodeSubscribe v s = do
             || subOptRetainAsPublished o
             || subOptRetainHandling o /= SendRetainedOnSubscribe ->
             throwError (UnsupportedInV311 "Subscription Options")
-        | otherwise -> pure (qosBits (subOptMaxQoS o))
+        | otherwise -> pure (qosToWord8 (subOptMaxQoS o))
       MQTT50 ->
         pure
-          ( qosBits (subOptMaxQoS o)
+          ( qosToWord8 (subOptMaxQoS o)
               .|. flag 0x04 (subOptNoLocal o)
               .|. flag 0x08 (subOptRetainAsPublished o)
               .|. (retainHandlingBits (subOptRetainHandling o) `shiftL` 4)
@@ -342,19 +347,8 @@ encodeAuth MQTT50 a = do
   props <- putProperties MQTT50 "AUTH Properties" (authFields (authProperties a))
   pure [ByteString.singleton (getReasonCode (authReason a)), props]
 
-protocolLevel :: ProtocolVersion -> Word8
-protocolLevel MQTT311 = 4
-protocolLevel MQTT50 = 5
-
 flag :: Word8 -> Bool -> Word8
 flag bit set = if set then bit else 0
-
-qosBits :: QoS -> Word8
-qosBits = fromIntegral . fromEnum
-
-isShared :: SubscriptionFilter -> Bool
-isShared SharedSubscription {} = True
-isShared PlainFilter {} = False
 
 retainHandlingBits :: RetainHandling -> Word8
 retainHandlingBits SendRetainedOnSubscribe = 0
@@ -366,7 +360,7 @@ putString field t = case encodeString t of
   Just b -> pure b
   Nothing
     | Text.any (== '\0') t -> throwError (StringContainsNull field)
-    | otherwise -> throwError (StringTooLong field (ByteString.length (Text.encodeUtf8 t)))
+    | otherwise -> throwError (StringTooLong field (lengthWord8 t))
 
 putBinary :: MonadError EncodeError m => Text -> ByteString -> m ByteString
 putBinary field b =
@@ -381,22 +375,18 @@ putTopicName field (TopicName t) = do
   _ <- liftEither (first InvalidTopicName (mkTopicName t))
   putString field t
 
-sharePrefix :: Text
-sharePrefix = "$share/"
-
 putSubscriptionFilter :: MonadError EncodeError m => ProtocolVersion -> SubscriptionFilter -> m ByteString
 putSubscriptionFilter v sf = do
-  t <- case sf of
+  case sf of
     PlainFilter (TopicFilter f) -> do
       _ <- liftEither (first InvalidTopicFilter (mkTopicFilter f))
       when (v == MQTT50 && sharePrefix `Text.isPrefixOf` f) (throwError (SharePrefixInPlainFilter f))
-      pure f
     SharedSubscription (SharedFilter g tf@(TopicFilter f)) -> do
       when (v == MQTT311) (throwError (UnsupportedInV311 "Shared Subscription"))
       _ <- liftEither (first InvalidTopicFilter (mkTopicFilter f))
       _ <- liftEither (first InvalidSharedFilter (mkSharedFilter g tf))
-      pure (sharePrefix <> g <> "/" <> f)
-  putString "Topic Filter" t
+      pure ()
+  putString "Topic Filter" (renderSubscriptionFilter sf)
 
 putProperties ::
   MonadError EncodeError m => ProtocolVersion -> Text -> [Field] -> m ByteString
@@ -412,7 +402,7 @@ checkMessageProperties ::
 checkMessageProperties propsName payloadName payload responseTopic payloadFormat = do
   when (any (Text.any (`elem` ("+#" :: String))) responseTopic) $
     throwError (WildcardInResponseTopic propsName)
-  when (payloadFormat && isLeft (Text.decodeUtf8' payload)) (throwError (PayloadNotUtf8 payloadName))
+  when (payloadFormat && not (ByteString.isValidUtf8 payload)) (throwError (PayloadNotUtf8 payloadName))
 
 requireSuccessV311 :: MonadError EncodeError m => Text -> ReasonCode -> m ()
 requireSuccessV311 field (ReasonCode rc) =
@@ -420,9 +410,9 @@ requireSuccessV311 field (ReasonCode rc) =
 
 decodePacket :: ProtocolVersion -> ByteString -> DecodeResult
 decodePacket v bs = case parsedWith (fixedHeader v) bs of
-  Incomplete -> NeedMore
-  Failed e -> DecodeFailed e
-  Done (b0, n) rest
+  NeedMore -> NeedMore
+  DecodeFailed e -> DecodeFailed e
+  Decoded (b0, n) rest
     | ByteString.length rest < n -> NeedMore
     | otherwise ->
         let (body, after) = ByteString.splitAt n rest
@@ -434,8 +424,8 @@ frameSize :: ByteString -> Maybe Int
 frameSize bs = do
   (_, rest) <- ByteString.uncons bs
   case decodeVarInt rest of
-    Done n after -> pure (1 + (ByteString.length rest - ByteString.length after) + n)
-    _ -> empty
+    Decoded n after -> pure (1 + (ByteString.length rest - ByteString.length after) + n)
+    _ -> Nothing
 
 fixedHeader :: ProtocolVersion -> Parser (Word8, Int)
 fixedHeader v = do
@@ -492,10 +482,9 @@ decodeConnect v = do
   let userFlag = testBit flags 7
       passFlag = testBit flags 6
       willRetain = testBit flags 5
-      willQoS = (flags `shiftR` 3) .&. 0x03
       willFlag = testBit flags 2
-  when (willQoS == 3) (failWith (malformed "Will QoS 3"))
-  when (not willFlag && (willQoS /= 0 || willRetain)) $
+  willQoS <- maybe (failWith (malformed "Will QoS 3")) pure (word8ToQoS ((flags `shiftR` 3) .&. 0x03))
+  when (not willFlag && (willQoS /= AtMostOnce || willRetain)) $
     failWith (malformed "Will QoS or Will Retain set without a Will")
   when (v == MQTT311 && passFlag && not userFlag) $
     failWith (malformed "Password Flag set without User Name Flag")
@@ -503,7 +492,7 @@ decodeConnect v = do
   props <- readProperties v ForConnect
   connectProps <- builds (connectFromEntries props)
   cidText <- readString "Client Identifier"
-  cid <- maybe (failWith (malformed "invalid Client Identifier")) pure (mkClientId cidText)
+  cid <- either (const (failWith (malformed "invalid Client Identifier"))) pure (mkClientId cidText)
   will <-
     if willFlag
       then do
@@ -516,7 +505,7 @@ decodeConnect v = do
               Message
                 { messageTopic = topic,
                   messagePayload = Payload payload,
-                  messageQoS = toEnum (fromIntegral willQoS),
+                  messageQoS = willQoS,
                   messageRetain = willRetain,
                   messageProperties = willProps
                 }
@@ -547,15 +536,15 @@ decodeConnAck v = do
     ConnAck
       { connAckSessionPresent = testBit flags 0,
         connAckResult = case v of
-          MQTT311 -> ConnAckV311 (toEnum (fromIntegral code))
+          MQTT311 -> ConnAckV311 (ConnectReturnCode code)
           MQTT50 -> ConnAckV50 (ReasonCode code),
         connAckProperties = connAckProps
       }
 
 decodePublish :: ProtocolVersion -> Word8 -> Parser Publish
 decodePublish v b0 = do
-  let qos = toEnum (fromIntegral ((b0 `shiftR` 1) .&. 0x03)) :: QoS
-      dup = testBit b0 3 && qos /= AtMostOnce
+  qos <- maybe (failWith (malformed "PUBLISH with QoS 3")) pure (word8ToQoS ((b0 `shiftR` 1) .&. 0x03))
+  let dup = testBit b0 3 && qos /= AtMostOnce
       retain = testBit b0 0
   topicText <- readString "Topic Name"
   pid <- if qos == AtMostOnce then pure Nothing else Just <$> readPacketId
@@ -624,9 +613,7 @@ decodeSubscribe v = do
           2 -> pure DoNotSendRetained
           _ -> failWith (protocolError "Retain Handling 3")
         pure (SubscribeOptions qos (testBit o 2) (testBit o 3) rh)
-    optionQoS err o = case o .&. 0x03 of
-      3 -> failWith err
-      q -> pure (toEnum (fromIntegral q))
+    optionQoS err o = maybe (failWith err) pure (word8ToQoS (o .&. 0x03))
 
 decodeSubAck :: ProtocolVersion -> Parser SubAck
 decodeSubAck v = do

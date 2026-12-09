@@ -6,12 +6,14 @@ module Network.MQTT.Codec
     -- * DecodeError
     DecodeError (..),
     -- * DecodeResult
-    DecodeResult (..),
+    Parsed (..),
+    DecodeResult,
     decodePacket,
     -- * EncodeError
     EncodeError (..),
     encodePacket,
     encodedLength,
+    encodeFrame,
     -- * Framing
     frameSize
   )
@@ -19,8 +21,9 @@ where
 
 import Network.MQTT.Codec.Error
   ( DecodeError (..),
-    DecodeResult (..),
+    DecodeResult,
     EncodeError (..),
-    ErrorClass (..)
+    ErrorClass (..),
+    Parsed (..)
   )
-import Network.MQTT.Codec.Packet (decodePacket, encodedLength, encodePacket, frameSize)
+import Network.MQTT.Codec.Packet (decodePacket, encodedLength, encodeFrame, encodePacket, frameSize)

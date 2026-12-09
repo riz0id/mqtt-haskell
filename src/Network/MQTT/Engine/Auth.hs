@@ -22,13 +22,7 @@ import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Auth (Auth (..), AuthProperties (..))
-import Network.MQTT.ReasonCode
-  ( ReasonCode,
-    getReasonCode,
-    reasonContinueAuthentication,
-    reasonReAuthenticate,
-    reasonUnspecifiedError
-  )
+import Network.MQTT.ReasonCode (ReasonCode (..))
 
 startReauth :: RequestId -> Auth -> Transition ()
 startReauth requestId auth = do
@@ -38,7 +32,7 @@ startReauth requestId auth = do
       method = negotiatedAuthMethod (engineNegotiated engine)
 
   let packet :: Packet
-      packet = AuthPacket (authWith reasonReAuthenticate method auth)
+      packet = AuthPacket (authWith ReasonReAuthenticate method auth)
 
   if
     | engineConnState engine /= Connected -> refuse NotConnected
@@ -69,15 +63,15 @@ receiveAuth auth = do
         protocolError "AUTH without an Authentication Method in CONNECT"
     | textToMaybe (propAuthenticationMethod (authProperties auth)) /= method ->
         protocolError "AUTH with a different Authentication Method than CONNECT"
-    | otherwise -> case (engineAuthExchange engine, getReasonCode (authReason auth)) of
+    | otherwise -> case (engineAuthExchange engine, authReason auth) of
         (Exchange _ HandlerTurn, _) ->
           protocolError "AUTH while the previous one is still being answered"
         (NoExchange, _) ->
           protocolError "AUTH with no authentication exchange running"
-        (Exchange kind ServerTurn, 0x18) -> do
+        (Exchange kind ServerTurn, ReasonContinueAuthentication) -> do
           update (\e -> e {engineAuthExchange = Exchange kind HandlerTurn})
           tell [AuthChallenge auth]
-        (Exchange (Reauth requestId) ServerTurn, 0x00) -> do
+        (Exchange (Reauth requestId) ServerTurn, ReasonSuccess) -> do
           update (\e -> e {engineAuthExchange = NoExchange})
           complete requestId (Reauthenticated auth)
         (Exchange ConnectAuth ServerTurn, _) ->
@@ -91,7 +85,7 @@ stepAuthAnswer answer = do
 
   let method = negotiatedAuthMethod (engineNegotiated engine)
 
-  let packet = AuthPacket (authWith reasonContinueAuthentication method answer)
+  let packet = AuthPacket (authWith ReasonContinueAuthentication method answer)
 
   case awaitingAnswer engine of
     Nothing -> pure ()
@@ -110,7 +104,7 @@ stepAuthFailed detail = do
   when (isJust (awaitingAnswer engine)) $
     closeWithDisconnect
       (engineConnState engine == Connected)
-      reasonUnspecifiedError
+      ReasonUnspecifiedError
       (ClosedAuthFailed detail)
 
 -- | The exchange the handler has yet to answer, on an open connection.

@@ -3,7 +3,7 @@
 -- | Random event sequences for the engine model tests (WP-11).
 --
 -- A 'Scenario' is a protocol version and a list of 'Input's that the
--- application and the server could produce. The generator threads an engine
+-- application and the server could produce, each with the time it happens. The generator threads an engine
 -- through 'step' while it builds the list, so it can pick packet identifiers
 -- the engine actually uses: acknowledgements for in-flight messages, SUBACK
 -- for pending SUBSCRIBEs, 'Enqueued' for delivered messages. The engine's
@@ -11,7 +11,7 @@
 -- outputs.
 --
 -- Shrinking only removes inputs. A shorter list is still a valid scenario:
--- 'Tick' times stay in order, and an acknowledgement whose message was
+-- the times stay in order, and an acknowledgement whose message was
 -- removed becomes an unmatched one, which the server may also send.
 module Engine.Scenario
   ( -- * Scenario
@@ -23,8 +23,8 @@ module Engine.Scenario
     Trace (..),
     runScenario,
     testConfig,
+    pidText,
     -- * Default properties
-    fromEntries,
     noConnectProperties,
     noWillProperties,
     noConnAckProperties,
@@ -37,27 +37,17 @@ module Engine.Scenario
   )
 where
 
+import Data.Default (def)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Word (Word32, Word64, Word8)
-import Nanotime (MonoTime (..))
+import Nanotime (MonoTime (..), timeDeltaFromNanos)
 import Test.QuickCheck
 
-import Engine.Timed (Input (..), step)
+import Engine.Timed (Timed (..), stepTimed)
 import Network.MQTT.Codec (DecodeError (..), ErrorClass (..))
-import Network.MQTT.Codec.Property
-  ( ackFromEntries,
-    authFromEntries,
-    connAckFromEntries,
-    connectFromEntries,
-    disconnectFromEntries,
-    publishFromEntries,
-    subscribeFromEntries,
-    unsubscribeFromEntries,
-    willFromEntries
-  )
 import Network.MQTT.Core
   ( ClientId (..),
     PacketId (..),
@@ -72,12 +62,15 @@ import Network.MQTT.Engine
     InFlight (..),
     Negotiated (..),
     PendingAck (..),
+    PublishWait (..),
     SessionState (sessionCleanStart, sessionExists),
     Stage (..),
-    defaultEngine
+    Timers (..),
+    defaultEngine,
+    step
   )
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine.Input (Command (..))
+import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Output (Output)
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..), Payload (..))
@@ -120,8 +113,9 @@ import Network.MQTT.TopicName (TopicName (..))
 data Scenario = Scenario
   { scenarioVersion :: ProtocolVersion
     -- ^ protocol version the engine is created with
-  , scenarioInputs :: [Input]
-    -- ^ events from the application and the server, in order
+  , scenarioInputs :: [Timed]
+    -- ^ events from the application and the server, in order, with their
+    -- times
   }
   deriving stock (Eq, Show)
 
@@ -132,45 +126,40 @@ data Scenario = Scenario
 testConfig :: Config
 testConfig =
   Config
-    { configPingTimeout = 3 * nanosPerSecond
-    , configPingLead = 250 * nanosPerMilli
+    { configPingTimeout = timeDeltaFromNanos (3 * nanosPerSecond)
+    , configPingLead = timeDeltaFromNanos (250 * nanosPerMilli)
     , configCheckPayloadFormat = False
     }
 
 -- Default properties ----------------------------------------------------------
 
--- | The decoded value, or an error naming the decode failure.
-fromEntries :: Show e => Either e a -> a
-fromEntries = either (error . show) id
-
--- | Each packet type's properties with every property absent, as the codec
--- decodes them.
+-- | Each packet type's properties with every property absent.
 noConnectProperties :: ConnectProperties
-noConnectProperties = fromEntries (connectFromEntries [])
+noConnectProperties = def
 
 noWillProperties :: WillProperties
-noWillProperties = fromEntries (willFromEntries [])
+noWillProperties = def
 
 noConnAckProperties :: ConnAckProperties
-noConnAckProperties = fromEntries (connAckFromEntries [])
+noConnAckProperties = def
 
 noPublishProperties :: PublishProperties
-noPublishProperties = fromEntries (publishFromEntries [])
+noPublishProperties = def
 
 noSubscribeProperties :: SubscribeProperties
-noSubscribeProperties = fromEntries (subscribeFromEntries [])
+noSubscribeProperties = def
 
 noUnsubscribeProperties :: UnsubscribeProperties
-noUnsubscribeProperties = fromEntries (unsubscribeFromEntries [])
+noUnsubscribeProperties = def
 
 noDisconnectProperties :: DisconnectProperties
-noDisconnectProperties = fromEntries (disconnectFromEntries [])
+noDisconnectProperties = def
 
 noAuthProperties :: AuthProperties
-noAuthProperties = fromEntries (authFromEntries [])
+noAuthProperties = def
 
 noAckProperties :: AckProperties
-noAckProperties = fromEntries (ackFromEntries [])
+noAckProperties = def
 
 -- | Up to 80 inputs, scaled by the QuickCheck size. One scenario in three is
 -- dense: every 'Tick' moves time forward by at most 'configPingLead' of
@@ -184,18 +173,21 @@ genScenario = do
   inputs <- go len dense version defaultEngine {engineVersion = version} 0 1
   pure (Scenario version inputs)
   where
-    go :: Int -> Bool -> ProtocolVersion -> Engine -> Word64 -> Word64 -> Gen [Input]
+    -- Only a 'Tick' moves time on. Every other input happens at the time of
+    -- the one before it.
+    go :: Int -> Bool -> ProtocolVersion -> Engine -> Word64 -> Word64 -> Gen [Timed]
     go 0 _ _ _ _ _ = pure []
     go n dense version engine now requestId = do
-      input <- genInput dense version engine now (RequestId requestId)
-      let now' = case input of
-            Tick (MonoTime t) -> t
-            _ -> now
-          (engine', _) = step testConfig input engine
+      input <- genInput dense version engine (RequestId requestId)
+      now' <- case input of
+        Tick -> genTickTime dense now
+        _ -> pure now
+      let timed = Timed (MonoTime now') input
+          (engine', _) = stepTimed testConfig timed engine
       rest <- go (n - 1) dense version engine' now' (requestId + 1)
-      pure (input : rest)
+      pure (timed : rest)
 
--- | Remove inputs. Elements are not shrunk, so 'Tick' times stay monotone.
+-- | Remove inputs. Elements are not shrunk, so the times stay monotone.
 shrinkScenario :: Scenario -> [Scenario]
 shrinkScenario (Scenario version inputs) =
   [Scenario version inputs' | inputs' <- shrinkList (const []) inputs]
@@ -205,7 +197,7 @@ showScenario :: Scenario -> String
 showScenario (Scenario version inputs) =
   unlines (show version : zipWith line [0 :: Int ..] inputs)
   where
-    line i input = "  " ++ show i ++ ": " ++ renderInput input
+    line i (Timed (MonoTime t) input) = "  " ++ show i ++ ": " ++ renderInput input ++ " at " ++ show t ++ "ns"
 
 -- | A compact rendering of an input, for counterexamples.
 renderInput :: Input -> String
@@ -227,7 +219,7 @@ renderInput input =
     Command (CmdReauthenticate r a) -> "reauthenticate " ++ req r ++ " " ++ renderAuth a
     Received packet -> "recv " ++ renderPacket packet
     Malformed err -> "malformed " ++ show (decodeErrorClass err)
-    Tick (MonoTime t) -> "tick " ++ show t ++ "ns"
+    Tick -> "tick"
     TransportFailed _ -> "transport failed"
     Enqueued p -> "enqueued " ++ pidText p
     AuthAnswer a -> "auth answer " ++ renderAuth a
@@ -301,7 +293,9 @@ pidText (PacketId p) = show p
 
 -- | One input and what the engine did with it.
 data Trace = Trace
-  { traceInput :: Input
+  { traceTime :: MonoTime
+    -- ^ the time of the step
+  , traceInput :: Input
     -- ^ the input fed to 'step'
   , traceOutputs :: [Output]
     -- ^ the outputs 'step' returned, in order
@@ -314,18 +308,18 @@ runScenario :: Scenario -> [Trace]
 runScenario (Scenario version inputs) = go defaultEngine {engineVersion = version} inputs
   where
     go _ [] = []
-    go engine (input : rest) =
-      let (engine', outputs) = step testConfig input engine
-       in Trace input outputs engine' : go engine' rest
+    go engine (Timed now input : rest) =
+      let (engine', outputs) = step testConfig now input engine
+       in Trace now input outputs engine' : go engine' rest
 
 -- | The next input, weighted by the engine's connection state. A connected
 -- engine is sometimes told that the runtime stopped reading, and then that
 -- it reads again. In a dense
--- scenario, 'Tick' steps are at most 'configPingLead' (see 'genTick'), and
+-- scenario, 'Tick' steps are at most 'configPingLead' (see 'genTickTime'), and
 -- a connected engine gets many more of them, so that silences long enough
 -- for a PINGREQ occur.
-genInput :: Bool -> ProtocolVersion -> Engine -> Word64 -> RequestId -> Gen Input
-genInput dense version engine now requestId =
+genInput :: Bool -> ProtocolVersion -> Engine -> RequestId -> Gen Input
+genInput dense version engine requestId =
   case engineConnState engine of
     Connected ->
       frequency
@@ -344,7 +338,7 @@ genInput dense version engine now requestId =
         , (1, pure (Received PingRespPacket))
         , (1, Received <$> genConnAck version engine)
         , (if version == MQTT50 then 1 else 0, Received <$> genServerDisconnect)
-        , (if dense then 60 else 4, genTick dense now)
+        , (if dense then 60 else 4, pure Tick)
         , (6, Enqueued <$> pickId awaitingEnqueue)
         , (1, pure (TransportFailed (userError "transport")))
         , (1, Malformed <$> genDecodeError)
@@ -368,7 +362,7 @@ genInput dense version engine now requestId =
         , (1, Command <$> genSubscribe version requestId)
         , (1, pure (Command (CmdDisconnect requestId disconnect)))
         , (1, Command <$> genConnect version requestId)
-        , (2, genTick dense now)
+        , (2, pure Tick)
         , (1, pure (TransportFailed (userError "transport")))
         , (1, Malformed <$> genDecodeError)
         , (1, pure Oversized)
@@ -381,7 +375,7 @@ genInput dense version engine now requestId =
         , (1, pure (Command (CmdDisconnect requestId disconnect)))
         , (1, Received <$> genConnAck version engine)
         , (1, Received <$> genInboundPublish engine)
-        , (2, genTick dense now)
+        , (2, pure Tick)
         , (1, Enqueued <$> pickId awaitingEnqueue)
         , (1, pure (TransportFailed (userError "transport")))
         , (1, genAuthAnswer engine)
@@ -395,7 +389,7 @@ genInput dense version engine now requestId =
     hasMethod = isJust (negotiatedAuthMethod (engineNegotiated engine))
     running = engineAuthExchange engine /= NoExchange
     -- A pause of the runtime's reader mostly ends soon.
-    paused = engineReadPaused engine
+    paused = any timersReadPaused (engineTimers engine)
     pending = case engineAuthExchange engine of
       Exchange _ HandlerTurn -> True
       _ -> False
@@ -404,8 +398,8 @@ genInput dense version engine now requestId =
     inFlight = toList (engineInFlight engine)
 
     awaitingPuback, awaitingPubrec, awaitingPubcomp :: [PacketId]
-    awaitingPuback = [flightPacketId f | f <- inFlight, AwaitingPuback {} <- [flightStage f]]
-    awaitingPubrec = [flightPacketId f | f <- inFlight, AwaitingPubrec {} <- [flightStage f]]
+    awaitingPuback = [flightPacketId f | f <- inFlight, Published AwaitingAck _ _ <- [flightStage f]]
+    awaitingPubrec = [flightPacketId f | f <- inFlight, Published AwaitingRec _ _ <- [flightStage f]]
     awaitingPubcomp = [flightPacketId f | f <- inFlight, AwaitingPubcomp <- [flightStage f]]
 
     awaitingSuback, awaitingUnsuback :: [(PacketId, Int)]
@@ -492,13 +486,13 @@ genAck candidates = do
 -- seconds, so that Message Expiry Intervals of a few seconds run out while a
 -- publish waits or before it is resent (v5 §3.3.2.3.3). When dense, time
 -- moves by 0 to 250 ms, at most 'configPingLead', as the runtime's ticks do.
-genTick :: Bool -> Word64 -> Gen Input
-genTick dense now = do
+genTickTime :: Bool -> Word64 -> Gen Word64
+genTickTime dense now = do
   delta <-
     if dense
       then choose (0, 250)
       else frequency [(6, choose (0, 1500)), (1, choose (1500, 6000))]
-  pure (Tick (MonoTime (now + delta * nanosPerMilli)))
+  pure (now + delta * nanosPerMilli)
 
 -- | CONNECT, clean or not. A 5.0 CONNECT sometimes carries our own Receive
 -- Maximum (1 to 4, never 0, v5 §3.1.2.11.3), Maximum Packet Size (v5
@@ -545,7 +539,7 @@ genConnect version requestId = do
 
 -- | A publish request. Now and then the message carries its own Topic
 -- Alias, which the engine refuses. About a third carry a Message Expiry
--- Interval of 0 to 5 seconds (v5 §3.3.2.3.3), short enough for 'genTick' to
+-- Interval of 0 to 5 seconds (v5 §3.3.2.3.3), short enough for 'genTickTime' to
 -- run it out.
 genPublish :: RequestId -> Gen Command
 genPublish requestId = do

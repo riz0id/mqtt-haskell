@@ -7,30 +7,26 @@ module Test.Laws.Ord
   )
 where
 
-import Control.Monad (when)
-import Hedgehog qualified
-import Hedgehog.Gen qualified as Gen
 import Test.Laws.Eq (reflexive, transitive)
+import Test.QuickCheck (Gen, Property, forAll, oneof)
 import Test.Tasty (TestName, TestTree, testGroup)
-import Test.Tasty.Hedgehog (testProperty)
+import Test.Tasty.QuickCheck (testProperty)
 
 --------------------------------------------------------------------------------
 
-antisymmetric ::
-  (Show a, Eq a) => (a -> a -> Bool) -> Hedgehog.Gen a -> Hedgehog.Property
-antisymmetric rel gen = Hedgehog.property do
-  a <- Hedgehog.forAll gen
-  b <- Hedgehog.forAll (Gen.choice [gen, pure a])
-  when (rel a b && rel b a) (a Hedgehog.=== b)
+antisymmetric :: (Show a, Eq a) => (a -> a -> Bool) -> Gen a -> Property
+antisymmetric rel gen =
+  forAll gen \a ->
+    forAll (oneof [gen, pure a]) \b ->
+      not (rel a b && rel b a) || a == b
 
-total :: Show a => (a -> a -> Bool) -> Hedgehog.Gen a -> Hedgehog.Property
-total rel gen = Hedgehog.property do
-  a <- Hedgehog.forAll gen
-  b <- Hedgehog.forAll (Gen.choice [gen, pure a])
-  (rel a b || rel b a) Hedgehog.=== True
+total :: Show a => (a -> a -> Bool) -> Gen a -> Property
+total rel gen =
+  forAll gen \a ->
+    forAll (oneof [gen, pure a]) \b ->
+      rel a b || rel b a
 
-totalOrder ::
-  (Show a, Eq a) => TestName -> (a -> a -> Bool) -> Hedgehog.Gen a -> TestTree
+totalOrder :: (Show a, Eq a) => TestName -> (a -> a -> Bool) -> Gen a -> TestTree
 totalOrder name rel gen =
   testGroup
     name

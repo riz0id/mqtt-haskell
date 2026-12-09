@@ -46,20 +46,9 @@ import Data.Word (Word16, Word32, Word8)
 
 import Network.MQTT.Codec.Error
   ( DecodeError (..),
-    ErrorClass (..)
+    ErrorClass (..),
+    Parsed (..)
   )
-
--- Parsed ----------------------------------------------------------------------
-
--- | Result of decoding one value from the front of a buffer.
-data Parsed a
-  = Incomplete
-    -- ^ the buffer ends inside the value; supply more bytes and retry
-  | Failed DecodeError
-    -- ^ the bytes cannot be a valid value
-  | Done a ByteString
-    -- ^ the value, and the bytes after it
-  deriving stock (Eq, Show)
 
 -- Parser ----------------------------------------------------------------------
 
@@ -70,13 +59,13 @@ data Parsed a
 type Parser = ExceptT DecodeError AP.Parser
 
 -- | Run a decoder on the front of a buffer. A buffer that ends inside the
--- value is 'Incomplete'.
+-- value is 'NeedMore'.
 parsedWith :: Parser a -> ByteString -> Parsed a
 parsedWith p bs = case AP.parse (runExceptT p) bs of
-  AP.Partial _ -> Incomplete
-  AP.Fail _ ctx msg -> Failed (attoFailure ctx msg)
-  AP.Done _ (Left e) -> Failed e
-  AP.Done rest (Right a) -> Done a rest
+  AP.Partial _ -> NeedMore
+  AP.Fail _ ctx msg -> DecodeFailed (attoFailure ctx msg)
+  AP.Done _ (Left e) -> DecodeFailed e
+  AP.Done rest (Right a) -> Decoded a rest
 
 -- | Run a decoder over a buffer that holds exactly one value. A buffer that
 -- ends inside the value, or has bytes left over, is Malformed Packet.
@@ -136,7 +125,7 @@ encodeVarInt n = ByteString.pack (go n) <$ guard (n >= 0 && n <= maxVarInt)
         x' = x `shiftR` 7
 
 -- | Decode a Variable Byte Integer from the front of a buffer. Returns
--- 'Incomplete' while the continuation chain is still open and shorter than four
+-- 'NeedMore' while the continuation chain is still open and shorter than four
 -- bytes. A fourth byte with the continuation bit set is Malformed Packet
 -- (v5 §1.5.5). A non-minimal encoding, such as @0x80 0x00@, is Malformed Packet
 -- (implementation-plan §8; v5 [MQTT-1.5.5-1]).
@@ -197,7 +186,7 @@ encodeBinary b =
     len = ByteString.length b
 
 -- | Length-prefixed binary data. Run by 'parsedWith', a prefix or data cut short
--- is 'Incomplete'.
+-- is 'NeedMore'.
 parseBinary :: Parser ByteString
 parseBinary = do
   n <- parseWord16

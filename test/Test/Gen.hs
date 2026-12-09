@@ -5,26 +5,22 @@ module Test.Gen
   )
 where
 
-import Hedgehog qualified
-import Hedgehog.Gen qualified as Gen
-import Hedgehog.Range qualified as Range
+import Test.QuickCheck (Gen, arbitrarySizedBoundedIntegral, oneof)
 
 import Network.MQTT.Core (PacketId (..))
 import Network.MQTT.Property (MessageExpiryInterval (..), PacketSize (..))
 
 --------------------------------------------------------------------------------
 
-genPacketId :: Hedgehog.MonadGen m => m PacketId
-genPacketId =
-  PacketId
-    <$> Gen.word16 (Range.linear (getPacketId minBound) (getPacketId maxBound))
+genPacketId :: Gen PacketId
+genPacketId = PacketId . max (getPacketId minBound) <$> arbitrarySizedBoundedIntegral
 
-genPacketSize :: Hedgehog.MonadGen m => m PacketSize
-genPacketSize = PacketSize <$> Gen.word32 (Range.linear minBound maxBound)
+genPacketSize :: Gen PacketSize
+genPacketSize = PacketSize <$> arbitrarySizedBoundedIntegral
 
-genMessageExpiryInterval :: Hedgehog.MonadGen m => m MessageExpiryInterval
+genMessageExpiryInterval :: Gen MessageExpiryInterval
 genMessageExpiryInterval =
-  Gen.choice
+  oneof
     [ pure NoMessageExpiryInterval,
-      MessageExpiryInterval . Just <$> Gen.word32 (Range.linear minBound maxBound)
+      MessageExpiryInterval . Just <$> arbitrarySizedBoundedIntegral
     ]

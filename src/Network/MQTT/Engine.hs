@@ -10,6 +10,8 @@ module Network.MQTT.Engine
     AuthTurn (..),
     ConnState (..),
     InFlight (..),
+    Hold (..),
+    Timers (..),
     Stage (..),
     FlightTotals (..),
     flightTotals,
@@ -61,7 +63,7 @@ import Network.MQTT.Engine.Outbound
   )
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Engine.Session (PublishWait (..), SavedFlow (..), Snapshot (..), forgetInbound, restoredEngine, savedFlows, sessionOutlives, snapshot)
+import Network.MQTT.Engine.Session (SavedFlow (..), Snapshot (..), forgetInbound, restoredEngine, savedFlows, sessionOutlives, snapshot)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (AckProperties (..), SomeAck (..))
@@ -84,7 +86,7 @@ dispatch (TransportFailed err) = onTransportFailed err
 dispatch (Enqueued packetId) = stepEnqueued packetId
 dispatch (AuthAnswer answer) = stepAuthAnswer answer
 dispatch (AuthFailed detail) = stepAuthFailed detail
-dispatch ReadPaused = update (\engine -> engine {engineReadPaused = True})
+dispatch ReadPaused = update (adjustTimers (\timers -> timers {timersReadPaused = True}))
 dispatch ReadResumed = update resumeReading
 dispatch Tick = stepTick
 
@@ -143,7 +145,7 @@ dispatchReceived packet = do
         _ -> protocolError "packet received before CONNACK"
     Connected ->
       case packet of
-        PingRespPacket -> update (\engine -> engine {enginePingSent = Nothing})
+        PingRespPacket -> update (adjustTimers (\timers -> timers {timersPingSent = Nothing}))
         DisconnectPacket disconnect -> closeWith (ClosedByServer disconnect)
         PublishPacket publish -> receivePublish publish
         PubAckPacket ack -> receivePubAck ack

@@ -3,6 +3,11 @@ module Network.MQTT.SubscriptionFilter
     SubscriptionFilter (..),
     -- ** Basic Operations
     parseSubscriptionFilter,
+    renderSubscriptionFilter,
+    sharePrefix,
+    -- ** Query
+    isShared,
+    hasWildcard,
     -- * SubscriptionFilterError
     SubscriptionFilterError (..),
     -- * SharedFilter
@@ -21,16 +26,15 @@ module Network.MQTT.SubscriptionFilter
 where
 
 import Control.Applicative (optional)
+import Control.Monad (when)
 import Control.Monad.Except (MonadError (..), liftEither, modifyError)
 
 import Data.Attoparsec.Text qualified as AP
 import Data.Bifunctor (first)
-import Data.ByteString qualified as ByteString
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding qualified as Text
-import Control.Monad (when)
+import Data.Text.Foreign (lengthWord8)
 
 -- SubscriptionFilter ----------------------------------------------------------
 
@@ -68,6 +72,32 @@ parseSubscriptionFilter txt = do
     plain :: MonadError SubscriptionFilterError n => Text -> n TopicFilter
     plain t = modifyError SubscriptionFilterInvalidFilter (mkTopicFilter t)
 
+-- | The text of a filter as SUBSCRIBE and UNSUBSCRIBE carry it, which
+-- 'parseSubscriptionFilter' reads back.
+renderSubscriptionFilter :: SubscriptionFilter -> Text
+renderSubscriptionFilter (PlainFilter filt) = getTopicFilter filt
+renderSubscriptionFilter (SharedSubscription shared) =
+  sharePrefix <> sharedGroup shared <> Text.singleton '/' <> getTopicFilter (sharedFilter shared)
+
+-- | The prefix of a shared subscription, @$share/@ (v5 §4.8.2).
+sharePrefix :: Text
+sharePrefix = Text.pack "$share/"
+
+-- SubscriptionFilter - Query --------------------------------------------------
+
+-- | Is the filter a shared subscription?
+isShared :: SubscriptionFilter -> Bool
+isShared SharedSubscription {} = True
+isShared PlainFilter {} = False
+
+-- | Does the filter, or the filter a group shares, have a wildcard?
+hasWildcard :: SubscriptionFilter -> Bool
+hasWildcard (PlainFilter filt) = wild filt
+hasWildcard (SharedSubscription shared) = wild (sharedFilter shared)
+
+wild :: TopicFilter -> Bool
+wild = Text.any (\c -> c == '+' || c == '#') . getTopicFilter
+
 -- The shape of a filter, before its parts are checked: a shared subscription
 -- with its group name and filter, or a plain filter. The group name runs to the
 -- first @/@, which must be present.
@@ -77,7 +107,7 @@ data Shape
 
 shapeParser :: AP.Parser Shape
 shapeParser = do
-  shared <- isJust <$> optional (AP.string (Text.pack "$share/"))
+  shared <- isJust <$> optional (AP.string sharePrefix)
   if shared
     then do
       name <- AP.takeWhile (/= '/')
@@ -140,7 +170,7 @@ mkTopicFilter txt = do
   pure TopicFilter { getTopicFilter = txt }
   where
     len :: Int
-    len = ByteString.length (Text.encodeUtf8 txt)
+    len = lengthWord8 txt
 
     checkLevels :: MonadError TopicFilterError n => [Text] -> n ()
     checkLevels [] = pure ()

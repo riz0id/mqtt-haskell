@@ -2,11 +2,14 @@ module Network.MQTT.Packet.Publish
   ( -- * Publish
     Publish (..),
     -- * PublishProperties
-    PublishProperties (..)
+    PublishProperties (..),
+    -- ** Basic Operations
+    defaultPublishProperties
   )
 where
 
 import Data.ByteString (ByteString)
+import Data.Default (Default (..))
 import Data.Text (Text)
 
 import Network.MQTT.Core (PacketId)
@@ -57,3 +60,24 @@ data PublishProperties = PublishProperties
     -- Default: the empty list, @[]@.
   }
   deriving stock (Eq, Ord, Show)
+
+-- | Implemented via 'defaultPublishProperties'
+--
+-- @since 1.0.0
+instance Default PublishProperties where
+  def = defaultPublishProperties
+
+-- PublishProperties - Basic Operations ----------------------------------------
+
+defaultPublishProperties :: PublishProperties
+defaultPublishProperties =
+  PublishProperties
+    { propPayloadFormatIndicator = False
+    , propMessageExpiryInterval = def
+    , propContentType = def
+    , propResponseTopic = def
+    , propCorrelationData = def
+    , propSubscriptionIdentifiers = def
+    , propTopicAlias = def
+    , propUserProperties = def
+    }

@@ -29,14 +29,7 @@ import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..), DisconnectProperties (..))
 import Network.MQTT.Property (SessionExpiryInterval (..))
-import Network.MQTT.ReasonCode
-  ( ReasonCode,
-    clientDisconnectReason,
-    reasonMalformedPacket,
-    reasonPacketTooLarge,
-    reasonProtocolError,
-    reasonTopicAliasInvalid
-  )
+import Network.MQTT.ReasonCode (ReasonCode (..), clientDisconnectReason)
 
 closeWith :: CloseReason -> Transition ()
 closeWith reason = do
@@ -64,11 +57,11 @@ closeConnAckError detail = do
   engine <- get
   closeWithDisconnect
     (engineVersion engine == MQTT50)
-    reasonProtocolError
-    (ClosedProtocolError reasonProtocolError detail)
+    ReasonProtocolError
+    (ClosedProtocolError ReasonProtocolError detail)
 
 protocolError :: Text -> Transition ()
-protocolError = closeProtocolError reasonProtocolError
+protocolError = closeProtocolError ReasonProtocolError
 
 -- | Fail the requests that cannot finish on a closed connection: the
 -- subscribes and unsubscribes sent, every request not yet sent, and a
@@ -109,7 +102,7 @@ startDisconnect requestId disconnect = do
           send (DisconnectPacket disconnect)
           complete requestId DisconnectDone
           abandonSubRequests
-          update (\e -> (resetTimers (endSession (expiring e))) {engineConnState = Disconnecting})
+          update (\e -> (stopTimers (endSession (expiring e))) {engineConnState = Disconnecting})
           tell [Close ClosedByUser]
     Connecting -> do
       complete requestId DisconnectDone
@@ -141,16 +134,16 @@ onMalformed err = do
   engine <- get
   when (live engine) (closeProtocolError (classReason (decodeErrorClass err)) (decodeErrorDetail err))
   where
-    classReason MalformedPacket = reasonMalformedPacket
-    classReason ProtocolError = reasonProtocolError
-    classReason TopicAliasInvalid = reasonTopicAliasInvalid
+    classReason MalformedPacket = ReasonMalformedPacket
+    classReason ProtocolError = ReasonProtocolError
+    classReason TopicAliasInvalid = ReasonTopicAliasInvalid
 
 onOversized :: Transition ()
 onOversized = do
   engine <- get
   when
     (live engine)
-    (closeProtocolError reasonPacketTooLarge "inbound packet larger than our Maximum Packet Size")
+    (closeProtocolError ReasonPacketTooLarge "inbound packet larger than our Maximum Packet Size")
 
 onTransportFailed :: IOError -> Transition ()
 onTransportFailed err = do

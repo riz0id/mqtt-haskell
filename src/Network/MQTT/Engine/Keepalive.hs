@@ -4,12 +4,13 @@ module Network.MQTT.Engine.Keepalive
   ( stepTick,
   )
 where
+import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (ask, get, gets, put)
 
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Sequence qualified as Seq
-import Data.Word (Word64)
-import Nanotime (MonoTime, Sign (..), TimeDelta (..), diffTime)
+import Data.Word (Word16)
+import Nanotime (MonoTime, TimeDelta, diffTime)
 
 import Network.MQTT.Engine.Close (closeWith)
 import Network.MQTT.Engine.Config (Config (..))
@@ -41,45 +42,35 @@ tickKeepAlive :: MonoTime -> Transition ()
 tickKeepAlive now = do
   engine <- get
   config <- ask
+  mapM_ (keepAlive config engine) (engineTimers engine)
+  where
+    keepAlive :: Config -> Engine -> Timers -> Transition ()
+    keepAlive config engine timers =
+      if
+        | engineConnState engine == Connecting
+        , isJust (negotiatedAuthMethod (engineNegotiated engine)) ->
+            when (interval > 0 && idleSince (timersLastSent timers)) (closeWith ClosedConnectSilence)
+        | Just pingSent <- timersPingSent timers
+        , not (timersReadPaused timers)
+        , elapsed pingSent >= configPingTimeout config ->
+            closeWith ClosedPingTimeout
+        | interval > 0
+        , idleSince (timersLastSent timers)
+            || (isNothing (timersPingSent timers) && idleSince (timersLastReceived timers)) -> do
+            put engine {engineTimers = Just timers {timersLastSent = now, timersPingSent = Just (fromMaybe now (timersPingSent timers))}}
+            send PingReqPacket
+        | otherwise -> pure ()
+      where
+        interval :: Word16
+        interval = negotiatedKeepAlive (engineNegotiated engine)
 
-  let interval :: Word64
-      interval = fromIntegral (negotiatedKeepAlive (engineNegotiated engine))
+        -- How long after a packet the next one is due: the Keep Alive less
+        -- the lead.
+        due :: TimeDelta
+        due = max mempty (seconds interval - configPingLead config)
 
-  let period :: Word64
-      period = interval * nanosPerSecond
+        elapsed :: MonoTime -> TimeDelta
+        elapsed before = max mempty (diffTime now before)
 
-  let due :: Word64
-      due = period - min period (configPingLead config)
-
-  let elapsed :: MonoTime -> Word64
-      elapsed before = case diffTime now before of
-        TimeDelta SignPos nanos -> nanos
-        TimeDelta SignNeg _ -> 0
-
-  let idleSince :: Maybe MonoTime -> Bool
-      idleSince = maybe False (\time -> elapsed time >= due)
-
-  if
-    | not (live engine) -> pure ()
-    | engineConnState engine == Connecting
-    , isJust (negotiatedAuthMethod (engineNegotiated engine)) ->
-        case engineLastSent engine of
-          Just lastSent
-            | interval > 0
-            , elapsed lastSent >= due ->
-                closeWith ClosedConnectSilence
-          _ -> pure ()
-    | Just pingSent <- enginePingSent engine
-    , not (engineReadPaused engine)
-    , elapsed pingSent >= configPingTimeout config ->
-        closeWith ClosedPingTimeout
-    | interval > 0
-    , idleSince (engineLastSent engine)
-        || (isNothing (enginePingSent engine) && idleSince (engineLastReceived engine)) -> do
-        put
-          engine
-            { engineLastSent = Just now,
-              enginePingSent = Just (fromMaybe now (enginePingSent engine))
-            }
-        send PingReqPacket
-    | otherwise -> pure ()
+        idleSince :: MonoTime -> Bool
+        idleSince time = elapsed time >= due

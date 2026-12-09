@@ -7,26 +7,19 @@ module Test.Laws.Bounded
   )
 where
 
-import Hedgehog qualified
+import Test.QuickCheck (Gen, Property, forAll)
 import Test.Tasty (TestName, TestTree, testGroup)
-import Test.Tasty.Hedgehog (testProperty)
+import Test.Tasty.QuickCheck (testProperty)
 
 --------------------------------------------------------------------------------
 
-lowerBound ::
-  (Show a, Bounded a) => (a -> a -> Bool) -> Hedgehog.Gen a -> Hedgehog.Property
-lowerBound rel gen = Hedgehog.property do
-  a <- Hedgehog.forAll gen
-  rel minBound a Hedgehog.=== True
+lowerBound :: (Show a, Bounded a) => (a -> a -> Bool) -> Gen a -> Property
+lowerBound rel gen = forAll gen (rel minBound)
 
-upperBound ::
-  (Show a, Bounded a) => (a -> a -> Bool) -> Hedgehog.Gen a -> Hedgehog.Property
-upperBound rel gen = Hedgehog.property do
-  a <- Hedgehog.forAll gen
-  rel a maxBound Hedgehog.=== True
+upperBound :: (Show a, Bounded a) => (a -> a -> Bool) -> Gen a -> Property
+upperBound rel gen = forAll gen (`rel` maxBound)
 
-bounds ::
-  (Show a, Bounded a) => TestName -> (a -> a -> Bool) -> Hedgehog.Gen a -> TestTree
+bounds :: (Show a, Bounded a) => TestName -> (a -> a -> Bool) -> Gen a -> TestTree
 bounds name rel gen =
   testGroup
     name

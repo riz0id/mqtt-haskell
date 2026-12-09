@@ -27,7 +27,7 @@ module Network.MQTT
     PublishProperties,
     SubscribeProperties,
     UnsubscribeProperties,
-    WillProperties
+    WillProperties,
   )
 where
 
@@ -36,13 +36,17 @@ import Network.MQTT.Client.ConnectOptions
 import Network.MQTT.Codec.Error hiding (malformed, protocolError)
 import Network.MQTT.Core
   ( ClientId (..),
+    ClientIdError (..),
     ProtocolVersion (..),
     QoS (..),
     defaultProtocolVersion,
     emptyClientId,
     lengthClientId,
     mkClientId,
-    nullClientId
+    nullClientId,
+    protocolLevel,
+    qosToWord8,
+    word8ToQoS
   )
 import Network.MQTT.Engine.Outcome
 import Network.MQTT.Engine.Output
@@ -53,7 +57,7 @@ import Network.MQTT.Packet.ConnAck
   ( ConnAck (..),
     ConnAckProperties,
     ConnAckResult (..),
-    ConnectReturnCode (..)
+    ConnectReturnCode (..),
   )
 import Network.MQTT.Packet.Connect (ConnectProperties, WillProperties)
 import Network.MQTT.Packet.Disconnect (Disconnect (..), DisconnectProperties)

@@ -4,17 +4,16 @@ module Network.MQTT.Engine.Config
   )
 where
 
-import Data.Word (Word64)
+import Nanotime (TimeDelta)
 
 -- Config ----------------------------------------------------------------------
 
 -- | Engine settings that do not change during a connection.
 data Config = Config
-  { configPingTimeout :: Word64
-    -- ^ nanoseconds to wait for PINGRESP before closing
-  , configPingLead :: Word64
-    -- ^ nanoseconds before the Keep Alive interval ends at which PINGREQ is
-    -- sent. The engine sees time only at each 'Network.MQTT.Engine.Input.Tick',
+  { configPingTimeout :: TimeDelta
+    -- ^ how long to wait for PINGRESP before closing
+  , configPingLead :: TimeDelta
+    -- ^ how long before the Keep Alive interval ends PINGREQ is sent. The engine sees time only at each 'Network.MQTT.Engine.Input.Tick',
     -- so a PINGREQ due between two ticks goes out at the later one. With a
     -- lead of at least the time between ticks, the tick that sends PINGREQ
     -- comes no later than the end of the interval, so the gap between two

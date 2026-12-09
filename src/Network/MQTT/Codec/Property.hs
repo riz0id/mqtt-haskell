@@ -66,7 +66,7 @@ import Network.MQTT.Codec.Primitive
     parseWord32,
     parseWord8
   )
-import Network.MQTT.Core (QoS (..))
+import Network.MQTT.Core (QoS (..), qosToWord8)
 import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth qualified as Auth
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
@@ -245,7 +245,7 @@ flag :: Bool -> Maybe ByteString
 flag b = Just (ByteString.singleton (if b then 1 else 0))
 
 qosByte :: QoS -> Maybe ByteString
-qosByte q = Just (ByteString.singleton (fromIntegral (fromEnum q)))
+qosByte = Just . ByteString.singleton . qosToWord8
 
 word16 :: Word16 -> Maybe ByteString
 word16 = Just . encodeWord16

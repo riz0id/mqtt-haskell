@@ -2,12 +2,18 @@ module Network.MQTT.Packet.Auth
   ( -- * Auth
     Auth (..),
     -- * AuthProperties
-    AuthProperties (..)
+    AuthProperties (..),
+    -- ** Basic Operations
+    defaultAuthProperties
   )
 where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Data (Data)
+import Data.Default (Default (..))
 import Data.Text (Text)
+import Data.Text qualified as Text
 
 import Network.MQTT.ReasonCode (ReasonCode)
 
@@ -41,4 +47,21 @@ data AuthProperties = AuthProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Data, Eq, Ord, Show)
+
+-- | Implemented via 'defaultAuthProperties'
+--
+-- @since 1.0.0
+instance Default AuthProperties where
+  def = defaultAuthProperties
+
+-- AuthProperties - Basic Operations -------------------------------------------
+
+defaultAuthProperties :: AuthProperties
+defaultAuthProperties =
+  AuthProperties
+    { propAuthenticationMethod = Text.empty
+    , propAuthenticationData = ByteString.empty
+    , propReasonString = def
+    , propUserProperties = def
+    }

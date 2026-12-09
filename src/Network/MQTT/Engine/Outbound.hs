@@ -39,7 +39,7 @@ import Network.MQTT.Core
     integralToPacketId
   )
 import Network.MQTT.Engine.Close (protocolError)
-import Network.MQTT.Engine.Expiry (ageMessage, expiryDeadline, remainingExpiry)
+import Network.MQTT.Engine.Expiry (ageMessage, ageSent, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.State
@@ -51,9 +51,9 @@ import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..), UnsubscribeProperties)
 import Network.MQTT.Property (TopicAlias (..))
-import Network.MQTT.ReasonCode (ReasonCode, getReasonCode)
+import Network.MQTT.ReasonCode (ReasonCode, reasonIsFailure)
 import Network.MQTT.Subscription (Subscription (..))
-import Network.MQTT.SubscriptionFilter (SharedFilter (..), SubscriptionFilter (..), TopicFilter (..))
+import Network.MQTT.SubscriptionFilter (SubscriptionFilter, hasWildcard, isShared)
 import Network.MQTT.TopicName (TopicName (..))
 
 startPublish :: RequestId -> Message PublishProperties -> Transition ()
@@ -72,7 +72,7 @@ startPublish requestId message = do
     | Just err <- publishRefusal engine message ->
         complete requestId (LocalFailure err)
     | messageQoS message == AtMostOnce ->
-        case wirePublish engine False deadline publish of
+        case wirePublish engine deadline publish of
           Left err -> complete requestId (LocalFailure err)
           Right (wire, aliases) -> do
             update (\e -> stamp e {engineAliasSend = aliases})
@@ -91,7 +91,7 @@ publishWith packetId message = Publish {publishDup = False, publishPacketId = pa
 sendTracked :: RequestId -> Message PublishProperties -> Maybe MonoTime -> PacketId -> Transition ()
 sendTracked requestId message deadline packetId = do
   engine <- get
-  case wirePublish engine False deadline publish of
+  case wirePublish engine deadline publish of
     Left err -> complete requestId (LocalFailure err)
     Right (wire, aliases) -> do
       update (\e -> stamp (addFlight inFlight e) {engineAliasSend = aliases})
@@ -105,20 +105,20 @@ sendTracked requestId message deadline packetId = do
       InFlight
         { flightRequestId = Just requestId,
           flightPacketId = packetId,
-          flightStage = stage,
-          flightHoldsQuota = True,
-          flightDropped = False
+          flightStage = Published wait message deadline,
+          flightHold = Holding
         }
 
-    stage :: Stage
-    stage =
+    wait :: PublishWait
+    wait =
       case messageQoS message of
-        ExactlyOnce -> AwaitingPubrec message deadline
-        _ -> AwaitingPuback message deadline
+        ExactlyOnce -> AwaitingRec
+        _ -> AwaitingAck
 
 publishRefusal :: Engine -> Message PublishProperties -> Maybe LocalError
 publishRefusal engine message
   | propTopicAlias (messageProperties message) /= NoTopicAlias = Just TopicAliasNotAllowed
+  | not (null (propSubscriptionIdentifiers (messageProperties message))) = Just SubscriptionIdentifierNotAllowed
   | Just err <- limitRefusal engine message = Just err
   | otherwise =
       checkOutbound
@@ -133,18 +133,19 @@ limitRefusal engine message
   where
     negotiated = engineNegotiated engine
 
--- | The PUBLISH with the seconds its message has left. The flag says whether
--- it is a resend of a PUBLISH awaiting PUBREC (see 'ageMessage').
-agedPublish :: Engine -> Bool -> Maybe MonoTime -> Publish -> Either LocalError Publish
-agedPublish engine awaitingRec deadline publish =
-  maybe (Left MessageExpired) (\aged -> Right publish {publishMessage = aged}) $
-    ageMessage awaitingRec (remainingExpiry engine deadline) (publishMessage publish)
+-- | The PUBLISH with its message as this ages it, unless the message has
+-- expired.
+agedPublish ::
+  (Message PublishProperties -> Maybe (Message PublishProperties)) -> Publish -> Either LocalError Publish
+agedPublish age publish =
+  maybe (Left MessageExpired) (\aged -> Right publish {publishMessage = aged}) (age (publishMessage publish))
 
--- | The PUBLISH as it goes on the wire now: aged, and with a topic alias
--- where one fits. The caller has checked that it can be sent without one.
-wirePublish :: Engine -> Bool -> Maybe MonoTime -> Publish -> Either LocalError (Publish, Map TopicName Word16)
-wirePublish engine awaitingRec deadline publish =
-  aliasFor engine <$> agedPublish engine awaitingRec deadline publish
+-- | The PUBLISH as it first goes on the wire: with the seconds its message
+-- has left, and a topic alias where one fits. The caller has checked that it
+-- can be sent without one.
+wirePublish :: Engine -> Maybe MonoTime -> Publish -> Either LocalError (Publish, Map TopicName Word16)
+wirePublish engine deadline publish =
+  aliasFor engine <$> agedPublish (ageMessage (remainingExpiry engine deadline)) publish
 
 aliasFor :: Engine -> Publish -> (Publish, Map TopicName Word16)
 aliasFor engine publish = fromMaybe (publish, engineAliasSend engine) (aliased engine publish)
@@ -225,8 +226,7 @@ sendSubRequest requestId stage packetId packet = do
         { flightRequestId = Just requestId,
           flightPacketId = packetId,
           flightStage = stage,
-          flightHoldsQuota = False,
-          flightDropped = False
+          flightHold = NotHolding
         }
 
 subscribePacket :: NonEmpty Subscription -> SubscribeProperties -> PacketId -> Packet
@@ -305,8 +305,8 @@ requestRefusal engine request =
 -- (v5 §3.2.2.3.11 to §3.2.2.3.13), so it is refused here.
 subscribeRefusal :: Engine -> NonEmpty Subscription -> SubscribeProperties -> Maybe LocalError
 subscribeRefusal engine subscriptions properties
-  | any shared filters && not (negotiatedSharedAvailable negotiated) = Just SharedNotSupported
-  | any wildcard filters && not (negotiatedWildcardAvailable negotiated) = Just WildcardNotSupported
+  | any isShared filters && not (negotiatedSharedAvailable negotiated) = Just SharedNotSupported
+  | any hasWildcard filters && not (negotiatedWildcardAvailable negotiated) = Just WildcardNotSupported
   | isJust (Subscribe.propSubscriptionIdentifier properties) && not (negotiatedSubIdAvailable negotiated) =
       Just SubscriptionIdentifierNotSupported
   | otherwise = checkOutbound engine (subscribePacket subscriptions properties (PacketId 1))
@@ -316,17 +316,6 @@ subscribeRefusal engine subscriptions properties
 
     filters :: NonEmpty SubscriptionFilter
     filters = fmap subscriptionFilter subscriptions
-
-    shared :: SubscriptionFilter -> Bool
-    shared SharedSubscription {} = True
-    shared PlainFilter {} = False
-
-    wildcard :: SubscriptionFilter -> Bool
-    wildcard (PlainFilter filt) = hasWildcard filt
-    wildcard (SharedSubscription group) = hasWildcard (sharedFilter group)
-
-    hasWildcard :: TopicFilter -> Bool
-    hasWildcard = Text.any (\c -> c == '+' || c == '#') . getTopicFilter
 
 sendRequest :: WaitingRequest -> PacketId -> Transition ()
 sendRequest request packetId =
@@ -366,20 +355,18 @@ resendPublish :: Int -> Transition ()
 resendPublish index = do
   engine <- get
   case Seq.lookup index (engineInFlight engine) of
-    Just flight@InFlight {flightDropped = False, flightStage = AwaitingPuback message deadline} ->
-      resend engine flight False deadline message
-    Just flight@InFlight {flightDropped = False, flightStage = AwaitingPubrec message deadline} ->
-      resend engine flight True deadline message
+    Just flight@InFlight {flightHold = NotHolding, flightStage = Published wait message deadline} ->
+      resend engine flight wait deadline message
     _ -> pure ()
   where
-    resend :: Engine -> InFlight -> Bool -> Maybe MonoTime -> Message PublishProperties -> Transition ()
-    resend engine flight awaitingRec deadline message =
-      case maybe (agedPublish engine awaitingRec deadline resent) Left (limitRefusal engine message) >>= wired of
+    resend :: Engine -> InFlight -> PublishWait -> Maybe MonoTime -> Message PublishProperties -> Transition ()
+    resend engine flight wait deadline message =
+      case maybe (agedPublish (ageSent wait (remainingExpiry engine deadline)) resent) Left (limitRefusal engine message) >>= wired of
         Left err -> do
-          update (adjustFlight (\f -> f {flightRequestId = Nothing, flightDropped = True}) index)
+          update (adjustFlight (\f -> f {flightRequestId = Nothing, flightHold = Dropped}) index)
           mapM_ (`complete` LocalFailure err) (flightRequestId flight)
         Right (wire, aliases) -> do
-          update (\e -> stamp (adjustFlight (\f -> f {flightHoldsQuota = True}) index e) {engineAliasSend = aliases})
+          update (\e -> stamp (adjustFlight (\f -> f {flightHold = Holding}) index e) {engineAliasSend = aliases})
           send (PublishPacket wire)
       where
         resent :: Publish
@@ -399,7 +386,7 @@ receivePubAck = receiveFinalAck PubackStage publishOutcome
 -- accept the message (v5 §3.4.2.1).
 publishOutcome :: ReasonCode -> Outcome
 publishOutcome reason
-  | getReasonCode reason >= 0x80 = PublishRejected reason
+  | reasonIsFailure reason = PublishRejected reason
   | otherwise = PublishAcknowledged reason
 
 receivePubRec :: Ack -> Transition ()
@@ -407,12 +394,21 @@ receivePubRec ack = do
   engine <- get
   case findInFlight PubrecStage (ackPacketId ack) engine of
     Just (index, flight)
-      | getReasonCode (ackReason ack) >= 0x80 ->
+      | reasonIsFailure (ackReason ack) ->
           finishInFlight index (flightRequestId flight) (PublishRejected (ackReason ack))
       | otherwise -> do
-          update (stamp . addFlight flight {flightStage = AwaitingPubcomp} . removeFlight index)
+          update (stamp . addFlight (released flight) . removeFlight index)
           send (PubRelPacket (successAck (flightPacketId flight)))
     _ -> pure ()
+  where
+    -- A publish dropped on resume that the server acknowledges after all is
+    -- a release like any other.
+    released :: InFlight -> InFlight
+    released flight =
+      flight
+        { flightStage = AwaitingPubcomp
+        , flightHold = if flightHold flight == Dropped then NotHolding else flightHold flight
+        }
 
 receivePubComp :: Ack -> Transition ()
 receivePubComp = receiveFinalAck PubcompStage PublishAcknowledged

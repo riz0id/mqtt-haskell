@@ -41,7 +41,7 @@ library
     async >=2.2.6 && <2.3,
     attoparsec >=0.14.4 && <0.15,
     attoparsec-binary >=0.2 && <0.3,
-    bytestring,
+    bytestring >=0.11.2,
     containers,
     data-default,
     mtl,
@@ -49,7 +49,7 @@ library
     network,
     safe-exceptions >=0.1.7 && <0.2,
     stm,
-    text,
+    text >=2.0,
     time,
     transformers
 
@@ -131,14 +131,13 @@ test-suite mqtt-haskell-test
   build-depends:
     attoparsec,
     bytestring,
+    data-default,
     directory,
-    hedgehog,
     mqtt-haskell,
     nanotime,
     process,
     QuickCheck,
     tasty,
-    tasty-hedgehog,
     tasty-quickcheck,
     text
 

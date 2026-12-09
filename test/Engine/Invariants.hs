@@ -53,7 +53,7 @@ import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word16, Word32, Word64)
-import Nanotime (MonoTime (..))
+import Nanotime (MonoTime (..), tdMag)
 import Test.QuickCheck
   ( Property,
     counterexample,
@@ -63,10 +63,10 @@ import Test.QuickCheck
 import Test.Tasty (TestTree, localOption, testGroup)
 import Test.Tasty.QuickCheck (QuickCheckTests (..), testProperty)
 
-import Engine.Timed (Input (..))
 import Engine.Scenario
   ( Trace (..),
     genScenario,
+    pidText,
     runScenario,
     shrinkScenario,
     showScenario,
@@ -75,9 +75,9 @@ import Engine.Scenario
   )
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine (Engine (..), FlightTotals, InFlight (..), Negotiated (..), flightTotals)
-import Network.MQTT.Engine qualified as Engine (Stage (..))
+import Network.MQTT.Engine qualified as Engine (PublishWait (..), Stage (..))
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine.Input (Command (..))
+import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Codec (encodePacket)
 import Network.MQTT.Engine.Outcome (Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
@@ -105,7 +105,7 @@ import Network.MQTT.Property
     packetSizeToWord32
   )
 import Network.MQTT.Property qualified as Property
-import Network.MQTT.ReasonCode (ReasonCode (..), reasonProtocolError)
+import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (Subscription (..))
 import Network.MQTT.SubscriptionFilter (SharedFilter (..), SubscriptionFilter (..), TopicFilter (..))
 import Network.MQTT.TopicName (TopicName (..))
@@ -340,9 +340,8 @@ initialModel =
 
 -- Silence ---------------------------------------------------------------------
 
--- | Time as the 'KeepAliveGap' rule sees it, in nanoseconds of 'Tick' time.
--- A packet sent between two ticks is stamped with the earlier one, the time
--- its step is run at.
+-- | Time as the 'KeepAliveGap' rule sees it, in nanoseconds. A packet is
+-- stamped with the time of the step that sends it.
 data Silence = Silence
   { silenceClock :: Word64
     -- ^ the time of the latest 'Tick', or 0 before the first
@@ -937,7 +936,7 @@ reasonCounts model version trace =
     outputs = traceOutputs trace
     subResults = [rs | Complete _ (SubscribeResult rs) <- outputs]
     unsubResults = [rs | Complete _ (UnsubscribeResult rs) <- outputs]
-    protocolClose = not (null [() | Close (ClosedProtocolError code _) <- outputs, code == reasonProtocolError])
+    protocolClose = not (null [() | Close (ClosedProtocolError code _) <- outputs, code == ReasonProtocolError])
     answer name n reasons results noOther
       | not noOther = [(ReasonCounts, name ++ " completed a request of the other kind")]
       | length reasons == n =
@@ -993,10 +992,10 @@ messageExpiry model trace =
     held :: PacketId -> InFlight -> Maybe RequestId
     held pid flight
       | flightPacketId flight == pid
-      , Engine.AwaitingPuback {} <- flightStage flight =
+      , Engine.Published Engine.AwaitingAck _ _ <- flightStage flight =
           flightRequestId flight
       | flightPacketId flight == pid
-      , Engine.AwaitingPubrec {} <- flightStage flight =
+      , Engine.Published Engine.AwaitingRec _ _ <- flightStage flight =
           flightRequestId flight
       | otherwise = Nothing
 
@@ -1035,13 +1034,13 @@ engineState engine =
 keepAliveGap :: Model -> Trace -> (Silence, [(Invariant, String)])
 keepAliveGap model trace =
   case traceInput trace of
-    Tick (MonoTime now) ->
+    Tick ->
       let previous = silenceClock before
           dense =
             isNothing (silenceSince before)
               || ( silenceDense before
                      && now >= previous
-                     && now - previous <= configPingLead testConfig
+                     && now - previous <= tdMag (configPingLead testConfig)
                  )
           since = fromMaybe now (silenceSince before)
           gap = if now >= since then now - since else 0
@@ -1065,6 +1064,9 @@ keepAliveGap model trace =
   where
     before = modelSilence model
     engine = traceEngine trace
+
+    now :: Word64
+    now = unMonoTime (traceTime trace)
     keepAlive :: Word64
     keepAlive = fromIntegral (negotiatedKeepAlive (engineNegotiated engine))
 
@@ -1074,7 +1076,7 @@ keepAliveGap model trace =
       | any isSendOutput (traceOutputs trace) = restart silence
       | otherwise = silence
 
-    restart silence = silence {silenceSince = Just (silenceClock silence), silenceDense = True}
+    restart silence = silence {silenceSince = Just now, silenceDense = True}
 
     -- Whether the connection is open or awaiting CONNACK. Before CONNACK, with
     -- an Authentication Method, the engine closes at the point a PINGREQ would
@@ -1097,9 +1099,6 @@ keepAliveGap model trace =
 accepted :: ConnAckResult -> Bool
 accepted (ConnAckV311 code) = code == ReturnAccepted
 accepted (ConnAckV50 code) = getReasonCode code == 0x00
-
-pidText :: PacketId -> String
-pidText (PacketId p) = show p
 
 -- | A text property, with the empty text for an absent one.
 textToMaybe :: Text -> Maybe Text

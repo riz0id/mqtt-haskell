@@ -117,9 +117,9 @@ tests =
       rejects "Will topic with a wildcard" MQTT311
         (ConnectPacket (connectWith MQTT311) {connectWill = Just (msg "a/#" "" AtMostOnce False)})
         (InvalidTopicName TopicNameContainsWildcard),
-      rejects "PUBLISH with a Subscription Identifier" MQTT50
-        (publish (withProps publishProps {Publish.propSubscriptionIdentifiers = [SubscriptionIdentifier 1]}))
-        SubscriptionIdentifierInPublish,
+      rejects "PUBLISH with Subscription Identifier 0" MQTT50
+        (publish (withProps publishProps {Publish.propSubscriptionIdentifiers = [SubscriptionIdentifier 0]}))
+        (InvalidProperties "PUBLISH Properties"),
       rejects "PUBLISH QoS 0 with a packet identifier" MQTT311
         (PublishPacket (Publish False (Just (pid 1)) (msg "t" "" AtMostOnce False)))
         PacketIdQoSMismatch,

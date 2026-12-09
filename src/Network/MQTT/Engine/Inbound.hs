@@ -10,6 +10,7 @@ where
 
 import Control.Monad.Trans.RWS.Strict (asks, get, gets, put, tell)
 
+import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.Map.Strict qualified as Map
 import Data.Sequence (Seq)
@@ -17,7 +18,6 @@ import Data.Sequence qualified as Seq
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Data.Text.Encoding (decodeUtf8')
 
 
 import Network.MQTT.Core (PacketId, ProtocolVersion (..), QoS (..))
@@ -30,15 +30,7 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
 import Network.MQTT.Property (TopicAlias (..))
-import Network.MQTT.ReasonCode
-  ( ReasonCode,
-    reasonPacketIdentifierNotFound,
-    reasonPayloadFormatInvalid,
-    reasonProtocolError,
-    reasonReceiveMaximumExceeded,
-    reasonSuccess,
-    reasonTopicAliasInvalid
-  )
+import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.TopicName (TopicName (..))
 
 --------------------------------------------------------------------------------
@@ -51,9 +43,9 @@ receivePublish publish = do
     | checkPayload
     , engineVersion engine == MQTT50
     , propPayloadFormatIndicator (messageProperties message)
-    , Left _ <- decodeUtf8' (getPayload (messagePayload message)) ->
+    , not (ByteString.isValidUtf8 (getPayload (messagePayload message))) ->
         closeProtocolError
-          reasonPayloadFormatInvalid
+          ReasonPayloadFormatInvalid
           "PUBLISH with Payload Format Indicator 1 and a payload that is not UTF-8"
     | otherwise -> case resolveAlias message engine of
         Left (code, detail) -> closeProtocolError code detail
@@ -67,14 +59,14 @@ resolveAlias :: Message PublishProperties -> Engine -> Either (ReasonCode, Text)
 resolveAlias message engine =
   case propTopicAlias properties of
     NoTopicAlias
-      | emptyTopic -> Left (reasonProtocolError, "empty Topic Name without a Topic Alias")
+      | emptyTopic -> Left (ReasonProtocolError, "empty Topic Name without a Topic Alias")
       | otherwise -> Right (message, engine)
     TopicAlias alias
       | alias > negotiatedReceiveAliasMax (engineNegotiated engine) ->
-          Left (reasonTopicAliasInvalid, "Topic Alias above our Topic Alias Maximum")
+          Left (ReasonTopicAliasInvalid, "Topic Alias above our Topic Alias Maximum")
       | emptyTopic ->
           case Map.lookup alias table of
-            Nothing -> Left (reasonProtocolError, "unknown Topic Alias with an empty Topic Name")
+            Nothing -> Left (ReasonProtocolError, "unknown Topic Alias with an empty Topic Name")
             Just topic -> Right (resolved topic, engine)
       | otherwise ->
           Right
@@ -106,7 +98,7 @@ acceptPublish publishId message = do
       | Set.member packetId unacked -> accept qos packetId
       | Set.size unacked >= fromIntegral (negotiatedReceiveQuota (engineNegotiated engine)) ->
           closeProtocolError
-            reasonReceiveMaximumExceeded
+            ReasonReceiveMaximumExceeded
             "more QoS 1 and 2 PUBLISHes unacknowledged than our Receive Maximum"
       | otherwise -> do
           update (\e -> e {engineInboundUnacked = Set.insert packetId unacked})
@@ -200,8 +192,8 @@ receivePubRel ack = do
 
   let reason :: ReasonCode
       reason
-        | not known && engineVersion engine == MQTT50 = reasonPacketIdentifierNotFound
-        | otherwise = reasonSuccess
+        | not known && engineVersion engine == MQTT50 = ReasonPacketIdentifierNotFound
+        | otherwise = ReasonSuccess
 
   update \e ->
     stamp

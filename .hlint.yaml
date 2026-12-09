@@ -1,1 +1,1 @@
-- arguments: [-XGHC2021]
+- arguments: [-XGHC2021, -XBlockArguments, -XDerivingStrategies]

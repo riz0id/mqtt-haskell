@@ -34,15 +34,15 @@ tests =
     "Variable Byte Integer"
     ( concat
         [ [ eq ("encode " ++ show n) (encodeVarInt n) (Just (bytes bs)),
-            eq ("decode " ++ show n) (decodeVarInt (bytes bs)) (Done n mempty),
-            eq ("decode " ++ show n ++ " keeps the rest") (decodeVarInt (bytes (bs ++ [0xAA]))) (Done n (bytes [0xAA]))
+            eq ("decode " ++ show n) (decodeVarInt (bytes bs)) (Decoded n mempty),
+            eq ("decode " ++ show n ++ " keeps the rest") (decodeVarInt (bytes (bs ++ [0xAA]))) (Decoded n (bytes [0xAA]))
           ]
         | (n, bs) <- vectors
         ]
         ++ [ eq "encode 268435456 is Nothing" (encodeVarInt 268435456) Nothing,
              eq "encode -1 is Nothing" (encodeVarInt (-1)) Nothing,
-             eq "empty buffer is Incomplete" (decodeVarInt mempty) Incomplete,
-             eq "open continuation is Incomplete" (decodeVarInt (bytes [0x80, 0x80])) Incomplete,
+             eq "empty buffer is NeedMore" (decodeVarInt mempty) NeedMore,
+             eq "open continuation is NeedMore" (decodeVarInt (bytes [0x80, 0x80])) NeedMore,
              -- [MQTT-1.5.5-1] and implementation-plan §8: non-minimal is Malformed.
              eq "0x80 0x00 is Malformed" (malformedOf (decodeVarInt (bytes [0x80, 0x00]))) (Just MalformedPacket),
              eq "0xFF 0x00 is Malformed" (malformedOf (decodeVarInt (bytes [0xFF, 0x00]))) (Just MalformedPacket),
@@ -52,5 +52,5 @@ tests =
            ]
     )
   where
-    malformedOf (Failed e) = Just (decodeErrorClass e)
+    malformedOf (DecodeFailed e) = Just (decodeErrorClass e)
     malformedOf _ = Nothing

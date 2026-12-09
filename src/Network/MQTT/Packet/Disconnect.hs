@@ -2,7 +2,9 @@ module Network.MQTT.Packet.Disconnect
   ( -- * Disconnect
     Disconnect (..),
     -- * DisconnectProperties
-    DisconnectProperties (..)
+    DisconnectProperties (..),
+    -- ** Basic Operations
+    defaultDisconnectProperties
   )
 where
 
@@ -55,7 +57,6 @@ instance Default DisconnectProperties where
   def = defaultDisconnectProperties
 
 -- DisconnectProperties - Basic Operations -------------------------------------
-
 
 defaultDisconnectProperties :: DisconnectProperties
 defaultDisconnectProperties =

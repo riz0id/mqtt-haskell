@@ -17,12 +17,12 @@ import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word16, Word32, Word64, Word8)
-import Nanotime (MonoTime (..))
+import Nanotime (MonoTime (..), tdMag)
 import Test.QuickCheck (Property, counterexample, once, property, (.&&.), (===))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck (testProperty)
 
-import Engine.Timed (Input (..), step, stepAt)
+import Engine.Timed (Timed (..), at, stepTimed, tickAt)
 import Engine.Scenario
   ( noAckProperties,
     noAuthProperties,
@@ -42,9 +42,9 @@ import Network.MQTT.Core
     QoS (..)
   )
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), PublishWait (..), SavedFlow (..), SessionState (..), Snapshot (..), Stage (..), defaultEngine, quotaLeft, restoredEngine, savedFlows, snapshot)
+import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..), Hold (..), InFlight (..), Negotiated (..), PublishWait (..), SavedFlow (..), SessionState (..), Snapshot (..), Stage (..), defaultEngine, quotaLeft, restoredEngine, savedFlows, snapshot, step)
 import Network.MQTT.Session (decodeSnapshot, encodeSnapshot)
-import Network.MQTT.Engine.Input (Command (..))
+import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
@@ -74,17 +74,7 @@ import Network.MQTT.Property
     TopicAlias (..),
     integralToSubscriptionIdentifier
   )
-import Network.MQTT.ReasonCode
-  ( ReasonCode (..),
-    reasonMalformedPacket,
-    reasonPacketIdentifierNotFound,
-    reasonPacketTooLarge,
-    reasonPayloadFormatInvalid,
-    reasonProtocolError,
-    reasonReceiveMaximumExceeded,
-    reasonSessionTakenOver,
-    reasonTopicAliasInvalid
-  )
+import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),
     SubscribeOptions (..),
@@ -200,6 +190,7 @@ tests =
         , testProperty "outbound: the table is cleared on reconnect and a resend redefines its alias" outboundAliasReconnect
         , testProperty "CONNECT from Disconnecting resets the quota, the held set and both alias tables, and keeps the session" reconnectResets
         , testProperty "outbound: a caller-set Topic Alias is refused, nothing sent" callerAliasRefused
+        , testProperty "outbound: a caller-set Subscription Identifier is refused, nothing sent ([MQTT-3.3.4-6])" callerSubscriptionIdRefused
         , testProperty "outbound: an aliased form above Maximum Packet Size falls back to the full topic ([MQTT-3.2.2-15])" aliasSizeFallback
         ]
     , testGroup
@@ -295,11 +286,16 @@ storedSession now engine = snapshot engine >>= encodeSnapshot now (engineVersion
 run :: [Input] -> ([[Output]], Engine)
 run = runVersion MQTT311
 
--- | Run inputs through a fresh engine for the given version.
+-- | Run inputs through a fresh engine for the given version, all at time 0.
 runVersion :: ProtocolVersion -> [Input] -> ([[Output]], Engine)
-runVersion version inputs = (outputs, final)
+runVersion version = runTimed version . at 0
+
+-- | Run inputs through a fresh engine for the given version, each at its
+-- own time.
+runTimed :: ProtocolVersion -> [Timed] -> ([[Output]], Engine)
+runTimed version inputs = (outputs, final)
   where
-    (final, outputs) = mapAccumL (flip (step testConfig)) defaultEngine {engineVersion = version} inputs
+    (final, outputs) = mapAccumL (flip (stepTimed testConfig)) defaultEngine {engineVersion = version} inputs
 
 -- | The outputs of the last step.
 lastOutputs :: [Input] -> [Output]
@@ -378,7 +374,7 @@ sessionPresentAfterClean =
         closes = [(code, detail) | Close (ClosedProtocolError code detail) <- outputs]
      in counterexample (show outputs) $
           property
-            ( closes == [(reasonProtocolError, "Session Present 1 after a clean-session CONNECT")]
+            ( closes == [(ReasonProtocolError, "Session Present 1 after a clean-session CONNECT")]
                 && any isConnectResult outputs
                 && engineConnState (snd (run inputs)) == Idle
             )
@@ -398,10 +394,10 @@ sessionPresentNoState version =
     let inputs = [connectFor, connAckFor]
         (steps, final) = runVersion version inputs
         outputs = last steps
-        expectedSends = [reasonProtocolError | version == MQTT50]
+        expectedSends = [ReasonProtocolError | version == MQTT50]
      in counterexample (show outputs) $
           property
-            ( [code | Close (ClosedProtocolError code _) <- outputs] == [reasonProtocolError]
+            ( [code | Close (ClosedProtocolError code _) <- outputs] == [ReasonProtocolError]
                 && sentDisconnects outputs == expectedSends
                 && length (filter isSend outputs) == length expectedSends
                 && or [True | Complete (RequestId 0) (ConnectResult _) <- outputs]
@@ -483,7 +479,7 @@ pubrelUnknownReason version =
     let steps = fst (runVersion version (connectFor ++ [connAckFor, Received (PubRelPacket (ack 42))]))
         outputs = if null steps then [] else last steps
         comps = [a | Send (PubCompPacket a) <- outputs]
-        expected = if version == MQTT50 then reasonPacketIdentifierNotFound else ReasonCode 0
+        expected = if version == MQTT50 then ReasonPacketIdentifierNotFound else ReasonCode 0
         encoded = [encodePacket version (PubCompPacket a) | a <- comps]
         wireOk = case version of
           MQTT311 -> encoded == [Right (ByteString.pack [0x70, 0x02, 0x00, 42])]
@@ -576,8 +572,13 @@ connected50 properties = [connect50 0 noConnectProperties, connAck50 0x00 proper
 
 -- | The outputs of the last step on a 5.0 engine.
 lastOutputs50 :: [Input] -> [Output]
-lastOutputs50 inputs =
-  case fst (runVersion MQTT50 inputs) of
+lastOutputs50 = lastTimed50 . at 0
+
+-- | The outputs of the last step on a 5.0 engine, for inputs with their
+-- times.
+lastTimed50 :: [Timed] -> [Output]
+lastTimed50 inputs =
+  case fst (runTimed MQTT50 inputs) of
     [] -> []
     steps -> last steps
 
@@ -730,8 +731,8 @@ sessionPresent50 =
      in counterexample (show outputs) $
           property
             ( [(code, detail) | Close (ClosedProtocolError code detail) <- outputs]
-                == [(reasonProtocolError, "Session Present 1 after a clean-session CONNECT")]
-                && sentDisconnects outputs == [reasonProtocolError]
+                == [(ReasonProtocolError, "Session Present 1 after a clean-session CONNECT")]
+                && sentDisconnects outputs == [ReasonProtocolError]
                 && length (filter isSend outputs) == 1
             )
 
@@ -767,8 +768,8 @@ cleanStartDiscards =
                 && null (inUse connecting)
                 && not (sessionExists (engineSession connecting))
                 && null (sentPublishes (concat (drop (length before) steps)))
-                && [code | Close (ClosedProtocolError code _) <- outputs] == [reasonProtocolError]
-                && sentDisconnects outputs == [reasonProtocolError]
+                && [code | Close (ClosedProtocolError code _) <- outputs] == [ReasonProtocolError]
+                && sentDisconnects outputs == [ReasonProtocolError]
                 && length (filter isSend outputs) == 1
                 && engineConnState final == Idle
             )
@@ -827,7 +828,7 @@ protocolErrorDisconnect :: Property
 protocolErrorDisconnect =
   once $
     let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [Received PingReqPacket])
-     in counterexample (show outputs) (property (disconnectThenClose reasonProtocolError outputs))
+     in counterexample (show outputs) (property (disconnectThenClose ReasonProtocolError outputs))
 
 -- | On a connected 5.0 connection a Malformed Packet sends DISCONNECT 0x81
 -- and then closes (v5 §4.13.1; plan §5.5).
@@ -835,7 +836,7 @@ malformedDisconnect :: Property
 malformedDisconnect =
   once $
     let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [Malformed (DecodeError MalformedPacket "bad")])
-     in counterexample (show outputs) (property (disconnectThenClose reasonMalformedPacket outputs))
+     in counterexample (show outputs) (property (disconnectThenClose ReasonMalformedPacket outputs))
 
 -- | After the DISCONNECT of a protocol error, the engine is 'Idle' and sends
 -- nothing more: not for a later packet, a 'Tick', or a publish (v5
@@ -844,14 +845,9 @@ nothingAfterDisconnect :: Property
 nothingAfterDisconnect =
   once $
     let inputs =
-          connected50 noConnAckProperties
-            ++ [ Received PingReqPacket
-               , Received PingRespPacket
-               , qos2Publish 3
-               , Tick (MonoTime 100000000000)
-               , publishCmd AtLeastOnce False
-               ]
-        (steps, final) = runVersion MQTT50 inputs
+          at 0 (connected50 noConnAckProperties ++ [Received PingReqPacket, Received PingRespPacket, qos2Publish 3])
+            ++ at 100000 [Tick, publishCmd AtLeastOnce False]
+        (steps, final) = runTimed MQTT50 inputs
         after = concat (drop 3 steps)
      in counterexample (show after) $
           property (not (any isSend after) && engineConnState final == Idle)
@@ -865,7 +861,7 @@ malformedConnecting =
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
-                && [code | Close (ClosedProtocolError code _) <- outputs] == [reasonMalformedPacket]
+                && [code | Close (ClosedProtocolError code _) <- outputs] == [ReasonMalformedPacket]
             )
 
 -- | MQTT 3.1.1 closes on a Protocol Error without sending a packet (v3 §4.8).
@@ -876,7 +872,7 @@ protocolError311 =
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
-                && [code | Close (ClosedProtocolError code _) <- outputs] == [reasonProtocolError]
+                && [code | Close (ClosedProtocolError code _) <- outputs] == [ReasonProtocolError]
             )
 
 -- | A server DISCONNECT with 0x8E, Session taken over, closes with
@@ -887,7 +883,7 @@ sessionTakenOver =
   once $
     let disconnect =
           Disconnect
-            { disconnectReason = reasonSessionTakenOver
+            { disconnectReason = ReasonSessionTakenOver
             , disconnectProperties = noDisconnectProperties {D.propReasonString = Just "taken over"}
             }
         outputs = lastOutputs50 (connected50 noConnAckProperties ++ [Received (DisconnectPacket disconnect)])
@@ -927,13 +923,9 @@ pingTimeoutNoDisconnect :: Property
 pingTimeoutNoDisconnect =
   once $
     let inputs =
-          [ connect50 1 noConnectProperties
-          , connAck50 0x00 noConnAckProperties
-          , Tick (MonoTime 0)
-          , Tick (MonoTime 1000000000)
-          , Tick (MonoTime 4100000000)
-          ]
-        (steps, _) = runVersion MQTT50 inputs
+          at 0 [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties, Tick]
+            ++ [tickAt 1000, tickAt 4100]
+        (steps, _) = runTimed MQTT50 inputs
         pinged = [() | Send PingReqPacket <- steps !! 3]
         outputs = last steps
      in counterexample (show steps) $
@@ -948,13 +940,13 @@ pingTimeoutNoDisconnect =
 -- ticks drift against the time a packet was stamped with; the 100 ms offset
 -- puts the ticks off the grid of the first stamp, so a PINGREQ sent only
 -- once the full Keep Alive has passed would go out late.
-ticksTo :: Word64 -> [Input]
-ticksTo end = [Tick (MonoTime (t * 1000000)) | t <- 0 : [100, 350 .. end]]
+ticksTo :: Word64 -> [Timed]
+ticksTo end = [tickAt t | t <- 0 : [100, 350 .. end]]
 
 -- | The times, in nanoseconds, of the 'Tick' steps that send PINGREQ.
-pingTimes :: [Input] -> [[Output]] -> [Word64]
+pingTimes :: [Timed] -> [[Output]] -> [Word64]
 pingTimes inputs steps =
-  [t | (Tick (MonoTime t), outputs) <- zip inputs steps, Send PingReqPacket `elem` outputs]
+  [t | (Timed (MonoTime t) Tick, outputs) <- zip inputs steps, Send PingReqPacket `elem` outputs]
 
 -- | A 5.0 connection with Keep Alive 1 and no other traffic, ticked as
 -- 'ticksTo' does for 1.1 seconds. The connection's last packet is stamped
@@ -965,12 +957,12 @@ pingTimes inputs steps =
 pingWithinKeepAlive :: Property
 pingWithinKeepAlive =
   once $
-    let inputs = [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties] ++ ticksTo 1100
-        (steps, _) = runVersion MQTT50 inputs
+    let inputs = at 0 [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties] ++ ticksTo 1100
+        (steps, _) = runTimed MQTT50 inputs
         second = 1000000000
      in counterexample (show steps) $
           case pingTimes inputs steps of
-            [t] -> property (t <= second && t >= second - configPingLead testConfig)
+            [t] -> property (t <= second && t >= second - tdMag (configPingLead testConfig))
             times -> counterexample ("PINGREQ at " ++ show times) False
 
 -- | The keep-alive clock runs from the CONNECT, not from the CONNACK. A 5.0
@@ -984,9 +976,9 @@ pingFromConnect :: Property
 pingFromConnect =
   once $
     let inputs =
-          [connect50 1 noConnectProperties, Tick (MonoTime 0), connAck50 0x00 noConnAckProperties]
-            ++ [Tick (MonoTime (t * 1000000)) | t <- [240, 480 .. 1200]]
-        (steps, _) = runVersion MQTT50 inputs
+          at 0 [connect50 1 noConnectProperties, Tick, connAck50 0x00 noConnAckProperties]
+            ++ [tickAt t | t <- [240, 480 .. 1200]]
+        (steps, _) = runTimed MQTT50 inputs
         second = 1000000000
      in counterexample (show steps) $
           case pingTimes inputs steps of
@@ -1001,15 +993,15 @@ pingFromConnect =
 pingBeforeConnAck :: Property
 pingBeforeConnAck =
   once $
-    let ticks = [Tick (MonoTime (t * 1000000)) | t <- [0, 240 .. 1200]]
-        plain = [connect50 1 noConnectProperties] ++ ticks ++ [connAck50 0x00 noConnAckProperties]
+    let ticks = [tickAt t | t <- [0, 240 .. 1200]]
+        plain = at 0 [connect50 1 noConnectProperties] ++ ticks ++ at 1200 [connAck50 0x00 noConnAckProperties]
         withAuth =
-          [connect50 1 (withMethod "scram")] ++ ticks ++ [connAck50 0x00 (connAckWithMethod "scram")]
+          at 0 [connect50 1 (withMethod "scram")] ++ ticks ++ at 1200 [connAck50 0x00 (connAckWithMethod "scram")]
         pingsBeforeConnAck inputs =
-          let (steps, _) = runVersion MQTT50 inputs
+          let (steps, _) = runTimed MQTT50 inputs
            in length [() | outputs <- init steps, Send PingReqPacket <- outputs]
         silenceClosed inputs =
-          let (steps, _) = runVersion MQTT50 inputs
+          let (steps, _) = runTimed MQTT50 inputs
            in or [True | outputs <- steps, Close ClosedConnectSilence <- outputs]
      in counterexample (show (pingsBeforeConnAck plain, pingsBeforeConnAck withAuth)) $
           property
@@ -1025,22 +1017,13 @@ pingBeforeConnAck =
 authReplyRestartsSilence :: Property
 authReplyRestartsSilence =
   once $
-    let ms t = Tick (MonoTime (t * 1000000))
-        inputs =
-          [ connectKeep50 1 1 True (withMethod "M")
-          , ms 0
-          , ms 240
-          , ms 480
-          , serverAuth 0x18 (Just "M") "challenge"
-          , AuthAnswer (authOf 0x18 (Just "M") "answer")
-          , ms 720
-          , ms 960
-          , ms 1200
-          , ms 1440
-          , ms 1680
-          ]
-        (steps, _) = runVersion MQTT50 inputs
-        closes = [t | (Tick (MonoTime t), outputs) <- zip inputs steps, Close ClosedConnectSilence <- outputs]
+    let inputs =
+          at 0 [connectKeep50 1 1 True (withMethod "M"), Tick]
+            ++ [tickAt 240]
+            ++ at 480 [Tick, serverAuth 0x18 (Just "M") "challenge", AuthAnswer (authOf 0x18 (Just "M") "answer")]
+            ++ [tickAt t | t <- [720, 960 .. 1680]]
+        (steps, _) = runTimed MQTT50 inputs
+        closes = [t | (Timed (MonoTime t) Tick, outputs) <- zip inputs steps, Close ClosedConnectSilence <- outputs]
      in counterexample (show closes) $
           property (closes == [1440 * 1000000])
 
@@ -1057,17 +1040,11 @@ pingFromConnectResumed :: Property
 pingFromConnectResumed =
   once $
     let inputs =
-          [ Tick (MonoTime 0)
-          , connectKeep50 1 1 True persistent
-          , connAck50 0x00 noConnAckProperties
-          , TransportFailed (userError "gone")
-          , Tick (MonoTime (1000 * milli))
-          , connectKeep50 2 1 False persistent
-          , Tick (MonoTime (1240 * milli))
-          , connAckPresent50 True noConnAckProperties
-          ]
-            ++ [Tick (MonoTime (t * milli)) | t <- [1480, 1720 .. 2440]]
-        (steps, _) = runVersion MQTT50 inputs
+          at 0 [Tick, connectKeep50 1 1 True persistent, connAck50 0x00 noConnAckProperties, TransportFailed (userError "gone")]
+            ++ at 1000 [Tick, connectKeep50 2 1 False persistent]
+            ++ at 1240 [Tick, connAckPresent50 True noConnAckProperties]
+            ++ [tickAt t | t <- [1480, 1720 .. 2440]]
+        (steps, _) = runTimed MQTT50 inputs
         milli = 1000000
      in counterexample (show steps) $
           case pingTimes inputs steps of
@@ -1079,8 +1056,8 @@ pingFromConnectResumed =
 noPingKeepAliveZero :: Property
 noPingKeepAliveZero =
   once $
-    let inputs = [connect50 0 noConnectProperties, connAck50 0x00 noConnAckProperties] ++ ticksTo 5000
-        (steps, _) = runVersion MQTT50 inputs
+    let inputs = at 0 [connect50 0 noConnectProperties, connAck50 0x00 noConnAckProperties] ++ ticksTo 5000
+        (steps, _) = runTimed MQTT50 inputs
      in counterexample (show steps) (null (pingTimes inputs steps))
 
 -- 5.0 flow-control helpers ----------------------------------------------------
@@ -1814,12 +1791,8 @@ restoredAgesInProcess =
           Nothing -> counterexample "no snapshot" False
           Just snap ->
             let restored = restoredEngine MQTT50 (MonoTime 0) snap
-                inputs =
-                  [ Tick (MonoTime 10000000000)
-                  , connectClean50 200 False persistent
-                  , connAckPresent50 True noConnAckProperties
-                  ]
-                (_, steps) = mapAccumL (flip (step testConfig)) restored inputs
+                inputs = at 10000 [Tick, connectClean50 200 False persistent, connAckPresent50 True noConnAckProperties]
+                (_, steps) = mapAccumL (flip (stepTimed testConfig)) restored inputs
                 resent = [expiryOf (publishMessage p) | Send (PublishPacket p) <- concat steps]
              in counterexample (show resent) $ property (resent == [Just 50])
 
@@ -1843,12 +1816,12 @@ snapshotAges =
             )
         (_, final) = runVersion MQTT50 (openSession MQTT50 ++ [expiringPublish])
         flowExpiry flow = case flow of
-          SavedPublish _ _ p -> expiryOf (publishMessage p)
+          SavedPublish _ _ message -> expiryOf message
           _ -> Nothing
-        expiryAt at bytes =
+        expiryAt time bytes =
           fmap
             (map flowExpiry . snapshotFlows)
-            (decodeSnapshot at MQTT50 bytes)
+            (decodeSnapshot time MQTT50 bytes)
      in case storedSession 1000 final of
           Nothing -> counterexample "no snapshot" False
           Just bytes ->
@@ -1954,7 +1927,7 @@ snapshotDeadline =
         firstExpiry :: [Word8] -> Maybe [Maybe Word32]
         firstExpiry deadline =
           fmap
-            (\snap -> [expiryOf (publishMessage p) | SavedPublish AwaitingAck _ p <- snapshotFlows snap])
+            (\snap -> [expiryOf message | SavedPublish AwaitingAck _ message <- snapshotFlows snap])
             (decodeSnapshot 1000 MQTT50 (withDeadline deadline))
         results =
           ( firstExpiry [0, 0, 0, 0, 0, 0, 3, 236]
@@ -2030,7 +2003,7 @@ inboundReceiveMax =
         (steps, _) = runVersion MQTT50 base
         third input = lastOutputs50 (base ++ [input])
         exceeded outputs =
-          disconnectThenClose reasonReceiveMaximumExceeded outputs && null [() | Deliver _ _ <- outputs]
+          disconnectThenClose ReasonReceiveMaximumExceeded outputs && null [() | Deliver _ _ <- outputs]
      in counterexample (show (steps, third (qos1Publish 3))) $
           property
             ( all (any isDeliver) (drop 2 steps)
@@ -2061,7 +2034,7 @@ oversized50 :: Property
 oversized50 =
   once $
     let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [Oversized])
-     in counterexample (show outputs) (property (disconnectThenClose reasonPacketTooLarge outputs))
+     in counterexample (show outputs) (property (disconnectThenClose ReasonPacketTooLarge outputs))
 
 -- | 'Oversized' before CONNACK closes without DISCONNECT, since nothing but
 -- CONNECT is sent before CONNACK (plan §5.1).
@@ -2072,7 +2045,7 @@ oversizedConnecting =
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
-                && [code | Close (ClosedProtocolError code _) <- outputs] == [reasonPacketTooLarge]
+                && [code | Close (ClosedProtocolError code _) <- outputs] == [ReasonPacketTooLarge]
             )
 
 -- | On 3.1.1, 'Oversized' closes without a packet (v3 §4.8).
@@ -2083,7 +2056,7 @@ oversized311 =
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
-                && [code | Close (ClosedProtocolError code _) <- outputs] == [reasonPacketTooLarge]
+                && [code | Close (ClosedProtocolError code _) <- outputs] == [ReasonPacketTooLarge]
             )
 
 -- 5.0 topic aliases -----------------------------------------------------------
@@ -2169,8 +2142,8 @@ inboundAliasAboveMax =
         none = lastOutputs50 (connectedWith noConnectProperties noConnAckProperties ++ [aliasedPublish (TopicName "t") 1])
      in counterexample (show (above, none)) $
           property
-            ( disconnectThenClose reasonTopicAliasInvalid above
-                && disconnectThenClose reasonTopicAliasInvalid none
+            ( disconnectThenClose ReasonTopicAliasInvalid above
+                && disconnectThenClose ReasonTopicAliasInvalid none
             )
 
 -- | An inbound alias with no mapping and an empty topic is a Protocol Error:
@@ -2182,7 +2155,7 @@ inboundAliasUnknown =
           lastOutputs50
             (connectedWith (ownAliasMax 2) noConnAckProperties ++ [aliasedPublish (TopicName "t") 1, aliasedPublish (TopicName "") 2])
      in counterexample (show outputs) $
-          property (disconnectThenClose reasonProtocolError outputs && null (delivered outputs))
+          property (disconnectThenClose ReasonProtocolError outputs && null (delivered outputs))
 
 -- | An alias with a topic defines the mapping; an alias with an empty topic
 -- uses it; a new topic redefines it (v5 §3.3.4 rules 2 and 3b). Every
@@ -2221,7 +2194,7 @@ inboundAliasReconnect =
                , aliasedPublish (TopicName "") 1
                ]
         outputs = lastOutputs50 inputs
-     in counterexample (show outputs) (property (disconnectThenClose reasonProtocolError outputs))
+     in counterexample (show outputs) (property (disconnectThenClose ReasonProtocolError outputs))
 
 -- | The first PUBLISH on a topic carries the topic and a new alias; later
 -- ones carry the alias and an empty topic (v5 §3.3.2.3.4). Aliases start at
@@ -2240,7 +2213,7 @@ outboundAliasUsed =
         (steps, final) = runVersion MQTT50 inputs
         inFlightAliases =
           [ aliasOf message
-          | InFlight {flightStage = AwaitingPuback message _} <- toList (engineInFlight final)
+          | InFlight {flightStage = Published AwaitingAck message _} <- toList (engineInFlight final)
           ]
      in counterexample (show (drop 2 steps)) $
           property
@@ -2335,7 +2308,7 @@ reconnectResets =
                 && null (heldIds connecting)
                 && null (engineAliasSend connecting)
                 && null (engineAliasReceive connecting)
-                && [flightPacketId f | f <- toList (engineInFlight connecting), AwaitingPuback {} <- [flightStage f]] == [PacketId 1]
+                && [flightPacketId f | f <- toList (engineInFlight connecting), Published AwaitingAck _ _ <- [flightStage f]] == [PacketId 1]
                 && toList (engineInboundQoS2 connecting) == [PacketId 7]
                 && sentPublishes (last steps) == [(pid 1, True)]
                 && quotaLeft resumed == 1
@@ -2356,6 +2329,25 @@ callerAliasRefused =
         refused qos =
           let (steps, engine) = runVersion MQTT50 (base ++ [request qos])
            in last steps == [Complete (RequestId 5) (LocalFailure TopicAliasNotAllowed)] && engine == before
+     in property (refused AtMostOnce && refused AtLeastOnce)
+
+-- | A client's PUBLISH carries no Subscription Identifier (v5
+-- [MQTT-3.3.4-6]). A message with one is refused with
+-- 'SubscriptionIdentifierNotAllowed': nothing is sent and the engine is
+-- unchanged.
+callerSubscriptionIdRefused :: Property
+callerSubscriptionIdRefused =
+  once $
+    let base = connected50 noConnAckProperties
+        request qos =
+          case publishTo 5 qos (TopicName "a") of
+            Command (CmdPublish r m) ->
+              Command (CmdPublish r m {messageProperties = noPublishProperties {P.propSubscriptionIdentifiers = [SubscriptionIdentifier 1]}})
+            other -> other
+        before = snd (runVersion MQTT50 base)
+        refused qos =
+          let (steps, engine) = runVersion MQTT50 (base ++ [request qos])
+           in last steps == [Complete (RequestId 5) (LocalFailure SubscriptionIdentifierNotAllowed)] && engine == before
      in property (refused AtMostOnce && refused AtLeastOnce)
 
 -- | The aliased PUBLISH is the packet on the wire, so it is the one checked
@@ -2627,7 +2619,7 @@ subAckMismatch50 codes =
     let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [subscribeTwo, subAck 1 codes])
      in counterexample (show outputs) $
           property
-            ( disconnectThenClose reasonProtocolError outputs
+            ( disconnectThenClose ReasonProtocolError outputs
                 && null [() | Complete _ (SubscribeResult _) <- outputs]
             )
 
@@ -2640,7 +2632,7 @@ subAckMismatch311 =
      in counterexample (show outputs) $
           property
             ( not (any isSend outputs)
-                && [code | Close (ClosedProtocolError code _) <- outputs] == [reasonProtocolError]
+                && [code | Close (ClosedProtocolError code _) <- outputs] == [ReasonProtocolError]
                 && null [() | Complete _ (SubscribeResult _) <- outputs]
             )
 
@@ -2657,7 +2649,7 @@ unsubAckMismatch50 :: Property
 unsubAckMismatch50 =
   once $
     let outputs = lastOutputs50 (connected50 noConnAckProperties ++ [unsubscribeTwo, unsubAck 1 (0x00 :| [])])
-     in counterexample (show outputs) (property (disconnectThenClose reasonProtocolError outputs))
+     in counterexample (show outputs) (property (disconnectThenClose ReasonProtocolError outputs))
 
 -- | A 3.1.1 UNSUBACK carries no reason codes (v3 §3.11.3), so the request
 -- completes with none, whatever the number of filters. The codec decodes it
@@ -2695,10 +2687,6 @@ expiring r qos interval =
 expiryOf :: Message PublishProperties -> Maybe Word32
 expiryOf = getMessageExpiryInterval . P.propMessageExpiryInterval . messageProperties
 
--- | A 'Tick' at this many milliseconds.
-tickMs :: Word -> Input
-tickMs ms = Tick (MonoTime (fromIntegral ms * 1000000))
-
 -- | The PUBLISHes sent, as (packet identifier, DUP, Message Expiry Interval).
 sentExpiries :: [Output] -> [(Maybe PacketId, Bool, Maybe Word32)]
 sentExpiries outputs =
@@ -2708,7 +2696,7 @@ sentExpiries outputs =
 
 -- | The packet identifiers of the in-flight messages holding quota.
 heldIds :: Engine -> [PacketId]
-heldIds engine = [flightPacketId f | f <- toList (engineInFlight engine), flightHoldsQuota f]
+heldIds engine = [flightPacketId f | f <- toList (engineInFlight engine), flightHold f == Holding]
 
 -- | The Message Expiry Intervals of the in-flight messages, as kept.
 keptExpiries :: Engine -> [Maybe Word32]
@@ -2719,25 +2707,17 @@ keptExpiries engine =
   ]
   where
     publishing :: Stage -> [Message PublishProperties]
-    publishing (AwaitingPuback message _) = [message]
-    publishing (AwaitingPubrec message _) = [message]
+    publishing (Published AwaitingAck message _) = [message]
+    publishing (Published AwaitingRec message _) = [message]
     publishing _ = []
 
 -- | A persistent 5.0 session opened at 0 ms, the given publishes sent on it,
 -- a transport failure, and the session resumed with Session Present 1 at the
 -- given time in milliseconds.
-resumedAfter :: [Input] -> Word -> [Input]
+resumedAfter :: [Input] -> Word64 -> [Timed]
 resumedAfter publishes ms =
-  [ connectClean50 0 False persistent
-  , connAckPresent50 False noConnAckProperties
-  , tickMs 0
-  ]
-    ++ publishes
-    ++ [ TransportFailed (userError "gone")
-       , tickMs ms
-       , connectClean50 9 False persistent
-       , connAckPresent50 True noConnAckProperties
-       ]
+  at 0 ([connectClean50 0 False persistent, connAckPresent50 False noConnAckProperties, Tick] ++ publishes ++ [TransportFailed (userError "gone")])
+    ++ at ms [Tick, connectClean50 9 False persistent, connAckPresent50 True noConnAckProperties]
 
 -- 5.0 Message Expiry ----------------------------------------------------------
 
@@ -2750,14 +2730,9 @@ expiryWaitingExpired :: Property
 expiryWaitingExpired =
   once $
     let inputs =
-          connected50 (receiveMax 1)
-            ++ [ tickMs 0
-               , expiring 5 AtLeastOnce Nothing
-               , expiring 6 AtLeastOnce (Just 2)
-               , tickMs 2500
-               , Received (PubAckPacket (ack 1))
-               ]
-        (steps, final) = runVersion MQTT50 inputs
+          at 0 (connected50 (receiveMax 1) ++ [Tick, expiring 5 AtLeastOnce Nothing, expiring 6 AtLeastOnce (Just 2)])
+            ++ at 2500 [Tick, Received (PubAckPacket (ack 1))]
+        (steps, final) = runTimed MQTT50 inputs
         outputs = last steps
      in counterexample (show (drop 2 steps)) $
           property
@@ -2775,14 +2750,9 @@ expiryWaitingAlive :: Property
 expiryWaitingAlive =
   once $
     let inputs =
-          connected50 (receiveMax 1)
-            ++ [ tickMs 0
-               , expiring 5 AtLeastOnce Nothing
-               , expiring 6 AtLeastOnce (Just 10)
-               , tickMs 2500
-               , Received (PubAckPacket (ack 1))
-               ]
-        (steps, final) = runVersion MQTT50 inputs
+          at 0 (connected50 (receiveMax 1) ++ [Tick, expiring 5 AtLeastOnce Nothing, expiring 6 AtLeastOnce (Just 10)])
+            ++ at 2500 [Tick, Received (PubAckPacket (ack 1))]
+        (steps, final) = runTimed MQTT50 inputs
         outputs = last steps
      in counterexample (show (drop 2 steps)) $
           property
@@ -2799,10 +2769,10 @@ expiryWaitingAlive =
 expiryResendExpired :: Property
 expiryResendExpired =
   once $
-    let inputs = resumedAfter [expiring 5 AtLeastOnce (Just 3)] 3000 ++ [publishN 7 AtLeastOnce 1]
-        (steps, _) = runVersion MQTT50 inputs
+    let inputs = resumedAfter [expiring 5 AtLeastOnce (Just 3)] 3000 ++ at 3000 [publishN 7 AtLeastOnce 1]
+        (steps, _) = runTimed MQTT50 inputs
         resumed = steps !! 7
-        afterResume = snd (runVersion MQTT50 (take 8 inputs))
+        afterResume = snd (runTimed MQTT50 (take 8 inputs))
      in counterexample (show (drop 3 steps)) $
           property
             ( Complete (RequestId 5) (LocalFailure MessageExpired) `elem` resumed
@@ -2821,12 +2791,9 @@ droppedFreedByPubAck =
   once $
     let inputs =
           resumedAfter [expiring 5 AtLeastOnce (Just 3)] 3000
-            ++ [ Received (PubCompPacket (ack 1))
-               , publishN 7 AtLeastOnce 1
-               , Received (PubAckPacket (ack 1))
-               ]
-        (steps, final) = runVersion MQTT50 inputs
-        afterPubComp = snd (runVersion MQTT50 (take 9 inputs))
+            ++ at 3000 [Received (PubCompPacket (ack 1)), publishN 7 AtLeastOnce 1, Received (PubAckPacket (ack 1))]
+        (steps, final) = runTimed MQTT50 inputs
+        afterPubComp = snd (runTimed MQTT50 (take 9 inputs))
      in counterexample (show (drop 3 steps)) $
           property
             ( inUse afterPubComp == [PacketId 1]
@@ -2844,7 +2811,7 @@ expiryQoS2Resend =
   once $
     let inputs =
           resumedAfter [expiring 5 ExactlyOnce (Just 3), expiring 6 AtLeastOnce (Just 10)] 5000
-        (steps, final) = runVersion MQTT50 inputs
+        (steps, final) = runTimed MQTT50 inputs
         resumed = last steps
      in counterexample (show (drop 3 steps)) $
           property
@@ -2862,7 +2829,7 @@ expiryFromRequest =
   once $
     let base = connected50 (receiveMax 1) ++ [expiring 5 AtLeastOnce Nothing, expiring 6 AtLeastOnce (Just 1)]
         noTick = lastOutputs50 (base ++ [Received (PubAckPacket (ack 1))])
-        (lateSteps, _) = runVersion MQTT50 (base ++ [tickMs 10000, Received (PubAckPacket (ack 1))])
+        (lateSteps, _) = runTimed MQTT50 (at 0 base ++ at 10000 [Tick, Received (PubAckPacket (ack 1))])
         expired = [r | Complete r (LocalFailure MessageExpired) <- lateSteps !! length base]
      in counterexample (show (noTick, drop (length base) lateSteps)) $
           property
@@ -2878,10 +2845,12 @@ expiryFromRequest =
 expiryBetweenTicks :: Property
 expiryBetweenTicks =
   once $
-    let (_, blocked) = runVersion MQTT50 (connected50 (receiveMax 1) ++ [tickMs 0, expiring 5 AtLeastOnce Nothing])
-        (requested, _) = stepAt testConfig (MonoTime 1500000000) (expiring 6 AtLeastOnce (Just 2)) blocked
-        (_, steps) = mapAccumL (flip (step testConfig)) requested [tickMs 3000, tickMs 3500]
-        expired = [[r | Complete r (LocalFailure MessageExpired) <- outputs] | outputs <- steps]
+    let inputs =
+          at 0 (connected50 (receiveMax 1) ++ [Tick, expiring 5 AtLeastOnce Nothing])
+            ++ at 1500 [expiring 6 AtLeastOnce (Just 2)]
+            ++ [tickAt 3000, tickAt 3500]
+        (steps, _) = runTimed MQTT50 inputs
+        expired = [[r | Complete r (LocalFailure MessageExpired) <- outputs] | outputs <- drop (length inputs - 2) steps]
      in expired === [[], [RequestId 6]]
 
 -- | A message with no Message Expiry Interval never expires and is sent
@@ -2891,14 +2860,9 @@ expiryAbsent :: Property
 expiryAbsent =
   once $
     let outputs =
-          lastOutputs50
-            ( connected50 (receiveMax 1)
-                ++ [ tickMs 0
-                   , expiring 5 AtLeastOnce Nothing
-                   , expiring 6 AtLeastOnce Nothing
-                   , tickMs 100000
-                   , Received (PubAckPacket (ack 1))
-                   ]
+          lastTimed50
+            ( at 0 (connected50 (receiveMax 1) ++ [Tick, expiring 5 AtLeastOnce Nothing, expiring 6 AtLeastOnce Nothing])
+                ++ at 100000 [Tick, Received (PubAckPacket (ack 1))]
             )
      in counterexample (show outputs) (sentExpiries outputs === [(pid 1, False, Nothing)])
 
@@ -2908,8 +2872,8 @@ expiryAbsent =
 expiryQoS0 :: Property
 expiryQoS0 =
   once $
-    let five = lastOutputs50 (connected50 noConnAckProperties ++ [tickMs 7000, expiring 5 AtMostOnce (Just 5)])
-        zero = lastOutputs50 (connected50 noConnAckProperties ++ [tickMs 7000, expiring 5 AtMostOnce (Just 0)])
+    let five = lastTimed50 (at 0 (connected50 noConnAckProperties) ++ at 7000 [Tick, expiring 5 AtMostOnce (Just 5)])
+        zero = lastTimed50 (at 0 (connected50 noConnAckProperties) ++ at 7000 [Tick, expiring 5 AtMostOnce (Just 0)])
      in counterexample (show (five, zero)) $
           property
             ( sentExpiries five == [(Nothing, False, Just 5)]
@@ -2970,18 +2934,12 @@ expiryTickBlocked :: Property
 expiryTickBlocked =
   once $
     let base =
-          connected50 (receiveMax 1)
-            ++ [ tickMs 0
-               , expiring 5 AtLeastOnce Nothing
-               , expiring 6 AtLeastOnce (Just 2)
-               , expiring 7 AtLeastOnce Nothing
-               , tickMs 1500
-               , tickMs 2500
-               ]
-        (steps, final) = runVersion MQTT50 base
+          at 0 (connected50 (receiveMax 1) ++ [Tick, expiring 5 AtLeastOnce Nothing, expiring 6 AtLeastOnce (Just 2), expiring 7 AtLeastOnce Nothing])
+            ++ [tickAt 1500, tickAt 2500]
+        (steps, final) = runTimed MQTT50 base
         early = steps !! 6
         expired = last steps
-        afterAck = lastOutputs50 (base ++ [Received (PubAckPacket (ack 1))])
+        afterAck = lastTimed50 (base ++ at 2500 [Received (PubAckPacket (ack 1))])
      in counterexample (show (drop 2 steps, afterAck)) $
           property
             ( null early
@@ -3033,7 +2991,7 @@ sentAuths outputs = [a | Send (AuthPacket a) <- outputs]
 silentProtocolError :: [Output] -> Bool
 silentProtocolError outputs =
   not (any isSend outputs)
-    && [c | Close (ClosedProtocolError c _) <- outputs] == [reasonProtocolError]
+    && [c | Close (ClosedProtocolError c _) <- outputs] == [ReasonProtocolError]
 
 -- 5.0 AUTH before CONNACK -----------------------------------------------------
 
@@ -3076,7 +3034,7 @@ authNoMethod =
      in counterexample (show (connecting, open)) $
           property
             ( silentProtocolError connecting
-                && disconnectThenClose reasonProtocolError open
+                && disconnectThenClose ReasonProtocolError open
             )
 
 -- | A server AUTH whose method differs from the CONNECT's, or is absent, is a
@@ -3109,8 +3067,8 @@ connAckNoMethod =
         refused = lastOutputs50 (connectingAuth ++ [connAck50 0x87 noConnAckProperties])
      in counterexample (show (missing, other, refused)) $
           property
-            ( disconnectThenClose reasonProtocolError missing
-                && disconnectThenClose reasonProtocolError other
+            ( disconnectThenClose ReasonProtocolError missing
+                && disconnectThenClose ReasonProtocolError other
                 && [() | Complete (RequestId 0) (ConnectResult _) <- missing] == [()]
                 && [() | Close (ClosedRefused _) <- refused] == [()]
             )
@@ -3124,7 +3082,7 @@ connAckUnexpectedMethod =
     let outputs = lastOutputs50 [connect50 0 noConnectProperties, connAck50 0x00 (connAckWithMethod "N")]
      in counterexample (show outputs) $
           property
-            ( disconnectThenClose reasonProtocolError outputs
+            ( disconnectThenClose ReasonProtocolError outputs
                 && [() | Complete (RequestId 0) (ConnectResult _) <- outputs] == [()]
             )
 
@@ -3316,7 +3274,7 @@ reauthBadAuth =
     let running = connectedAuth ++ [reauth 7 (authOf 0x19 Nothing "a")]
         bad extra =
           let outputs = lastOutputs50 (running ++ extra)
-           in disconnectThenClose reasonProtocolError outputs
+           in disconnectThenClose ReasonProtocolError outputs
                 && Complete (RequestId 7) (LocalFailure NotConnected) `elem` outputs
      in property
           ( bad [serverAuth 0x19 (Just "M") "x"]
@@ -3334,8 +3292,8 @@ authNoExchange =
         done = lastOutputs50 (connectedAuth ++ [serverAuth 0x00 (Just "M") "x"])
      in counterexample (show (outputs, done)) $
           property
-            ( disconnectThenClose reasonProtocolError outputs
-                && disconnectThenClose reasonProtocolError done
+            ( disconnectThenClose ReasonProtocolError outputs
+                && disconnectThenClose ReasonProtocolError done
             )
 
 -- | A server DISCONNECT during the exchange closes as usual, with no
@@ -3409,7 +3367,7 @@ connAckReserved =
         outputs = last steps
      in counterexample (show outputs) $
           property
-            ( disconnectThenClose reasonProtocolError outputs
+            ( disconnectThenClose ReasonProtocolError outputs
                 && engineConnState engine == Idle
                 && length [() | Complete (RequestId 0) (ConnectResult _) <- outputs] == 1
             )
@@ -3430,7 +3388,7 @@ connAckRefusal =
 -- configuration.
 lastOutputsWith :: Config -> [Input] -> [Output]
 lastOutputsWith config inputs =
-  case snd (mapAccumL (flip (step config)) defaultEngine {engineVersion = MQTT50} inputs) of
+  case snd (mapAccumL (flip (step config (MonoTime 0))) defaultEngine {engineVersion = MQTT50} inputs) of
     [] -> []
     steps -> last steps
 
@@ -3465,7 +3423,7 @@ payloadFormatChecked =
         good = lastOutputsWith config (connected50 noConnAckProperties ++ [utf8Publish "caf\195\169"])
      in counterexample (show (bad, good)) $
           property
-            ( disconnectThenClose reasonPayloadFormatInvalid bad
+            ( disconnectThenClose ReasonPayloadFormatInvalid bad
                 && null (delivered bad)
                 && length (delivered good) == 1
             )
@@ -3487,13 +3445,13 @@ payloadFormatUnchecked =
 pingRepeatsUntilTimeout :: Property
 pingRepeatsUntilTimeout =
   once $
-    let inputs = [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties] ++ ticksTo 6000
-        (steps, _) = runVersion MQTT50 inputs
+    let inputs = at 0 [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties] ++ ticksTo 6000
+        (steps, _) = runTimed MQTT50 inputs
         pings = pingTimes inputs steps
-        closes = [t | (Tick (MonoTime t), outputs) <- zip inputs steps, Close ClosedPingTimeout <- outputs]
+        closes = pingTimeouts inputs steps
         second = 1000000000
-        timeout = configPingTimeout testConfig
-        lead = configPingLead testConfig
+        timeout = tdMag (configPingTimeout testConfig)
+        lead = tdMag (configPingLead testConfig)
         gaps = zipWith (-) (drop 1 pings) pings
      in counterexample (show (pings, closes)) $
           case (pings, closes) of
@@ -3510,12 +3468,13 @@ pingRepeatsUntilTimeout =
 
 -- | The ticks of 'ticksTo', each second one followed by these inputs: one
 -- group every 500 ms.
-ticksWith :: Word64 -> [Input] -> [Input]
-ticksWith end extra = concat (zipWith (\n tick -> if even n then tick : extra else [tick]) [0 :: Int ..] (ticksTo end))
+ticksWith :: Word64 -> [Input] -> [Timed]
+ticksWith end extra =
+  concat (zipWith (\n tick -> if even n then tick : map (Timed (timedAt tick)) extra else [tick]) [0 :: Int ..] (ticksTo end))
 
 -- | The times of the 'Tick' steps that close with a ping timeout.
-pingTimeouts :: [Input] -> [[Output]] -> [Word64]
-pingTimeouts inputs steps = [t | (Tick (MonoTime t), outputs) <- zip inputs steps, Close ClosedPingTimeout <- outputs]
+pingTimeouts :: [Timed] -> [[Output]] -> [Word64]
+pingTimeouts inputs steps = [t | (Timed (MonoTime t) Tick, outputs) <- zip inputs steps, Close ClosedPingTimeout <- outputs]
 
 -- | Keep Alive 1, a QoS 0 publish every 500 ms and a server that sends
 -- nothing after CONNACK. The publishes keep the time since the last packet
@@ -3526,13 +3485,13 @@ pingSilentServer :: Property
 pingSilentServer =
   once $
     let inputs =
-          [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties]
+          at 0 [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties]
             ++ ticksWith 6000 [publishN 5 AtMostOnce 1]
-        (steps, _) = runVersion MQTT50 inputs
+        (steps, _) = runTimed MQTT50 inputs
         pings = pingTimes inputs steps
         closes = pingTimeouts inputs steps
-        timeout = configPingTimeout testConfig
-        lead = configPingLead testConfig
+        timeout = tdMag (configPingTimeout testConfig)
+        lead = tdMag (configPingLead testConfig)
      in counterexample (show (pings, closes)) $
           case (pings, closes) of
             ([ping], [closed]) ->
@@ -3562,9 +3521,9 @@ noPingBothWays =
                   }
             )
         inputs =
-          [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties]
+          at 0 [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties]
             ++ ticksWith 6000 [publishN 5 AtMostOnce 1, inbound]
-        (steps, final) = runVersion MQTT50 inputs
+        (steps, final) = runTimed MQTT50 inputs
      in counterexample (show (pingTimes inputs steps)) $
           property (null (pingTimes inputs steps) && engineConnState final == Connected)
 
@@ -3575,14 +3534,14 @@ noPingBothWays =
 pausedNoPingTimeout :: Property
 pausedNoPingTimeout =
   once $
-    let paused = [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties, tickMs 0, ReadPaused] ++ drop 1 (ticksTo 8000)
-        later = [Tick (MonoTime (t * 1000000)) | t <- [8100, 8350 .. 12000]]
-        inputs = paused ++ [ReadResumed] ++ later
-        (pausedSteps, stillPaused) = runVersion MQTT50 paused
-        (steps, _) = runVersion MQTT50 inputs
+    let paused = at 0 [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties, Tick, ReadPaused] ++ drop 1 (ticksTo 8000)
+        later = [tickAt t | t <- [8100, 8350 .. 12000]]
+        inputs = paused ++ at 7850 [ReadResumed] ++ later
+        (pausedSteps, stillPaused) = runTimed MQTT50 paused
+        (steps, _) = runTimed MQTT50 inputs
         resumedAt = 7850000000
-        timeout = configPingTimeout testConfig
-        lead = configPingLead testConfig
+        timeout = tdMag (configPingTimeout testConfig)
+        lead = tdMag (configPingLead testConfig)
      in counterexample (show (pingTimes inputs steps, pingTimeouts inputs steps)) $
           case pingTimeouts inputs steps of
             [closed] ->
@@ -3601,15 +3560,15 @@ resumedPingResp :: Property
 resumedPingResp =
   once $
     let inputs =
-          [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties, tickMs 0, ReadPaused]
+          at 0 [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties, Tick, ReadPaused]
             ++ drop 1 (ticksTo 8000)
-            ++ [ReadResumed, Received PingRespPacket]
-            ++ [Tick (MonoTime (t * 1000000)) | t <- [8100, 8350 .. 13000]]
-        (steps, _) = runVersion MQTT50 inputs
+            ++ at 7850 [ReadResumed, Received PingRespPacket]
+            ++ [tickAt t | t <- [8100, 8350 .. 13000]]
+        (steps, _) = runTimed MQTT50 inputs
         resumedAt = 7850000000
      in counterexample (show (pingTimes inputs steps, pingTimeouts inputs steps)) $
           case pingTimeouts inputs steps of
-            [closed] -> property (closed - resumedAt >= configPingTimeout testConfig + configPingLead testConfig)
+            [closed] -> property (closed - resumedAt >= tdMag (configPingTimeout testConfig) + tdMag (configPingLead testConfig))
             _ -> property False
 
 -- | A DISCONNECT request is checked against the server's Maximum Packet Size
@@ -3751,7 +3710,7 @@ sessionKeptWhileOpen =
      in counterexample (show (drop 2 steps, dropped)) $
           property
             ( null dropped
-                && [flightPacketId f | f <- toList (engineInFlight final), AwaitingPuback {} <- [flightStage f]] == [PacketId 1]
+                && [flightPacketId f | f <- toList (engineInFlight final), Published AwaitingAck _ _ <- [flightStage f]] == [PacketId 1]
                 && sessionExists (engineSession final)
                 && engineConnState final == Connected
                 && Complete (RequestId 5) (PublishAcknowledged (ReasonCode 0)) `elem` last ackSteps

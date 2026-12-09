@@ -3,7 +3,7 @@ module Network.MQTT.Client.ConnectOptions
     SessionPolicy (..),
     AuthHandler,
     Transport (..),
-    ConnectOptions (..)
+    ConnectOptions (..),
   )
 where
 
@@ -16,7 +16,7 @@ import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (ConnectProperties, WillProperties)
-import Network.MQTT.Property (KeepAlive, ReceiveMaximum)
+import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum)
 import Network.MQTT.Session (SessionStore (..))
 
 data SessionPolicy

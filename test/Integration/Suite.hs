@@ -55,19 +55,13 @@ import Integration.Broker
   )
 import Network.MQTT
 import Network.MQTT.Codec (decodePacket)
-import Network.MQTT.Codec.Property
-  ( connectFromEntries,
-    publishFromEntries,
-    subscribeFromEntries,
-    unsubscribeFromEntries,
-    willFromEntries
-  )
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.ConnAck qualified as CA
 import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe qualified as S
+import Network.MQTT.Packet.Unsubscribe (defaultUnsubscribeProperties)
 
 -- CheckFailed -----------------------------------------------------------------
 
@@ -168,24 +162,6 @@ features50 =
 
 -- Helpers ---------------------------------------------------------------------
 
-fromEntries :: Show e => Either e a -> a
-fromEntries = either (error . show) id
-
-noConnect :: ConnectProperties
-noConnect = fromEntries (connectFromEntries [])
-
-noWill :: WillProperties
-noWill = fromEntries (willFromEntries [])
-
-noPublish :: PublishProperties
-noPublish = fromEntries (publishFromEntries [])
-
-noSubscribe :: SubscribeProperties
-noSubscribe = fromEntries (subscribeFromEntries [])
-
-noUnsubscribe :: UnsubscribeProperties
-noUnsubscribe = fromEntries (unsubscribeFromEntries [])
-
 -- | Options for a test client; tests override fields as needed.
 baseOptions :: ProtocolVersion -> Text -> Transport -> ConnectOptions
 baseOptions version clientId transport =
@@ -197,7 +173,7 @@ baseOptions version clientId transport =
     , optionsWill = Nothing
     , optionsUserName = Nothing
     , optionsPassword = Nothing
-    , optionsProperties = noConnect
+    , optionsProperties = C.defaultConnectProperties
     , optionsDeliveryCapacity = ReceiveMaximum 64
     , optionsPingTimeout = Just 5
     , optionsConnectTimeout = Just 5
@@ -255,7 +231,7 @@ message topic payload qos =
     , messagePayload = Payload payload
     , messageQoS = qos
     , messageRetain = False
-    , messageProperties = noPublish
+    , messageProperties = P.defaultPublishProperties
     }
 
 -- | A plain filter at the given maximum QoS.
@@ -276,13 +252,13 @@ subscription topicFilter qos =
 granted :: QoS -> ReasonCode
 granted qos =
   case qos of
-    AtMostOnce -> reasonGrantedQoS0
-    AtLeastOnce -> reasonGrantedQoS1
-    ExactlyOnce -> reasonGrantedQoS2
+    AtMostOnce -> ReasonGrantedQoS0
+    AtLeastOnce -> ReasonGrantedQoS1
+    ExactlyOnce -> ReasonGrantedQoS2
 
 -- | Subscribe and check that every filter is granted the QoS asked for.
 subscribeAll :: Client -> NonEmpty Subscription -> IO ()
-subscribeAll client = subscribeWith client noSubscribe
+subscribeAll client = subscribeWith client S.defaultSubscribeProperties
 
 -- | 'subscribeAll' with SUBSCRIBE properties.
 subscribeWith :: Client -> SubscribeProperties -> NonEmpty Subscription -> IO ()
@@ -301,7 +277,7 @@ publishOk client msg = do
   outcome <- within "publish" (publish client msg)
   case messageQoS msg of
     AtMostOnce -> expectEq "QoS 0 publish" (Right Sent) outcome
-    _ -> expectEq "acknowledged publish" (Right (Acknowledged reasonSuccess)) outcome
+    _ -> expectEq "acknowledged publish" (Right (Acknowledged ReasonSuccess)) outcome
 
 -- | Check a received message's topic and payload.
 expectMessage :: Text -> ByteString -> Message PublishProperties -> IO ()
@@ -324,8 +300,8 @@ publishUnmatched version client msg = do
   where
     expected = case (messageQoS msg, version) of
       (AtMostOnce, _) -> Right Sent
-      (_, MQTT311) -> Right (Acknowledged reasonSuccess)
-      (_, MQTT50) -> Right (Acknowledged reasonNoMatchingSubscribers)
+      (_, MQTT311) -> Right (Acknowledged ReasonSuccess)
+      (_, MQTT50) -> Right (Acknowledged ReasonNoMatchingSubscribers)
 
 -- | Run an action with a connected client and the CONNACK 'connect' returned,
 -- and disconnect afterwards.
@@ -425,10 +401,10 @@ unsubscribeStops :: ProtocolVersion -> IO ()
 unsubscribeStops version =
   withClient (baseOptions version (scoped version "unsub")) \client -> do
     subscribeAll client (subscription gone AtLeastOnce :| [subscription kept AtLeastOnce])
-    outcome <- within "unsubscribe" (unsubscribe client (PlainFilter (TopicFilter gone) :| []) noUnsubscribe)
+    outcome <- within "unsubscribe" (unsubscribe client (PlainFilter (TopicFilter gone) :| []) defaultUnsubscribeProperties)
     case (version, outcome) of
       (MQTT311, Right []) -> pure ()
-      (MQTT50, Right [code]) -> expectEq "UNSUBACK" reasonSuccess code
+      (MQTT50, Right [code]) -> expectEq "UNSUBACK" ReasonSuccess code
       _ -> failWith ("UNSUBACK: unexpected outcome " ++ show outcome)
     publishUnmatched version client (message gone "no" AtLeastOnce)
     publishOk client (message kept "yes" AtLeastOnce)
@@ -453,7 +429,7 @@ willOnAbruptClose version =
     within "disconnect after abrupt close" (disconnect dying)
   where
     topic = scoped version "will/t"
-    will = (message topic "gone" AtLeastOnce) {messageProperties = noWill}
+    will = (message topic "gone" AtLeastOnce) {messageProperties = C.defaultWillProperties}
 
 -- | Connect with 'PersistentSession', subscribe, disconnect, and 'reconnect'
 -- the same client in the same process, which keeps its session state. The
@@ -499,7 +475,7 @@ freshConnectRefusesSession version =
       transport <- openTransport
       result <- within "connect" (connect (persistentOptions transport))
       case result of
-        Left (ConnectClosed (ClosedProtocolError code _)) -> expectEq "Protocol Error reason" reasonProtocolError code
+        Left (ConnectClosed (ClosedProtocolError code _)) -> expectEq "Protocol Error reason" ReasonProtocolError code
         Left err -> failWith ("unexpected connect error: " ++ show err)
         Right (client, _) -> do
           within "disconnect" (disconnect client)
@@ -535,7 +511,7 @@ refusedConnection version = do
       within "connect" $
         connect
           (baseOptions version (scoped version "refused") transport)
-            { optionsProperties = noConnect {C.propAuthenticationMethod = "mqtt-haskell-unsupported"}
+            { optionsProperties = C.defaultConnectProperties {C.propAuthenticationMethod = "mqtt-haskell-unsupported"}
             }
   case result of
     Left (ConnectClosed (ClosedRefused connAck)) -> expectEq "connect refusal" expected (connAckResult connAck)
@@ -546,7 +522,7 @@ refusedConnection version = do
   where
     expected = case version of
       MQTT311 -> ConnAckV311 ReturnIdentifierRejected
-      MQTT50 -> ConnAckV50 reasonBadAuthenticationMethod
+      MQTT50 -> ConnAckV50 ReasonBadAuthenticationMethod
 
 -- | Wrap a transport so that a CONNECT written in one chunk goes out with its
 -- CleanSession (5.0: Clean Start) bit cleared. The Connect Flags byte is at
@@ -633,7 +609,7 @@ assignedIdentifierPersistent version = do
     Left err -> failWith ("connect: " ++ show err)
     Right (client, connAck) -> do
       within "disconnect" (disconnect client)
-      expectEq "CONNACK result" (ConnAckV50 reasonSuccess) (connAckResult connAck)
+      expectEq "CONNACK result" (ConnAckV50 ReasonSuccess) (connAckResult connAck)
       expectEq "Session Present" False (connAckSessionPresent connAck)
       expectAssigned connAck
 
@@ -644,7 +620,7 @@ connAckProperties50 :: ProtocolVersion -> IO ()
 connAckProperties50 version =
   withConnected (baseOptions version (scoped version "connack")) \(_, connAck) -> do
     let properties = connAckProperties connAck
-    expectEq "CONNACK result" (ConnAckV50 reasonSuccess) (connAckResult connAck)
+    expectEq "CONNACK result" (ConnAckV50 ReasonSuccess) (connAckResult connAck)
     expectEq "Receive Maximum" (ReceiveMaximum (fromIntegral brokerInflight)) (CA.propReceiveMaximum properties)
     expectEq "Topic Alias Maximum" (fromIntegral brokerTopicAliasMaximum) (CA.propTopicAliasMaximum properties)
 
@@ -701,7 +677,7 @@ willDelay version =
   where
     dyingId = scoped version "willdelay-pub"
     topic = scoped version "willdelay/t"
-    will = (message topic "gone" AtLeastOnce) {messageProperties = noWill {C.propWillDelayInterval = 3}}
+    will = (message topic "gone" AtLeastOnce) {messageProperties = C.defaultWillProperties {C.propWillDelayInterval = 3}}
 
 -- | Two members of @$share/g/...@ and six QoS 1 messages: each message is
 -- delivered to exactly one member, so the two together receive each one once
@@ -748,7 +724,7 @@ noLocal version =
 -- subscriber matched (v5 §3.4.2.1).
 acknowledged :: Either LocalError PublishResult -> Bool
 acknowledged outcome =
-  outcome `elem` [Right (Acknowledged reasonSuccess), Right (Acknowledged reasonNoMatchingSubscribers)]
+  outcome `elem` [Right (Acknowledged ReasonSuccess), Right (Acknowledged ReasonNoMatchingSubscribers)]
 
 -- | Retain As Published (v5 §3.8.3.1, [MQTT-3.3.1-12], [MQTT-3.3.1-13]): a
 -- retained PUBLISH forwarded live keeps RETAIN 1 for a subscription with the
@@ -807,7 +783,7 @@ retainHandling version =
 subscriptionIdentifier :: ProtocolVersion -> IO ()
 subscriptionIdentifier version =
   withClient (baseOptions version (scoped version "subid")) \client -> do
-    subscribeWith client noSubscribe {S.propSubscriptionIdentifier = tag} (subscription tagged AtLeastOnce :| [])
+    subscribeWith client S.defaultSubscribeProperties {S.propSubscriptionIdentifier = tag} (subscription tagged AtLeastOnce :| [])
     subscribeAll client (subscription plain AtLeastOnce :| [])
     publishOk client (message tagged "tagged" AtLeastOnce)
     first <- receiveNext client
@@ -850,7 +826,7 @@ retainedExpiry version =
     marker = prefix <> "/marker"
     expiring topic seconds =
       (retained topic (ByteString.pack (map (fromIntegral . fromEnum) (show seconds))) AtLeastOnce)
-        { messageProperties = noPublish {P.propMessageExpiryInterval = MessageExpiryInterval (Just seconds)}
+        { messageProperties = P.defaultPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval (Just seconds)}
         }
 
 -- | The broker's Topic Alias Maximum lets the publisher alias its topic: the
@@ -875,7 +851,7 @@ topicAliasRoundTrip version =
     topic = scoped version "alias/a-long-topic-name-worth-aliasing"
     subscriberOptions transport =
       (baseOptions version (scoped version "alias-sub") transport)
-        { optionsProperties = noConnect {C.propTopicAliasMaximum = 4}
+        { optionsProperties = C.defaultConnectProperties {C.propTopicAliasMaximum = 4}
         }
     aliasForm p = (messageTopic (publishMessage p), P.propTopicAlias (messageProperties (publishMessage p)))
 
@@ -898,7 +874,7 @@ propertiesRoundTrip version =
     topic = scoped version "props/t"
     users = [("k", "1"), ("other", "x"), ("k", "2")]
     sentProperties =
-      noPublish
+      P.defaultPublishProperties
         { P.propPayloadFormatIndicator = True
         , P.propContentType = Just "application/json"
         , P.propResponseTopic = Just (scoped version "props/reply")

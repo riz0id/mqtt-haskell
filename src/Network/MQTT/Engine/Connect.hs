@@ -8,7 +8,7 @@ module Network.MQTT.Engine.Connect
 where
 
 import Control.Monad (forM_)
-import Control.Monad.Trans.RWS.Strict (get, put)
+import Control.Monad.Trans.RWS.Strict (get, gets, put)
 import Data.Foldable (toList)
 import Data.Maybe (isJust)
 import Data.Text (Text)
@@ -27,7 +27,7 @@ import Network.MQTT.Packet.Connect (Connect (..), ConnectProperties (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as CA
 import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..), packetSizeToWord32)
-import Network.MQTT.ReasonCode (getReasonCode)
+import Network.MQTT.ReasonCode (ReasonCode (..), reasonIsFailure)
 import Data.Default (Default(..))
 
 startConnect :: RequestId -> Connect -> Transition ()
@@ -39,44 +39,47 @@ startConnect requestId connect = do
 -- | The engine once a CONNECT is sent, before the CONNACK.
 connectingState :: RequestId -> Connect -> Engine -> Engine
 connectingState requestId connect engine =
-  (setFlights (fmap (\flight -> flight {flightHoldsQuota = False}) (engineInFlight session)) session)
-    { engineConnState = Connecting
-    , engineConnectRequest = Just requestId
-    , engineNegotiated =
-        def
-          { negotiatedKeepAlive = getKeepAlive (connectKeepAlive connect)
-          , negotiatedReceiveMaxPacket = packetSizeToWord32 (propMaximumPacketSize properties)
-          , negotiatedReceiveAliasMax = propTopicAliasMaximum properties
-          , negotiatedReceiveQuota = getReceiveMaximum (propReceiveMaximum properties)
-          , negotiatedAuthMethod = textToMaybe (propAuthenticationMethod properties)
-          , negotiatedProblemInfoOff = not (propRequestProblemInformation properties)
-          , negotiatedConnectExpiry = getSessionExpiryInterval (propSessionExpiryInterval properties)
-          }
-    , engineInboundUnacked = mempty
-    , engineAliasSend = mempty
-    , engineAliasReceive = mempty
-    , engineAckQueue = mempty
-    , engineLastSent = Just (engineClock engine)
-    , engineLastReceived = Just (engineClock engine)
-    , enginePingSent = Nothing
-    , engineReadPaused = False
-    , engineSession =
-        (engineSession session)
-          { sessionCleanStart = connectCleanStart connect
-          , sessionClientId =
-              if nullClientId (connectClientId connect)
-                then Nothing
-                else Just (connectClientId connect)
-          , sessionExpiry = sessionExpiryOf connect
-          , sessionAccepted = False
-          }
-    , engineAuthExchange = exchange
-    }
+  startTimers
+    (setFlights (fmap released (engineInFlight session)) session)
+      { engineConnState = Connecting
+      , engineConnectRequest = Just requestId
+      , engineNegotiated =
+          def
+            { negotiatedKeepAlive = getKeepAlive (connectKeepAlive connect)
+            , negotiatedReceiveMaxPacket = packetSizeToWord32 (propMaximumPacketSize properties)
+            , negotiatedReceiveAliasMax = propTopicAliasMaximum properties
+            , negotiatedReceiveQuota = getReceiveMaximum (propReceiveMaximum properties)
+            , negotiatedAuthMethod = textToMaybe (propAuthenticationMethod properties)
+            , negotiatedProblemInfoOff = not (propRequestProblemInformation properties)
+            , negotiatedConnectExpiry = getSessionExpiryInterval (propSessionExpiryInterval properties)
+            }
+      , engineInboundUnacked = mempty
+      , engineAliasSend = mempty
+      , engineAliasReceive = mempty
+      , engineAckQueue = mempty
+      , engineSession =
+          (engineSession session)
+            { sessionCleanStart = connectCleanStart connect
+            , sessionClientId =
+                if nullClientId (connectClientId connect)
+                  then Nothing
+                  else Just (connectClientId connect)
+            , sessionExpiry = sessionExpiryOf connect
+            , sessionAccepted = False
+            }
+      , engineAuthExchange = exchange
+      }
   where
     properties = connectProperties connect
     session
       | connectCleanStart connect = discardSession engine
       | otherwise = engine
+
+    -- No flight holds quota on a new connection.
+    released :: InFlight -> InFlight
+    released flight
+      | flightHold flight == Holding = flight {flightHold = NotHolding}
+      | otherwise = flight
     exchange
       | engineVersion engine == MQTT50
       , isJust (textToMaybe (propAuthenticationMethod properties)) =
@@ -91,6 +94,8 @@ sessionExpiryOf connect
 
 receiveConnAck :: ConnAck -> Transition ()
 receiveConnAck connAck = do
+  request <- gets engineConnectRequest
+  update (\e -> e {engineConnectRequest = Nothing})
   engine <- get
 
   let result :: ConnAckResult
@@ -102,8 +107,7 @@ receiveConnAck connAck = do
   let serverMethod :: Maybe Text
       serverMethod = textToMaybe (CA.propAuthenticationMethod properties)
 
-  forM_ (engineConnectRequest engine) (\requestId -> complete requestId (ConnectResult connAck))
-  put (engine {engineConnectRequest = Nothing})
+  forM_ request (\requestId -> complete requestId (ConnectResult connAck))
   if
     | not (accepted result), not (invalidConnAckCode result) ->
         closeWith (ClosedRefused connAck)
@@ -132,7 +136,7 @@ receiveConnAck connAck = do
 -- server states.
 connectedState :: ConnAck -> Engine -> Engine
 connectedState connAck engine =
-  answering
+  engine
     { engineConnState = Connected
     , engineSession =
         session
@@ -151,7 +155,6 @@ connectedState connAck engine =
     }
   where
     properties = connAckProperties connAck
-    answering = engine {engineConnectRequest = Nothing}
     session = engineSession engine
 
     serverKeepAlive negotiated =
@@ -182,8 +185,8 @@ connAckPropertyError properties
 accepted :: ConnAckResult -> Bool
 accepted (ConnAckV311 ReturnAccepted) = True
 accepted (ConnAckV311 _) = False
-accepted (ConnAckV50 code) = getReasonCode code == 0x00
+accepted (ConnAckV50 code) = code == ReasonSuccess
 
 invalidConnAckCode :: ConnAckResult -> Bool
-invalidConnAckCode (ConnAckV50 code) = getReasonCode code > 0x00 && getReasonCode code < 0x80
+invalidConnAckCode (ConnAckV50 code) = code /= ReasonSuccess && not (reasonIsFailure code)
 invalidConnAckCode (ConnAckV311 _) = False

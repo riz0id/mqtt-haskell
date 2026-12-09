@@ -5,6 +5,7 @@ module Network.MQTT.Client.Transport
   )
 where
 
+import Control.Concurrent.Async (async, wait)
 import Control.Exception (bracketOnError)
 import Control.Exception.Safe (tryAny)
 import Control.Monad (void)
@@ -20,9 +21,15 @@ import Network.MQTT.Client.ConnectOptions (Transport (..))
 tcpTransport :: HostName -> ServiceName -> IO (Either IOError Transport)
 tcpTransport host service =
   tryIOError do
-    addresses <- Socket.getAddrInfo (Just hints) (Just host) (Just service)
+    addresses <- wait =<< async resolve
     openFirst addresses
   where
+    -- The lookup is a foreign call, which an exception does not interrupt. It
+    -- runs in a thread of its own, so that a caller's timeout ends the wait
+    -- for it and leaves the lookup to finish by itself.
+    resolve :: IO [Socket.AddrInfo]
+    resolve = Socket.getAddrInfo (Just hints) (Just host) (Just service)
+
     hints :: Socket.AddrInfo
     hints = Socket.defaultHints {Socket.addrSocketType = Socket.Stream}
 

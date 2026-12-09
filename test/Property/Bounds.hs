@@ -3,14 +3,25 @@ module Property.Bounds
   )
 where
 
+import Data.Default (def)
 import Data.Text qualified as Text
 import Data.Word (Word32)
-import Hedgehog ((===))
-import Hedgehog qualified
+import Test.QuickCheck (Property, conjoin, once, (===))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.Hedgehog (testProperty)
+import Test.Tasty.QuickCheck (testProperty)
 
-import Network.MQTT.Core (ClientId (..), PacketId, emptyClientId, mkClientId)
+import Network.MQTT.Codec.Property
+  ( ackFromEntries,
+    authFromEntries,
+    connAckFromEntries,
+    connectFromEntries,
+    disconnectFromEntries,
+    publishFromEntries,
+    subscribeFromEntries,
+    unsubscribeFromEntries,
+    willFromEntries,
+  )
+import Network.MQTT.Core (ClientId (..), ClientIdError (..), PacketId, emptyClientId, mkClientId)
 import Network.MQTT.Packet.ConnAck (ConnectReturnCode (..))
 import Network.MQTT.Property
   ( MessageExpiryInterval (..),
@@ -33,45 +44,68 @@ tests =
       testProperty "[x ..] ends at maxBound: ConnectReturnCode" (endsAtMaxBound (maxBound :: ConnectReturnCode)),
       testProperty "ConnectReturnCode: each byte is one value, toEnum . fromEnum is the identity, and the order is the byte's" returnCodeEnum,
       testProperty "integralToMessageExpiryInterval refuses a value out of range" expiryRange,
-      testProperty "mkClientId refuses U+0000 and more than 65,535 bytes" clientIdLimits
+      testProperty "mkClientId refuses U+0000 and more than 65,535 bytes" clientIdLimits,
+      testProperty "the default of each properties record is the record with every property absent" defaultsAreAbsent
     ]
 
-endsAtMaxBound :: (Enum a, Eq a, Show a) => a -> Hedgehog.Property
+endsAtMaxBound :: (Enum a, Eq a, Show a) => a -> Property
 endsAtMaxBound greatest =
-  once do
-    [pred greatest ..] === [pred greatest, greatest]
-    [pred greatest, greatest ..] === [pred greatest, greatest]
-    [greatest ..] === [greatest]
+  once $
+    conjoin
+      [ [pred greatest ..] === [pred greatest, greatest]
+      , [pred greatest, greatest ..] === [pred greatest, greatest]
+      , [greatest ..] === [greatest]
+      ]
 
-expiryRange :: Hedgehog.Property
+expiryRange :: Property
 expiryRange =
-  once do
-    integralToMessageExpiryInterval (-1 :: Integer) === (Nothing :: Maybe MessageExpiryInterval)
-    integralToMessageExpiryInterval (2 ^ (32 :: Int) :: Integer) === (Nothing :: Maybe MessageExpiryInterval)
-    integralToMessageExpiryInterval (maxBound :: Word32)
-      === Just MessageExpiryInterval { getMessageExpiryInterval = Just maxBound }
+  once $
+    conjoin
+      [ integralToMessageExpiryInterval (-1 :: Integer) === (Nothing :: Maybe MessageExpiryInterval)
+      , integralToMessageExpiryInterval (2 ^ (32 :: Int) :: Integer) === (Nothing :: Maybe MessageExpiryInterval)
+      , integralToMessageExpiryInterval (maxBound :: Word32)
+          === Just MessageExpiryInterval { getMessageExpiryInterval = Just maxBound }
+      ]
 
-returnCodeEnum :: Hedgehog.Property
+returnCodeEnum :: Property
 returnCodeEnum =
-  once do
-    codes === [minBound .. maxBound]
-    map fromEnum codes === [0 .. 255]
-    map (toEnum . fromEnum) codes === codes
-    [compare a b | a <- codes, b <- codes] === [compare (fromEnum a) (fromEnum b) | a <- codes, b <- codes]
+  once $
+    conjoin
+      [ codes === [minBound .. maxBound]
+      , map fromEnum codes === [0 .. 255]
+      , map (toEnum . fromEnum) codes === codes
+      , [compare a b | a <- codes, b <- codes] === [compare (fromEnum a) (fromEnum b) | a <- codes, b <- codes]
+      ]
   where
     codes :: [ConnectReturnCode]
     codes = map ConnectReturnCode [minBound .. maxBound]
 
-clientIdLimits :: Hedgehog.Property
+clientIdLimits :: Property
 clientIdLimits =
-  once do
-    mkClientId (Text.pack "a\0b") === (Nothing :: Maybe ClientId)
-    mkClientId (Text.replicate 65536 letter) === (Nothing :: Maybe ClientId)
-    mkClientId (Text.replicate 65535 letter) === Just (ClientId (Text.replicate 65535 letter))
-    mkClientId Text.empty === Just emptyClientId
+  once $
+    conjoin
+      [ mkClientId (Text.pack "a\0b") === Left ClientIdContainsNull
+      , mkClientId (Text.replicate 65536 letter) === Left (ClientIdTooLong 65536)
+      , mkClientId (Text.replicate 65535 letter) === Right (ClientId (Text.replicate 65535 letter))
+      , mkClientId Text.empty === Right emptyClientId
+      ]
   where
     letter :: Text.Text
     letter = Text.pack "a"
 
-once :: Hedgehog.PropertyT IO () -> Hedgehog.Property
-once = Hedgehog.withTests 1 . Hedgehog.property
+-- | What the codec decodes from an empty property list is each record's
+-- default.
+defaultsAreAbsent :: Property
+defaultsAreAbsent =
+  once $
+    conjoin
+      [ connectFromEntries [] === Right def
+      , willFromEntries [] === Right def
+      , connAckFromEntries [] === Right def
+      , publishFromEntries [] === Right def
+      , ackFromEntries [] === Right def
+      , subscribeFromEntries [] === Right def
+      , unsubscribeFromEntries [] === Right def
+      , disconnectFromEntries [] === Right def
+      , authFromEntries [] === Right def
+      ]

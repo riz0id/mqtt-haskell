@@ -42,10 +42,16 @@ First release, 0.1.0.0.
 This is the first release, so these describe the API rather than changes:
 
 - `connect` returns `(Client, ConnAck)`.
-- `ConnectRefused` carries the refusing `ConnAck`.
-- `ConnectError` has the constructors `ConnectAuthFailed`, `ConnectDisconnected`
-  and `ConnectProtocolError`. `ConnectDisconnected` carries the server's
-  DISCONNECT that closed a connection during `connect`.
+- `ConnectError` is `ConnectClosed`, `ConnectLocalFailure` or `ConnectTimeout`.
+  `ConnectClosed` carries the `CloseReason` of a connection that closed before
+  it was accepted: `ClosedRefused` with the refusing `ConnAck`, `ClosedByServer`
+  with the server's DISCONNECT, `ClosedProtocolError`, `ClosedAuthFailed` or
+  `ClosedTransport`. A connect closed for silence, by the ping timeout
+  included, is `ConnectTimeout`.
+- `publish`, `subscribe`, `unsubscribe`, `reauthenticate` and `disconnectWith`
+  return `Either LocalError` with a result of their own: a `PublishResult`
+  (`Sent`, `Acknowledged` or `Rejected`), the reason codes of a SUBACK or
+  UNSUBACK, the server's final `Auth`, or `()`.
 - `ConnectOptions` has the field `optionsSessionStore`. Set it to `Nothing`
   to keep sessions in memory, as before.
 - `optionsKeepAlive` is a `KeepAlive`, not a `Word16`. Use `KeepAliveDisabled`
@@ -78,8 +84,8 @@ This is the first release, so these describe the API rather than changes:
   Maximum QoS and Retain Available. A resend the CONNACK no longer allows fails
   with `QoSNotSupported` or `RetainNotSupported`, and nothing is sent.
 - A QoS 1 publish whose PUBACK has a reason code of 0x80 or more gives
-  `PublishRejected`, as a PUBREC does (v5 §2.4). PUBCOMP always gives
-  `PublishAcknowledged`.
+  `Rejected`, as a PUBREC does (v5 §2.4). PUBCOMP always gives
+  `Acknowledged`.
 - `ConnectReturnCode` is a newtype over the byte on the wire, with a pattern
   for each named code. A reserved code is `ConnectReturnCode 9`; there is no
   `ReturnReserved`.
@@ -94,6 +100,22 @@ This is the first release, so these describe the API rather than changes:
 - A stored session is not read when it holds a packet identifier of 0, one
   identifier in two flows, a PUBLISH whose QoS does not fit its flow, or a
   PUBLISH that cannot be sent again. The connect then starts without it.
+
+- The named reason codes are patterns of `ReasonCode`, such as
+  `ReasonSuccess` and `ReasonProtocolError`, so they can be matched on as well
+  as used as values. `reasonIsFailure` says whether a code is 0x80 or more.
+- `mkClientId` gives a `ClientIdError` for a ClientId it refuses.
+- A message that carries a Subscription Identifier is refused with the
+  `LocalError` `SubscriptionIdentifierNotAllowed` (v5 [MQTT-3.3.4-6]). The codec
+  now encodes one in a PUBLISH, as a server sends it, so `EncodeError` has no
+  `SubscriptionIdentifierInPublish`.
+- `ConnectProperties`, `PublishProperties` and `AuthProperties` have defaults
+  (`defaultConnectProperties` and so on) and `Default` instances, like the
+  other properties records.
+- `decodePacket` returns a `Parsed Packet`, which `DecodeResult` now names. Its
+  constructors are unchanged.
+- The engine's `Config` holds its ping timeout and ping lead as `TimeDelta`.
+- The writer sends the packets queued at one time in one `transportSend`.
 
 ### Known limits
 

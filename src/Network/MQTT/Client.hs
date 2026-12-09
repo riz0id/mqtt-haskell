@@ -57,6 +57,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time.Clock (DiffTime, diffTimeToPicoseconds)
 import Data.Word (Word64)
+import Nanotime (TimeDelta, timeDeltaFromNanos)
 import System.Timeout (timeout)
 
 import Network.MQTT.Client.ConnectOptions
@@ -109,7 +110,7 @@ import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
 import Network.MQTT.Property (ReceiveMaximum (..), SessionExpiryInterval (..))
-import Network.MQTT.ReasonCode (ReasonCode, reasonNormalDisconnection)
+import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (Subscription)
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
 
@@ -153,8 +154,8 @@ connectFrom options next initial = mask \restore -> do
           shutdown client
           pure (Left ConnectTimeout)
 
-    connectTimeout :: Word64
-    connectTimeout = timeoutNanos (optionsConnectTimeout options)
+    connectTimeout :: TimeDelta
+    connectTimeout = timeoutDelta (optionsConnectTimeout options)
 
 refuseConnect :: ConnectOptions -> e -> IO (Either e a)
 refuseConnect options err = Left err <$ closeQuietly (optionsTransport options)
@@ -177,24 +178,21 @@ validateConnect options
 optionsConfig :: ConnectOptions -> Config
 optionsConfig options =
   Config
-    { configPingTimeout = timeoutNanos (optionsPingTimeout options)
-    , configPingLead = pingLead
+    { configPingTimeout = timeoutDelta (optionsPingTimeout options)
+    , configPingLead = tickInterval
     , configCheckPayloadFormat = optionsPayloadFormatCheck options
     }
 
-pingLead :: Word64
-pingLead = fromIntegral tickInterval * 1000
+defaultTimeout :: TimeDelta
+defaultTimeout = timeDeltaFromNanos (30000000000 :: Word64)
 
-defaultTimeout :: Word64
-defaultTimeout = 30000000000
-
-timeoutNanos :: Maybe DiffTime -> Word64
-timeoutNanos (Just t)
-  | t > 0 = fromInteger (min largest (diffTimeToPicoseconds t `div` 1000))
+timeoutDelta :: Maybe DiffTime -> TimeDelta
+timeoutDelta (Just t)
+  | t > 0 = timeDeltaFromNanos (min largest (diffTimeToPicoseconds t `div` 1000))
   where
     largest :: Integer
     largest = toInteger (maxBound :: Word64)
-timeoutNanos _ = defaultTimeout
+timeoutDelta _ = defaultTimeout
 
 awaitConnect :: Client -> Outcome -> IO (Either ConnectError (Client, ConnAck))
 awaitConnect client outcome =
@@ -285,32 +283,32 @@ newClient options next = do
       }
 
 publish :: Client -> Message PublishProperties -> IO (Either LocalError PublishResult)
-publish client message = published <$> request client (`CmdPublish` message)
+publish client message = call client published (`CmdPublish` message)
   where
-    published :: Outcome -> Either LocalError PublishResult
-    published PublishSent = Right Sent
-    published (PublishAcknowledged reason) = Right (Acknowledged reason)
-    published (PublishRejected reason) = Right (Rejected reason)
-    published outcome = Left (failure outcome)
+    published :: Outcome -> Maybe PublishResult
+    published PublishSent = Just Sent
+    published (PublishAcknowledged reason) = Just (Acknowledged reason)
+    published (PublishRejected reason) = Just (Rejected reason)
+    published _ = Nothing
 
 -- | The reason code the server gave each subscription, in order.
 subscribe :: Client -> NonEmpty Subscription -> SubscribeProperties -> IO (Either LocalError [ReasonCode])
 subscribe client subscriptions properties =
-  subscribed <$> request client (\requestId -> CmdSubscribe requestId subscriptions properties)
+  call client subscribed (\requestId -> CmdSubscribe requestId subscriptions properties)
   where
-    subscribed :: Outcome -> Either LocalError [ReasonCode]
-    subscribed (SubscribeResult reasons) = Right reasons
-    subscribed outcome = Left (failure outcome)
+    subscribed :: Outcome -> Maybe [ReasonCode]
+    subscribed (SubscribeResult reasons) = Just reasons
+    subscribed _ = Nothing
 
 -- | The reason code the server gave each filter, in order. MQTT 3.1.1 has
 -- none, so the list is empty.
 unsubscribe :: Client -> NonEmpty SubscriptionFilter -> UnsubscribeProperties -> IO (Either LocalError [ReasonCode])
 unsubscribe client filters properties =
-  unsubscribed <$> request client (\requestId -> CmdUnsubscribe requestId filters properties)
+  call client unsubscribed (\requestId -> CmdUnsubscribe requestId filters properties)
   where
-    unsubscribed :: Outcome -> Either LocalError [ReasonCode]
-    unsubscribed (UnsubscribeResult reasons) = Right reasons
-    unsubscribed outcome = Left (failure outcome)
+    unsubscribed :: Outcome -> Maybe [ReasonCode]
+    unsubscribed (UnsubscribeResult reasons) = Just reasons
+    unsubscribed _ = Nothing
 
 -- | The next message. Once the connection has closed and nothing is left to
 -- take, throws 'ConnectionClosed'.
@@ -329,27 +327,25 @@ receive client = do
         Nothing -> Left (ConnectionClosed reason) <$ check (phaseEnded phase)
 
 disconnect :: Client -> IO ()
-disconnect client = void (disconnectWith client (State.disconnectWith reasonNormalDisconnection))
+disconnect client = void (disconnectWith client (State.disconnectWith ReasonNormalDisconnection))
 
 -- | Send this DISCONNECT and close the connection. A DISCONNECT that is
 -- refused is not sent, and the connection stays open: the result is then an
 -- error other than 'NotConnected'.
 disconnectWith :: Client -> Disconnect -> IO (Either LocalError ())
 disconnectWith client packet = do
-  outcome <- request client (`CmdDisconnect` packet)
-  when (closing outcome) do
-    atomically (awaitFinished client)
-    closeQuietly (clientTransport client)
-  pure (disconnected outcome)
+  result <- call client disconnected (`CmdDisconnect` packet)
+  when (closing result) (atomically (awaitFinished client))
+  pure result
   where
-    disconnected :: Outcome -> Either LocalError ()
-    disconnected DisconnectDone = Right ()
-    disconnected outcome = Left (failure outcome)
+    disconnected :: Outcome -> Maybe ()
+    disconnected DisconnectDone = Just ()
+    disconnected _ = Nothing
 
-    closing :: Outcome -> Bool
-    closing (LocalFailure NotConnected) = True
-    closing (LocalFailure _) = False
-    closing _ = True
+    closing :: Either LocalError () -> Bool
+    closing (Left NotConnected) = True
+    closing (Left _) = False
+    closing (Right ()) = True
 
 reconnect :: Client -> ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
 reconnect old options = do
@@ -389,11 +385,11 @@ reconnect old options = do
 
 -- | Re-authenticate, and return the AUTH the server ended the exchange with.
 reauthenticate :: Client -> Auth -> IO (Either LocalError Auth)
-reauthenticate client auth = reauthenticated <$> request client (`CmdReauthenticate` auth)
+reauthenticate client auth = call client reauthenticated (`CmdReauthenticate` auth)
   where
-    reauthenticated :: Outcome -> Either LocalError Auth
-    reauthenticated (Reauthenticated final) = Right final
-    reauthenticated outcome = Left (failure outcome)
+    reauthenticated :: Outcome -> Maybe Auth
+    reauthenticated (Reauthenticated final) = Just final
+    reauthenticated _ = Nothing
 
 closeReason :: Client -> IO (Maybe CloseReason)
 closeReason client = phaseReason <$> readTVarIO (clientPhase client)
@@ -404,6 +400,13 @@ serverReference reason =
     ClosedByServer packet -> textToMaybe (Disconnect.propServerReference (disconnectProperties packet))
     ClosedRefused connAck -> textToMaybe (CA.propServerReference (connAckProperties connAck))
     _ -> Nothing
+
+-- | Make a request and take its result, which the function picks out of the
+-- request's outcome.
+call :: Client -> (Outcome -> Maybe a) -> (RequestId -> Command) -> IO (Either LocalError a)
+call client result command = narrow <$> request client command
+  where
+    narrow outcome = maybe (Left (failure outcome)) Right (result outcome)
 
 request :: Client -> (RequestId -> Command) -> IO Outcome
 request client command = do

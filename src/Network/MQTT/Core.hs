@@ -3,8 +3,12 @@ module Network.MQTT.Core
     ProtocolVersion (..),
     -- ** Basic Operations
     defaultProtocolVersion,
+    protocolLevel,
     -- * QoS
     QoS (..),
+    -- ** Basic Operations
+    qosToWord8,
+    word8ToQoS,
     -- * ClientId
     ClientId (..),
     -- ** Basic Operations
@@ -13,6 +17,8 @@ module Network.MQTT.Core
     -- ** Query
     nullClientId,
     lengthClientId,
+    -- * ClientIdError
+    ClientIdError (..),
     -- * PacketId
     PacketId (..),
     -- ** Basic Operations
@@ -22,18 +28,18 @@ module Network.MQTT.Core
 where
 
 import Control.Applicative (Alternative (..))
-import Control.Monad (guard)
+import Control.Monad (when)
+import Control.Monad.Except (MonadError (..))
 
 import Data.Bits (Bits, toIntegralSized)
-import Data.ByteString qualified as ByteString
 import Data.Coerce (coerce)
 import Data.Default (Default (..))
 import Data.Maybe (fromMaybe)
 import Data.String (IsString)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding qualified as Text
-import Data.Word (Word16)
+import Data.Word (Word16, Word8)
+import Data.Text.Foreign (lengthWord8)
 
 -- ProtocolVersion -------------------------------------------------------------
 
@@ -56,6 +62,11 @@ instance Default ProtocolVersion where
 defaultProtocolVersion :: ProtocolVersion
 defaultProtocolVersion = MQTT50
 
+-- | The Protocol Level of CONNECT (v3 §3.1.2.2; v5 §3.1.2.2).
+protocolLevel :: ProtocolVersion -> Word8
+protocolLevel MQTT311 = 4
+protocolLevel MQTT50 = 5
+
 -- QoS -------------------------------------------------------------------------
 
 -- | TODO: docs
@@ -67,6 +78,19 @@ data QoS
   | ExactlyOnce
     -- ^ TODO: docs
   deriving stock (Bounded, Enum, Eq, Ord, Show)
+
+-- QoS - Basic Operations ------------------------------------------------------
+
+-- | The QoS as its value on the wire.
+qosToWord8 :: QoS -> Word8
+qosToWord8 = fromIntegral . fromEnum
+
+-- | The QoS with this value on the wire. There is none for 3 and above.
+word8ToQoS :: Alternative m => Word8 -> m QoS
+word8ToQoS 0 = pure AtMostOnce
+word8ToQoS 1 = pure AtLeastOnce
+word8ToQoS 2 = pure ExactlyOnce
+word8ToQoS _ = empty
 
 -- ClientId --------------------------------------------------------------------
 
@@ -92,11 +116,14 @@ emptyClientId = coerce Text.empty
 -- with no U+0000 is accepted, including the empty string. The 1 to 23
 -- character rule of v3 §3.1.3.1 is a server requirement, so this stays
 -- permissive.
-mkClientId :: Alternative m => Text -> m ClientId
-mkClientId txt = ClientId { getClientId = txt } <$ guard (len <= 65535 && not (Text.elem '\0' txt))
+mkClientId :: MonadError ClientIdError m => Text -> m ClientId
+mkClientId txt = do
+  when (Text.elem '\0' txt) (throwError ClientIdContainsNull)
+  when (len > 65535) (throwError (ClientIdTooLong len))
+  pure ClientId { getClientId = txt }
   where
     len :: Int
-    len = ByteString.length (Text.encodeUtf8 txt)
+    len = lengthWord8 txt
 
 -- ClientId - Query ------------------------------------------------------------
 
@@ -107,6 +134,16 @@ nullClientId = coerce Text.null
 -- | Obtain the length of a 'ClientId' in UTF-8 characters.
 lengthClientId :: ClientId -> Int
 lengthClientId = coerce Text.length
+
+-- ClientIdError ---------------------------------------------------------------
+
+-- | The reason a 'Text' is not a valid client identifier.
+data ClientIdError
+  = ClientIdContainsNull
+    -- ^ the identifier contains U+0000
+  | ClientIdTooLong Int
+    -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
+  deriving stock (Eq, Show)
 
 -- PacketId --------------------------------------------------------------------
 

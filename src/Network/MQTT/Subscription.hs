@@ -8,7 +8,7 @@ module Network.MQTT.Subscription
   )
 where
 
-import Network.MQTT.Core (QoS)
+import Network.MQTT.Core (QoS (..))
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
 
 -- Subscription ----------------------------------------------------------------

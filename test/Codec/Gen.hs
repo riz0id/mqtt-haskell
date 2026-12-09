@@ -22,6 +22,7 @@ where
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import Data.Char (ord)
+import Data.Default (def)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Text (Text)
@@ -32,17 +33,6 @@ import Test.QuickCheck
 import Test.Tasty (TestTree)
 import Test.Tasty.QuickCheck (testProperty)
 
-import Network.MQTT.Codec.Property
-  ( ackFromEntries,
-    authFromEntries,
-    connAckFromEntries,
-    connectFromEntries,
-    disconnectFromEntries,
-    publishFromEntries,
-    subscribeFromEntries,
-    unsubscribeFromEntries,
-    willFromEntries,
-  )
 import Network.MQTT.Core
   ( ClientId (..),
     PacketId (..),
@@ -111,11 +101,8 @@ class Props p where
   noProps :: p
   genProps :: Gen p
 
-fromEntries :: Show e => Either e a -> a
-fromEntries = either (error . show) id
-
 instance Props ConnectProperties where
-  noProps = fromEntries (connectFromEntries [])
+  noProps = def
   genProps = do
     -- Authentication Data goes only with an Authentication Method (v5
     -- §3.1.2.11.10).
@@ -133,7 +120,7 @@ instance Props ConnectProperties where
       <*> (PacketSize <$> arbitrary)
 
 instance Props WillProperties where
-  noProps = fromEntries (willFromEntries [])
+  noProps = def
   genProps =
     Connect.WillProperties
       <$> arbitrary
@@ -145,7 +132,7 @@ instance Props WillProperties where
       <*> genUsers
 
 instance Props ConnAckProperties where
-  noProps = fromEntries (connAckFromEntries [])
+  noProps = def
   genProps =
     ConnAck.ConnAckProperties
       <$> maybeG (SessionExpiryInterval <$> orZero)
@@ -169,7 +156,7 @@ instance Props ConnAckProperties where
 -- | No Subscription Identifier: the encoder refuses one in a PUBLISH it sends
 -- (v5 [MQTT-3.3.4-6]).
 instance Props PublishProperties where
-  noProps = fromEntries (publishFromEntries [])
+  noProps = def
   genProps =
     Publish.PublishProperties
       <$> arbitrary
@@ -182,18 +169,18 @@ instance Props PublishProperties where
       <*> genUsers
 
 instance Props SubscribeProperties where
-  noProps = fromEntries (subscribeFromEntries [])
+  noProps = def
   genProps =
     Subscribe.SubscribeProperties
       <$> maybeG (fromMaybe minBound . integralToSubscriptionIdentifier <$> choose (1 :: Int, 268435455))
       <*> genUsers
 
 instance Props UnsubscribeProperties where
-  noProps = fromEntries (unsubscribeFromEntries [])
+  noProps = def
   genProps = Unsubscribe.UnsubscribeProperties <$> genUsers
 
 instance Props DisconnectProperties where
-  noProps = fromEntries (disconnectFromEntries [])
+  noProps = def
   genProps =
     Disconnect.DisconnectProperties
       <$> maybeG (SessionExpiryInterval <$> orZero)
@@ -202,7 +189,7 @@ instance Props DisconnectProperties where
       <*> genUsers
 
 instance Props AuthProperties where
-  noProps = fromEntries (authFromEntries [])
+  noProps = def
   genProps =
     Auth.AuthProperties
       <$> smallText
@@ -211,7 +198,7 @@ instance Props AuthProperties where
       <*> genUsers
 
 instance Props AckProperties where
-  noProps = fromEntries (ackFromEntries [])
+  noProps = def
   genProps = Ack.AckProperties <$> maybeG smallText <*> genUsers
 
 pid :: Int -> PacketId

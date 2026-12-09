@@ -12,12 +12,12 @@ module Network.MQTT.Client.Threads
   )
 where
 
-import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (Async, waitCatch, waitCatchSTM, withAsync)
 import Control.Concurrent.STM
   ( STM,
     atomically,
     check,
+    flushTQueue,
     modifyTVar',
     newEmptyTMVarIO,
     orElse,
@@ -41,16 +41,16 @@ import Control.Exception
     try
   )
 import Control.Exception.Safe (tryAny, withException)
-import Control.Monad (forM_, forever, void, when)
+import Control.Monad (forM_, forever, unless, void, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Word (Word64)
-import Nanotime (currentTime)
+import Nanotime (TimeDelta, currentTime, tdMag, threadDelayDelta, timeDeltaFromNanos)
 import System.IO.Error (eofErrorType, mkIOError)
 import System.Timeout (timeout)
 
@@ -70,12 +70,13 @@ import Network.MQTT.Client.Internal
     endPhase,
     extractInbox,
     finishPhase,
+    phaseReason,
     pushInbox,
     tryTakeInbox
   )
 import Network.MQTT.Client.Session (persistSession)
 import Network.MQTT.Client.Transport (closeQuietly)
-import Network.MQTT.Codec (DecodeResult (..), decodePacket, encodedLength, encodePacket, frameSize)
+import Network.MQTT.Codec (EncodeError, Parsed (..), decodePacket, encodedLength, encodeFrame, frameSize)
 import Network.MQTT.Core (QoS (..))
 import Network.MQTT.Engine (Engine (..), forgetInbound, step)
 import Network.MQTT.Engine.Config (Config (..))
@@ -92,7 +93,6 @@ import Network.MQTT.Packet.Auth (Auth)
 shutdown :: Client -> IO ()
 shutdown client = do
   atomically (void (tryPutTMVar (clientStop client) ()))
-  closeQuietly (clientTransport client)
   atomically (awaitFinished client)
 
 post :: Client -> Input -> STM ()
@@ -100,20 +100,21 @@ post client = writeTQueue (clientEvents client)
 
 -- | Run the engine, with the other threads running for as long as it does. An
 -- exception that ends one of them is reported to the engine as a transport
--- failure.
+-- failure. The authentication thread is the outermost, so a handler that is
+-- slow to stop holds up only the end of this thread, after the connection has
+-- finished.
 engineThread :: Config -> Client -> Engine -> IO ()
-engineThread config client engine = do
+engineThread config client engine = withAuth do
   final <-
     child readerThread \_ ->
       child writerThread \writer ->
         child tickerThread \_ ->
-          child deliveryThread \_ ->
-            withAuth do
-              (reason, final) <- either died id <$> try (engineLoop config client engine)
-              atomically (markClosed client reason)
-              when (isJust final && flushable reason) (flushWrites config client writer)
-              closeQuietly (clientTransport client)
-              pure final
+          child deliveryThread \_ -> do
+            (reason, final) <- either died id <$> try (engineLoop config client engine)
+            atomically (markClosed client reason)
+            when (isJust final && flushable reason) (flushWrites config client writer)
+            closeQuietly (clientTransport client)
+            pure final
   kept <- traverse (atomically . dropStranded client) final
   atomically $ do
     pending <- swapTVar (clientPending client) Map.empty
@@ -137,8 +138,9 @@ engineThread config client engine = do
     died :: SomeException -> (CloseReason, Maybe Engine)
     died err = (ClosedTransport (transportError err), Nothing)
 
-    transportError :: SomeException -> IOError
-    transportError err = fromMaybe (userError (displayException err)) (fromException err)
+-- | The exception as the 'IOError' a transport failure is reported with.
+transportError :: SomeException -> IOError
+transportError err = fromMaybe (userError (displayException err)) (fromException err)
 
 engineLoop :: Config -> Client -> Engine -> IO (CloseReason, Maybe Engine)
 engineLoop config client = go
@@ -188,23 +190,51 @@ engineLoop config client = go
           _ <- perform sending rest
           pure (Just reason)
 
--- | Write the queued packets, in order. A write that fails ends the thread
--- with its exception, so nothing more is written.
+-- | Write the queued packets, in order, with everything queued at the time
+-- in one write. A write that fails ends the thread with its exception, so
+-- nothing more is written.
 writerThread :: Client -> IO ()
 writerThread client = forever do
-  write <- atomically (readTQueue (clientOutbox client))
-  case write of
-    WritePacket packet -> sendPacket client packet
-    WriteDone done -> atomically done
+  writes <- atomically do
+    next <- readTQueue (clientOutbox client)
+    rest <- flushTQueue (clientOutbox client)
+    pure (next : rest)
+  writeBatch client writes
 
--- | Wait for the writer to write everything queued or to end, for at most
--- the ping timeout.
+-- | Write the packets among these in one write, then run what waits for
+-- them. A packet that cannot be encoded ends the batch before it: the ones
+-- before it are written, and the encoding error is thrown.
+writeBatch :: Client -> [Write] -> IO ()
+writeBatch client writes = do
+  unless (null chunks) (transportSend (clientTransport client) (ByteString.concat chunks))
+  mapM_ atomically dones
+  forM_ failure \err -> ioError (userError ("Network.MQTT.Client: cannot encode packet: " ++ show err))
+  where
+    chunks :: [ByteString]
+    dones :: [STM ()]
+    failure :: Maybe EncodeError
+    (chunks, dones, failure) = batch writes
+
+    batch :: [Write] -> ([ByteString], [STM ()], Maybe EncodeError)
+    batch [] = ([], [], Nothing)
+    batch (WriteDone done : rest) = (later, done : laterDones, laterFailure)
+      where
+        (later, laterDones, laterFailure) = batch rest
+    batch (WritePacket packet : rest) =
+      case encodeFrame (clientVersion client) packet of
+        Left err -> ([], [], Just err)
+        Right frame -> (frame ++ later, laterDones, laterFailure)
+      where
+        (later, laterDones, laterFailure) = batch rest
+
+-- | Wait for the writer to write everything queued, for it to end, or for
+-- the connection to be stopped, for at most the ping timeout.
 flushWrites :: Config -> Client -> Async () -> IO ()
 flushWrites config client writer = do
   flushed <- newEmptyTMVarIO
   atomically (writeTQueue (clientOutbox client) (WriteDone (putTMVar flushed ())))
   void . timeout (microseconds (configPingTimeout config)) . atomically $
-    readTMVar flushed `orElse` void (waitCatchSTM writer)
+    readTMVar flushed `orElse` void (waitCatchSTM writer) `orElse` readTMVar (clientStop client)
 
 -- | Whether a connection closed for this reason may still take what is
 -- queued. After a ping timeout, connect silence or a transport failure the
@@ -236,12 +266,6 @@ authThread client handler = forever do
       reply <- handler auth
       _ <- evaluate (encodedLength (clientVersion client) (AuthPacket reply))
       pure reply
-
-sendPacket :: Client -> Packet -> IO ()
-sendPacket client packet =
-  case encodePacket (clientVersion client) packet of
-    Left err -> ioError (userError ("Network.MQTT.Client: cannot encode packet: " ++ show err))
-    Right bytes -> transportSend (clientTransport client) bytes
 
 complete :: Client -> RequestId -> Outcome -> STM ()
 complete client requestId outcome = do
@@ -281,28 +305,46 @@ readerThread client = readMore ByteString.empty
 
     receiveChunk :: (ByteString -> IO ()) -> IO ()
     receiveChunk continue = do
-      awaitInboxSpace
-      received <-
-        first (\err -> fromMaybe (userError (displayException err)) (fromException err))
-          <$> tryAny (transportRecv (clientTransport client) readSize)
+      open <- awaitInboxSpace
+      if open
+        then do
+          received <- first transportError <$> tryAny (transportRecv (clientTransport client) readSize)
+          case received of
+            Left err -> atomically (post client (TransportFailed err))
+            Right chunk
+              | ByteString.null chunk -> atomically (post client (TransportFailed endOfStream))
+              | otherwise -> continue chunk
+        else discard
+
+    -- | Read and drop what the peer still sends, until the stream ends. The
+    -- connection has closed and nothing reads the events, but the peer must
+    -- not be left blocked, nor its data unread when the transport closes.
+    discard :: IO ()
+    discard = do
+      received <- tryAny (transportRecv (clientTransport client) readSize)
       case received of
-        Left err -> atomically (post client (TransportFailed err))
-        Right chunk
-          | ByteString.null chunk -> atomically (post client (TransportFailed endOfStream))
-          | otherwise -> continue chunk
+        Right chunk | not (ByteString.null chunk) -> discard
+        _ -> pure ()
 
     -- | Wait while the inbox is full, and tell the engine of the wait, so
     -- that a PINGRESP not read meanwhile does not count as a ping timeout.
-    awaitInboxSpace :: IO ()
+    -- Returns whether the connection is still open.
+    awaitInboxSpace :: IO Bool
     awaitInboxSpace = do
-      full <- atomically do
+      (open, full) <- atomically do
+        open <- isOpen
         full <- inboxFull
-        full <$ when full (post client ReadPaused)
+        (open, full) <$ when (open && full) (post client ReadPaused)
+      if open && full
+        then atomically do
+          open' <- isOpen
+          full' <- inboxFull
+          check (not open' || not full')
+          open' <$ when open' (post client ReadResumed)
+        else pure open
 
-      when full $ atomically do
-        full' <- inboxFull
-        check (not full')
-        post client ReadResumed
+    isOpen :: STM Bool
+    isOpen = isNothing . phaseReason <$> readTVar (clientPhase client)
 
     inboxFull :: STM Bool
     inboxFull = (>= clientInboxLimit client) <$> clientInboxSize client
@@ -334,17 +376,20 @@ readSize = 4096
 tickerThread :: Client -> IO ()
 tickerThread client = forever do
   atomically (post client Tick)
-  threadDelay tickInterval
+  threadDelayDelta tickInterval
 
-tickInterval :: Int
-tickInterval = 250000
+tickInterval :: TimeDelta
+tickInterval = timeDeltaFromNanos (250000000 :: Word64)
 
--- | Nanoseconds as the microseconds 'System.Timeout.timeout' takes, rounded
--- up. A wait too long for 'System.Timeout.timeout' to count is cut to the
--- longest it can.
-microseconds :: Word64 -> Int
-microseconds ns = fromIntegral (min longest (ns `div` 1000 + min 1 (ns `mod` 1000)))
+-- | A wait as the microseconds 'System.Timeout.timeout' takes, rounded up. A
+-- wait too long for 'System.Timeout.timeout' to count is cut to the longest
+-- it can.
+microseconds :: TimeDelta -> Int
+microseconds wait = fromIntegral (min longest (ns `div` 1000 + min 1 (ns `mod` 1000)))
   where
+    ns :: Word64
+    ns = tdMag (max mempty wait)
+
     longest :: Word64
     longest = fromIntegral (maxBound :: Int) `div` 2000
 

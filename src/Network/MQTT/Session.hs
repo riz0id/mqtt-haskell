@@ -32,16 +32,17 @@ import Data.Text.Encoding qualified as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word16, Word64, Word8)
 
-import Network.MQTT.Codec (DecodeResult (..), decodePacket, encodePacket)
+import Network.MQTT.Codec (Parsed (..), decodePacket, encodePacket)
 import Network.MQTT.Core
   ( ClientId (..),
     PacketId (..),
     ProtocolVersion (..),
     QoS (..),
+    protocolLevel,
     word16ToPacketId
   )
 import Network.MQTT.Engine (PublishWait (..), SavedFlow (..), Snapshot (..))
-import Network.MQTT.Engine.Expiry (ageMessage, expiryInterval)
+import Network.MQTT.Engine.Expiry (ageSent, expiryInterval)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
@@ -63,7 +64,7 @@ encodeSnapshot now version snap = do
   flows <- traverse (encodeFlow version now) (snapshotFlows snap)
   pure . Lazy.toStrict . toLazyByteString $
     word8 formatVersion
-      <> word8 (levelOf version)
+      <> word8 (protocolLevel version)
       <> word16BE (fromIntegral (ByteString.length clientBytes))
       <> byteString clientBytes
       <> word32BE (snapshotExpiry snap)
@@ -84,14 +85,16 @@ encodeSnapshot now version snap = do
 encodeFlow :: ProtocolVersion -> Word64 -> SavedFlow -> Maybe Builder
 encodeFlow version now flow =
   case flow of
-    SavedPublish wait packetId publish -> do
+    SavedPublish wait packetId message -> do
       bytes <-
         either (const Nothing) Just $
-          encodePacket version (PublishPacket publish {publishDup = False, publishPacketId = Just packetId})
+          encodePacket
+            version
+            (PublishPacket Publish {publishDup = False, publishPacketId = Just packetId, publishMessage = message})
       pure
         ( word8 (publishKind wait)
             <> word16BE (packetIdValue packetId)
-            <> word64BE (maybe 0 ((now +) . fromIntegral) (expiryInterval (publishMessage publish)))
+            <> word64BE (maybe 0 ((now +) . fromIntegral) (expiryInterval message))
             <> word32BE (fromIntegral (ByteString.length bytes))
             <> byteString bytes
         )
@@ -110,7 +113,7 @@ nowSeconds = fromInteger . floor <$> getPOSIXTime
 snapshotParser :: Word64 -> ProtocolVersion -> AP.Parser Snapshot
 snapshotParser now version = do
   _ <- AP.word8 formatVersion
-  _ <- AP.word8 (levelOf version)
+  _ <- AP.word8 (protocolLevel version)
   clientLength <- anyWord16be
   clientBytes <- AP.take (fromIntegral clientLength)
   expiry <- anyWord32be
@@ -169,25 +172,19 @@ flowParser version now = do
           guard (ByteString.null rest && publishPacketId publish == Just packetId)
           guard (messageQoS (publishMessage publish) == waitQoS wait)
           guard (propTopicAlias (messageProperties (publishMessage publish)) == NoTopicAlias)
+          guard (null (propSubscriptionIdentifiers (messageProperties (publishMessage publish))))
           guard (isRight (encodePacket version packet))
-          pure (aged wait packetId deadline publish)
+          pure (aged wait packetId deadline (publishMessage publish))
         _ -> fail "outbound PUBLISH does not decode"
 
     waitQoS :: PublishWait -> QoS
     waitQoS AwaitingAck = AtLeastOnce
     waitQoS AwaitingRec = ExactlyOnce
 
-    aged :: PublishWait -> PacketId -> Word64 -> Publish -> Maybe SavedFlow
-    aged wait packetId deadline publish =
-      (\message -> SavedPublish wait packetId publish {publishMessage = message})
-        <$> ageMessage
-          (wait == AwaitingRec)
-          (\interval -> min (toInteger interval) (toInteger deadline - toInteger now))
-          (publishMessage publish)
-
-levelOf :: ProtocolVersion -> Word8
-levelOf MQTT311 = 4
-levelOf MQTT50 = 5
+    aged :: PublishWait -> PacketId -> Word64 -> Message PublishProperties -> Maybe SavedFlow
+    aged wait packetId deadline message =
+      SavedPublish wait packetId
+        <$> ageSent wait (\interval -> min (toInteger interval) (toInteger deadline - toInteger now)) message
 
 publishKind :: PublishWait -> Word8
 publishKind AwaitingAck = 1

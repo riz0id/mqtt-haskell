@@ -8,36 +8,31 @@ module Test.Laws.Eq
   )
 where
 
-import Control.Monad (when)
-import Hedgehog qualified
-import Hedgehog.Gen qualified as Gen
+import Test.QuickCheck (Gen, Property, forAll, oneof, (===))
 import Test.Tasty (TestName, TestTree, testGroup)
-import Test.Tasty.Hedgehog (testProperty)
+import Test.Tasty.QuickCheck (testProperty)
 
 --------------------------------------------------------------------------------
 
-reflexive :: Show a => (a -> a -> Bool) -> Hedgehog.Gen a -> Hedgehog.Property
-reflexive rel gen = Hedgehog.property do
-  a <- Hedgehog.forAll gen
-  rel a a Hedgehog.=== True
+reflexive :: Show a => (a -> a -> Bool) -> Gen a -> Property
+reflexive rel gen = forAll gen \a -> rel a a
 
-symmetric :: Show a => (a -> a -> Bool) -> Hedgehog.Gen a -> Hedgehog.Property
-symmetric rel gen = Hedgehog.property do
-  a <- Hedgehog.forAll gen
-  b <- Hedgehog.forAll gen
-  rel a b Hedgehog.=== rel b a
+symmetric :: Show a => (a -> a -> Bool) -> Gen a -> Property
+symmetric rel gen =
+  forAll gen \a ->
+    forAll gen \b ->
+      rel a b === rel b a
 
 -- | Copies of earlier values make related pairs common, so the premise of
 -- transitivity holds often enough to be tested.
-transitive :: Show a => (a -> a -> Bool) -> Hedgehog.Gen a -> Hedgehog.Property
-transitive rel gen = Hedgehog.property do
-  a <- Hedgehog.forAll gen
-  b <- Hedgehog.forAll (Gen.choice [gen, pure a])
-  c <- Hedgehog.forAll (Gen.choice [gen, pure a, pure b])
-  when (rel a b && rel b c) (rel a c Hedgehog.=== True)
+transitive :: Show a => (a -> a -> Bool) -> Gen a -> Property
+transitive rel gen =
+  forAll gen \a ->
+    forAll (oneof [gen, pure a]) \b ->
+      forAll (oneof [gen, pure a, pure b]) \c ->
+        not (rel a b && rel b c) || rel a c
 
-equivalence ::
-  Show a => TestName -> (a -> a -> Bool) -> Hedgehog.Gen a -> TestTree
+equivalence :: Show a => TestName -> (a -> a -> Bool) -> Gen a -> TestTree
 equivalence name rel gen =
   testGroup
     name

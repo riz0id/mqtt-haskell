@@ -5,6 +5,8 @@ module Network.MQTT.Packet.Connect
     Connect (..),
     -- * ConnectProperties
     ConnectProperties (..),
+    -- ** Basic Operations
+    defaultConnectProperties,
     -- * WillProperties
     WillProperties (..),
     -- ** Basic Operations
@@ -13,8 +15,10 @@ module Network.MQTT.Packet.Connect
 where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Default (Default (..))
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Word (Word16, Word32)
 
 import Network.MQTT.Core (ClientId, ProtocolVersion)
@@ -86,6 +90,28 @@ data ConnectProperties = ConnectProperties
     -- Default: @PacketSizeUnspecified@, no limit beyond the protocol's own.
   }
   deriving stock (Eq, Ord, Show)
+
+-- | Implemented via 'defaultConnectProperties'
+--
+-- @since 1.0.0
+instance Default ConnectProperties where
+  def = defaultConnectProperties
+
+-- ConnectProperties - Basic Operations ----------------------------------------
+
+defaultConnectProperties :: ConnectProperties
+defaultConnectProperties =
+  ConnectProperties
+    { propSessionExpiryInterval = def
+    , propAuthenticationMethod = Text.empty
+    , propAuthenticationData = ByteString.empty
+    , propRequestProblemInformation = True
+    , propRequestResponseInformation = False
+    , propReceiveMaximum = def
+    , propTopicAliasMaximum = 0
+    , propUserProperties = def
+    , propMaximumPacketSize = def
+    }
 
 -- WillProperties --------------------------------------------------------------
 

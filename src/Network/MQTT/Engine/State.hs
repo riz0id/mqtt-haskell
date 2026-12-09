@@ -28,7 +28,9 @@ module Network.MQTT.Engine.State
     -- * InFlight
     InFlight (..),
     unsent,
+    Hold (..),
     Stage (..),
+    PublishWait (..),
     StageKind (..),
     stageKind,
     -- * FlightTotals
@@ -51,7 +53,10 @@ module Network.MQTT.Engine.State
     update,
     live,
     toIdle,
-    resetTimers,
+    Timers (..),
+    startTimers,
+    stopTimers,
+    adjustTimers,
     stamp,
     heard,
     resumeReading,
@@ -60,7 +65,8 @@ module Network.MQTT.Engine.State
     disconnectWith,
     successAck,
     textToMaybe,
-    nanosPerSecond
+    nanosPerSecond,
+    seconds
   )
 where
 
@@ -74,7 +80,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word64)
-import Nanotime (MonoTime (..))
+import Nanotime (MonoTime (..), TimeDelta, timeDeltaFromNanos)
 
 import Network.MQTT.Codec (encodedLength)
 import Network.MQTT.Core
@@ -89,12 +95,12 @@ import Network.MQTT.Engine.Output (Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet (Packet (..))
-import Network.MQTT.Packet.Ack (AckProperties (..), SomeAck (..))
+import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
-import Network.MQTT.ReasonCode (ReasonCode, reasonSuccess)
+import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (Subscription)
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
 import Network.MQTT.TopicName (TopicName)
@@ -115,10 +121,8 @@ data Engine = Engine
   , engineAckQueue :: Seq PendingAck
   , engineAliasSend :: Map TopicName Word16
   , engineAliasReceive :: Map Word16 TopicName
-  , engineLastSent :: Maybe MonoTime
-  , engineLastReceived :: Maybe MonoTime
-  , enginePingSent :: Maybe MonoTime
-  , engineReadPaused :: Bool
+  , engineTimers :: Maybe Timers
+    -- ^ the keep-alive times of the connection, while one is open or opening
   , engineConnectRequest :: Maybe RequestId
   , engineSession :: SessionState
   , engineClock :: MonoTime
@@ -151,10 +155,7 @@ defaultEngine =
     , engineAckQueue = mempty
     , engineAliasSend = mempty
     , engineAliasReceive = mempty
-    , engineLastSent = def
-    , engineLastReceived = def
-    , enginePingSent = def
-    , engineReadPaused = False
+    , engineTimers = Nothing
     , engineConnectRequest = def
     , engineSession = def
     , engineClock = MonoTime 0
@@ -303,10 +304,7 @@ data InFlight = InFlight
     -- ^ the request to answer. A publish restored from a store has none.
   , flightPacketId :: PacketId
   , flightStage :: Stage
-  , flightHoldsQuota :: Bool
-  , flightDropped :: Bool
-    -- ^ a publish not sent again when its session resumed. It holds the
-    -- identifier until the server's acknowledgements end it.
+  , flightHold :: Hold
   }
   deriving stock (Eq, Ord, Show)
 
@@ -315,8 +313,22 @@ data InFlight = InFlight
 unsent :: InFlight -> Bool
 unsent flight =
   stageKind (flightStage flight) `elem` [PubackStage, PubrecStage]
-    && not (flightHoldsQuota flight)
-    && not (flightDropped flight)
+    && flightHold flight == NotHolding
+
+-- Hold ------------------------------------------------------------------------
+
+-- | What a flight holds of the send quota on this connection.
+data Hold
+  = Holding
+    -- ^ a publish sent on this connection, holding a unit of the quota until
+    -- its flow ends
+  | NotHolding
+    -- ^ nothing: a SUBSCRIBE or UNSUBSCRIBE, or a flow of a resumed session.
+    -- A publish among them is still to be sent again.
+  | Dropped
+    -- ^ nothing: a publish not sent again when its session resumed. It keeps
+    -- its identifier until the server's acknowledgements end it.
+  deriving stock (Bounded, Enum, Eq, Ord, Show)
 
 -- StageKind -------------------------------------------------------------------
 
@@ -333,8 +345,7 @@ data StageKind
 -- | What an in-flight request waits for. A publish keeps its message as
 -- requested and the time the message expires, if it does.
 data Stage
-  = AwaitingPuback (Message PublishProperties) (Maybe MonoTime)
-  | AwaitingPubrec (Message PublishProperties) (Maybe MonoTime)
+  = Published PublishWait (Message PublishProperties) (Maybe MonoTime)
   | AwaitingPubcomp
   | AwaitingSuback Int
   | AwaitingUnsuback Int
@@ -343,11 +354,20 @@ data Stage
 -- Stage - Basic Operations ----------------------------------------------------
 
 stageKind :: Stage -> StageKind
-stageKind AwaitingPuback {} = PubackStage
-stageKind AwaitingPubrec {} = PubrecStage
+stageKind (Published AwaitingAck _ _) = PubackStage
+stageKind (Published AwaitingRec _ _) = PubrecStage
 stageKind AwaitingPubcomp = PubcompStage
 stageKind AwaitingSuback {} = SubackStage
 stageKind AwaitingUnsuback {} = UnsubackStage
+
+-- PublishWait -----------------------------------------------------------------
+
+-- | The acknowledgement a PUBLISH waits for: PUBACK at QoS 1, PUBREC at
+-- QoS 2.
+data PublishWait
+  = AwaitingAck
+  | AwaitingRec
+  deriving stock (Bounded, Enum, Eq, Ord, Show)
 
 -- FlightTotals ----------------------------------------------------------------
 
@@ -374,7 +394,7 @@ counted :: InFlight -> FlightTotals -> FlightTotals
 counted flight totals =
   FlightTotals
     { totalsInUse = Set.insert (flightPacketId flight) (totalsInUse totals)
-    , totalsHeld = totalsHeld totals + fromEnum (flightHoldsQuota flight)
+    , totalsHeld = totalsHeld totals + fromEnum (flightHold flight == Holding)
     , totalsUnsent = totalsUnsent totals + fromEnum (unsent flight)
     }
 
@@ -382,7 +402,7 @@ uncounted :: InFlight -> FlightTotals -> FlightTotals
 uncounted flight totals =
   FlightTotals
     { totalsInUse = Set.delete (flightPacketId flight) (totalsInUse totals)
-    , totalsHeld = totalsHeld totals - fromEnum (flightHoldsQuota flight)
+    , totalsHeld = totalsHeld totals - fromEnum (flightHold flight == Holding)
     , totalsUnsent = totalsUnsent totals - fromEnum (unsent flight)
     }
 
@@ -460,35 +480,65 @@ live engine = engineConnState engine `elem` [Connecting, Connected]
 
 toIdle :: Engine -> Engine
 toIdle engine =
-  (resetTimers engine)
+  (stopTimers engine)
     { engineConnState = Idle
     , engineAuthExchange = NoExchange
     }
 
-resetTimers :: Engine -> Engine
-resetTimers engine =
+-- Timers ----------------------------------------------------------------------
+
+-- | The keep-alive times of a connection.
+data Timers = Timers
+  { timersLastSent :: MonoTime
+    -- ^ when the last packet was sent
+  , timersLastReceived :: MonoTime
+    -- ^ when the last packet was received
+  , timersPingSent :: Maybe MonoTime
+    -- ^ when the PINGREQ still awaiting its PINGRESP was sent
+  , timersReadPaused :: Bool
+    -- ^ the runtime is not reading, so no PINGRESP can arrive
+  }
+  deriving stock (Eq, Ord, Show)
+
+-- | Start the timers of a connection opening now.
+startTimers :: Engine -> Engine
+startTimers engine =
   engine
-    { engineLastSent = Nothing
-    , engineLastReceived = Nothing
-    , enginePingSent = Nothing
-    , engineReadPaused = False
+    { engineTimers =
+        Just
+          Timers
+            { timersLastSent = engineClock engine
+            , timersLastReceived = engineClock engine
+            , timersPingSent = Nothing
+            , timersReadPaused = False
+            }
     }
 
+stopTimers :: Engine -> Engine
+stopTimers engine = engine {engineTimers = Nothing}
+
+-- | Change the timers, when a connection has them.
+adjustTimers :: (Timers -> Timers) -> Engine -> Engine
+adjustTimers change engine = engine {engineTimers = change <$> engineTimers engine}
+
 stamp :: Engine -> Engine
-stamp engine = engine {engineLastSent = Just (engineClock engine)}
+stamp engine = adjustTimers (\timers -> timers {timersLastSent = engineClock engine}) engine
 
 heard :: Engine -> Engine
-heard engine = engine {engineLastReceived = Just (engineClock engine)}
+heard engine = adjustTimers (\timers -> timers {timersLastReceived = engineClock engine}) engine
 
 -- | The runtime reads again. What it did not read while paused is not held
 -- against the server: the wait for PINGRESP starts over.
 resumeReading :: Engine -> Engine
-resumeReading engine =
-  engine
-    { engineReadPaused = False
-    , engineLastReceived = Just (engineClock engine)
-    , enginePingSent = engineClock engine <$ enginePingSent engine
-    }
+resumeReading engine = adjustTimers resumed engine
+  where
+    resumed :: Timers -> Timers
+    resumed timers =
+      timers
+        { timersReadPaused = False
+        , timersLastReceived = engineClock engine
+        , timersPingSent = engineClock engine <$ timersPingSent timers
+        }
 
 checkOutbound :: Engine -> Packet -> Maybe LocalError
 checkOutbound engine packet =
@@ -514,8 +564,8 @@ successAck :: PacketId -> SomeAck ReasonCode
 successAck packetId =
   SomeAck
     { ackPacketId = packetId
-    , ackReason = reasonSuccess
-    , ackProperties = AckProperties {propReasonString = Nothing, propUserProperties = []}
+    , ackReason = ReasonSuccess
+    , ackProperties = def
     }
 
 textToMaybe :: Text -> Maybe Text
@@ -525,6 +575,10 @@ textToMaybe text
 
 nanosPerSecond :: Word64
 nanosPerSecond = 1000000000
+
+-- | This many seconds.
+seconds :: Integral a => a -> TimeDelta
+seconds n = timeDeltaFromNanos (toInteger n * toInteger nanosPerSecond)
 
 -- | A transition reads the configuration, reads and changes the engine, and
 -- emits the outputs for the runtime, in order.
