@@ -7,25 +7,21 @@ module Network.MQTT.Client.Session
   )
 where
 
-import Control.Concurrent.STM (TVar, atomically, stateTVar)
 import Control.Exception (SomeException, try)
-import Control.Monad (forM_, replicateM)
+import Control.Monad (forM_)
 import Data.Maybe (fromMaybe)
-import Data.Word (Word64)
-import GHC.Clock (getMonotonicTimeNSec)
+import Nanotime (currentTime)
 
 import Network.MQTT.Client.ConnectOptions (ConnectOptions (..), SessionPolicy (..))
 import Network.MQTT.Client.Internal (Client (..), clientSessionStore)
 import Network.MQTT.Core (ClientId, nullClientId)
-import Network.MQTT.Engine (Engine (..), SessionState (..), defaultEngine)
-import Network.MQTT.Engine.MonoTime (MonoTime (..))
-import Network.MQTT.Engine.RequestId (RequestId (..))
-import Network.MQTT.Session (Snapshot (..), SessionStore (..), loadSession, nowSeconds, restoreSession, snapshotFlowCount, snapshotSession)
+import Network.MQTT.Engine (Engine (..), SessionState (..), Snapshot (..), defaultEngine, restoredEngine, snapshot)
+import Network.MQTT.Session (SessionStore (..), decodeSnapshot, encodeSnapshot, nowSeconds)
 
 --------------------------------------------------------------------------------
 
-startingEngine :: ConnectOptions -> TVar Word64 -> IO Engine
-startingEngine options next
+startingEngine :: ConnectOptions -> IO Engine
+startingEngine options
   | Just store <- optionsSessionStore options
   , not (nullClientId clientId) =
       case optionsSession options of
@@ -35,7 +31,7 @@ startingEngine options next
         PersistentSession _ -> do
           stored <- sessionLoad store clientId
           now <- nowSeconds
-          case stored >>= loadSession now (optionsVersion options) of
+          case stored >>= decodeSnapshot now (optionsVersion options) of
             Just snap | snapshotClientId snap == clientId -> restore snap
             _ -> pure fresh
   | otherwise = pure fresh
@@ -48,10 +44,8 @@ startingEngine options next
 
     restore :: Snapshot -> IO Engine
     restore snap = do
-      requests <-
-        atomically (replicateM (snapshotFlowCount snap) (RequestId <$> stateTVar next (\n -> (n, n + 1))))
-      restoredAt <- MonoTime <$> getMonotonicTimeNSec
-      pure (restoreSession (optionsVersion options) requests restoredAt snap)
+      restoredAt <- currentTime
+      pure (restoredEngine (optionsVersion options) restoredAt snap)
 
 persistSession :: Client -> Engine -> IO ()
 persistSession client engine =
@@ -64,7 +58,7 @@ persistSession client engine =
                 maybe
                   (sessionDelete store clientId)
                   (sessionSave store clientId)
-                  (snapshotSession now engine)
+                  (snapshot engine >>= encodeSnapshot now (engineVersion engine))
             | sessionExists session = pure ()
             | otherwise = sessionDelete store clientId
       _ <- try action :: IO (Either SomeException ())

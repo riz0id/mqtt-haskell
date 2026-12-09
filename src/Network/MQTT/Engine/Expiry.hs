@@ -7,9 +7,9 @@ module Network.MQTT.Engine.Expiry
 where
 
 import Data.Coerce (coerce)
-import Data.Word (Word32)
+import Data.Word (Word32, Word64)
+import Nanotime (MonoTime, addTime, diffTime, tdMag, timeDeltaFromNanos)
 
-import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.State (Engine (..), nanosPerSecond)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet.Publish (PublishProperties (..))
@@ -28,24 +28,28 @@ withExpiry seconds message =
           {propMessageExpiryInterval = MessageExpiryInterval { getMessageExpiryInterval = Just (fromInteger seconds) }}
     }
 
--- | When a message requested at this clock reading expires. 'Nothing' when
--- the message has no Message Expiry Interval, or there is no clock yet.
-expiryDeadline :: Maybe MonoTime -> Message PublishProperties -> Maybe MonoTime
-expiryDeadline clock message = do
-  MonoTime now <- clock
-  interval <- expiryInterval message
-  pure MonoTime { getMonoTime = now + fromIntegral interval * nanosPerSecond }
+-- | When a message requested at this time expires. 'Nothing' when the
+-- message has no Message Expiry Interval.
+expiryDeadline :: MonoTime -> Message PublishProperties -> Maybe MonoTime
+expiryDeadline now message =
+  (\interval -> addTime now (timeDeltaFromNanos (fromIntegral interval * nanosPerSecond))) <$> expiryInterval message
 
 -- | The seconds left before the deadline, rounded up and never more than the
--- interval; zero once the deadline has passed. With no deadline or no clock,
--- the whole interval.
+-- interval; zero once the deadline has passed. With no deadline, the whole
+-- interval.
 remainingExpiry :: Engine -> Maybe MonoTime -> Word32 -> Integer
 remainingExpiry engine deadline interval =
-  case (deadline, engineClock engine) of
-    (Just (MonoTime end), Just (MonoTime now))
+  case deadline of
+    Just end
       | now >= end -> 0
-      | otherwise -> min (toInteger interval) (toInteger ((end - now - 1) `div` nanosPerSecond) + 1)
-    _ -> toInteger interval
+      | otherwise -> min (toInteger interval) (toInteger ((nanos - 1) `div` nanosPerSecond) + 1)
+      where
+        nanos :: Word64
+        nanos = tdMag (diffTime end now)
+    Nothing -> toInteger interval
+  where
+    now :: MonoTime
+    now = engineClock engine
 
 -- | The message with its Message Expiry Interval set to the seconds left, given
 -- by @remaining@ for that interval; 'Nothing' when none are left. A PUBLISH

@@ -53,6 +53,7 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word16, Word32, Word64)
+import Nanotime (MonoTime (..))
 import Test.QuickCheck
   ( Property,
     counterexample,
@@ -75,7 +76,6 @@ import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine (Engine (..), FlightTotals, InFlight (..), Negotiated (..), flightTotals)
 import Network.MQTT.Engine qualified as Engine (Stage (..))
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Codec (encodePacket)
 import Network.MQTT.Engine.Outcome (Outcome (..))

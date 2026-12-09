@@ -10,7 +10,6 @@ import Data.Text (Text)
 
 import Network.MQTT.Codec (DecodeError)
 import Network.MQTT.Core (PacketId)
-import Network.MQTT.Engine.MonoTime (MonoTime)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet (Packet)
@@ -36,9 +35,8 @@ data Input
   = Command Command
   | Received Packet
   | Malformed DecodeError
-  | Tick MonoTime
-    -- ^ the time now; the engine times what it sends from the last tick, so
-    -- a runtime that stopped ticking ticks again before 'CmdConnect'
+  | Tick
+    -- ^ time has passed: check the timers
   | TransportFailed IOError
   | Enqueued PacketId
   | AuthAnswer Auth

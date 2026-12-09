@@ -42,6 +42,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Word (Word32, Word64, Word8)
+import Nanotime (MonoTime (..))
 import Test.QuickCheck
 
 import Network.MQTT.Codec (DecodeError (..), ErrorClass (..))
@@ -77,7 +78,6 @@ import Network.MQTT.Engine
   )
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
-import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.Output (Output)
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..), Payload (..))

@@ -116,20 +116,20 @@ import Network.MQTT.TopicName (TopicName (..), mkTopicName)
 import Control.Applicative (Alternative(..))
 
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString
-encodePacket v pkt = do
-  (header, chunks) <- encodeBody v pkt
-  let body = ByteString.concat chunks
-  len <- remainingLength (ByteString.length body)
-  pure (ByteString.concat [ByteString.singleton header, len, body])
+encodePacket v pkt = ByteString.concat <$> encodeFrame v pkt
 
 -- | The encoded length of a packet, checked as 'encodePacket' checks it, but
 -- without building the bytes.
 encodedLength :: ProtocolVersion -> Packet -> Either EncodeError Int
-encodedLength v pkt = do
-  (_, chunks) <- encodeBody v pkt
-  let body = sum (map ByteString.length chunks)
-  len <- remainingLength body
-  pure (1 + ByteString.length len + body)
+encodedLength v pkt = sum . map ByteString.length <$> encodeFrame v pkt
+
+-- | The packet in pieces: the fixed header byte, the Remaining Length, then
+-- the body.
+encodeFrame :: MonadError EncodeError m => ProtocolVersion -> Packet -> m [ByteString]
+encodeFrame v pkt = do
+  (header, chunks) <- encodeBody v pkt
+  len <- remainingLength (sum (map ByteString.length chunks))
+  pure (ByteString.singleton header : len : chunks)
 
 remainingLength :: MonadError EncodeError m => Int -> m ByteString
 remainingLength n = maybe (throwError (RemainingLengthTooLarge n)) pure (encodeVarInt n)

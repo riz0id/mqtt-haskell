@@ -50,7 +50,7 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Word (Word64)
-import GHC.Clock (getMonotonicTimeNSec)
+import Nanotime (currentTime)
 import System.IO.Error (eofErrorType, mkIOError)
 import System.Timeout (timeout)
 
@@ -80,7 +80,6 @@ import Network.MQTT.Core (QoS (..))
 import Network.MQTT.Engine (Engine (..), forgetInbound, step)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Input (..))
-import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
@@ -153,9 +152,10 @@ engineLoop config client = go
       case event of
         Nothing -> pure (ClosedByUser, Nothing)
         Just input -> do
+          now <- currentTime
           let next :: Engine
               outputs :: [Output]
-              (next, outputs) = step config input engine
+              (next, outputs) = step config now input engine
           forM_ [reason | Close reason <- outputs] (atomically . markClosed client)
           closing <- perform False outputs
           maybe (go next) (\reason -> pure (reason, Just next)) closing
@@ -333,8 +333,7 @@ readSize = 4096
 
 tickerThread :: Client -> IO ()
 tickerThread client = forever do
-  now <- getMonotonicTimeNSec
-  atomically (post client (Tick (MonoTime now)))
+  atomically (post client Tick)
   threadDelay tickInterval
 
 tickInterval :: Int

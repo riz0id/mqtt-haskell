@@ -18,18 +18,22 @@ module Network.MQTT.Engine
     PublishWait (..),
     SavedFlow (..),
     savedFlows,
+    Snapshot (..),
+    snapshot,
     restoredEngine,
     forgetInbound,
     sessionOutlives,
     SessionState (..),
     PendingAck (..),
-    Waiting (..)
+    WaitingPublish (..),
+    WaitingRequest (..)
   )
 where
 
 import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (get, gets, runRWS)
 import Data.Maybe (isJust)
+import Nanotime (MonoTime)
 
 import Network.MQTT.Engine.Auth (receiveAuth, startReauth, stepAuthAnswer, stepAuthFailed)
 import Network.MQTT.Engine.Close
@@ -57,19 +61,19 @@ import Network.MQTT.Engine.Outbound
   )
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Engine.Session (PublishWait (..), SavedFlow (..), forgetInbound, restoredEngine, savedFlows, sessionOutlives)
+import Network.MQTT.Engine.Session (PublishWait (..), SavedFlow (..), Snapshot (..), forgetInbound, restoredEngine, savedFlows, sessionOutlives, snapshot)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (AckProperties (..), SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Auth qualified as Auth
 
--- | The engine's transition for one input, in the order the runtime must
--- carry out its outputs.
-step :: Config -> Input -> Engine -> (Engine, [Output])
-step config input engine = (engine', outputs)
+-- | The engine's transition for one input at this time, in the order the
+-- runtime must carry out its outputs.
+step :: Config -> MonoTime -> Input -> Engine -> (Engine, [Output])
+step config now input engine = (engine', outputs)
   where
-    ((), engine', outputs) = runRWS (dispatch input) config engine
+    ((), engine', outputs) = runRWS (dispatch input) config engine {engineClock = now}
 
 dispatch :: Input -> Transition ()
 dispatch Oversized = onOversized
@@ -82,9 +86,7 @@ dispatch (AuthAnswer answer) = stepAuthAnswer answer
 dispatch (AuthFailed detail) = stepAuthFailed detail
 dispatch ReadPaused = update (\engine -> engine {engineReadPaused = True})
 dispatch ReadResumed = update resumeReading
-dispatch (Tick now) = do
-  update (\engine -> engine {engineClock = Just now})
-  stepTick now
+dispatch Tick = stepTick
 
 dispatchCommand :: Command -> Transition ()
 dispatchCommand (CmdPublish requestId message) =

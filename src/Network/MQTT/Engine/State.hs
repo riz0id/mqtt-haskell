@@ -40,7 +40,9 @@ module Network.MQTT.Engine.State
     removeFlight,
     adjustFlight,
     quotaLeft,
-    Waiting (..),
+    WaitingPublish (..),
+    waitingPublishId,
+    WaitingRequest (..),
     waitingRequestId,
     PendingAck (..),
     Transition,
@@ -69,10 +71,10 @@ import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word64)
+import Nanotime (MonoTime (..))
 
 import Network.MQTT.Codec (encodedLength)
 import Network.MQTT.Core
@@ -82,7 +84,6 @@ import Network.MQTT.Core
     QoS (..)
   )
 import Network.MQTT.Engine.Config (Config)
-import Network.MQTT.Engine.MonoTime (MonoTime)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome)
 import Network.MQTT.Engine.Output (Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
@@ -107,8 +108,8 @@ data Engine = Engine
   , engineNegotiated :: Negotiated
   , engineInFlight :: Seq InFlight
   , engineFlightTotals :: FlightTotals
-  , engineWaitingPublishes :: Seq Waiting
-  , engineWaitingRequests :: Seq Waiting
+  , engineWaitingPublishes :: Seq WaitingPublish
+  , engineWaitingRequests :: Seq WaitingRequest
   , engineInboundQoS2 :: Set PacketId
   , engineInboundUnacked :: Set PacketId
   , engineAckQueue :: Seq PendingAck
@@ -120,7 +121,8 @@ data Engine = Engine
   , engineReadPaused :: Bool
   , engineConnectRequest :: Maybe RequestId
   , engineSession :: SessionState
-  , engineClock :: Maybe MonoTime
+  , engineClock :: MonoTime
+    -- ^ the time of the step under way
   , engineAuthExchange :: AuthExchange
   }
   deriving stock (Eq, Ord, Show)
@@ -155,7 +157,7 @@ defaultEngine =
     , engineReadPaused = False
     , engineConnectRequest = def
     , engineSession = def
-    , engineClock = def
+    , engineClock = MonoTime 0
     , engineAuthExchange = def
     }
 
@@ -295,14 +297,16 @@ defaultSession =
 
 -- InFlight --------------------------------------------------------------------
 
--- | A packet identifier in use. A publish dropped when its session resumed
--- has no request: its caller is answered, and it holds the identifier until
--- the server's acknowledgements end it.
+-- | A packet identifier in use.
 data InFlight = InFlight
   { flightRequestId :: Maybe RequestId
+    -- ^ the request to answer. A publish restored from a store has none.
   , flightPacketId :: PacketId
   , flightStage :: Stage
   , flightHoldsQuota :: Bool
+  , flightDropped :: Bool
+    -- ^ a publish not sent again when its session resumed. It holds the
+    -- identifier until the server's acknowledgements end it.
   }
   deriving stock (Eq, Ord, Show)
 
@@ -310,9 +314,9 @@ data InFlight = InFlight
 -- sent again on this connection.
 unsent :: InFlight -> Bool
 unsent flight =
-  isJust (flightRequestId flight)
-    && stageKind (flightStage flight) `elem` [PubackStage, PubrecStage]
+  stageKind (flightStage flight) `elem` [PubackStage, PubrecStage]
     && not (flightHoldsQuota flight)
+    && not (flightDropped flight)
 
 -- StageKind -------------------------------------------------------------------
 
@@ -427,16 +431,20 @@ quotaLeft engine = limit - fromIntegral (min (fromIntegral limit) held)
     held :: Int
     held = totalsHeld (engineFlightTotals engine)
 
--- | A request not yet sent. A publish keeps the time its message expires, if
--- it does.
-data Waiting
-  = WaitingPublish RequestId (Message PublishProperties) (Maybe MonoTime)
-  | WaitingSubscribe RequestId (NonEmpty Subscription) SubscribeProperties
+-- | A publish not yet sent, with the time its message expires, if it does.
+data WaitingPublish = WaitingPublish RequestId (Message PublishProperties) (Maybe MonoTime)
+  deriving stock (Eq, Ord, Show)
+
+waitingPublishId :: WaitingPublish -> RequestId
+waitingPublishId (WaitingPublish requestId _ _) = requestId
+
+-- | A SUBSCRIBE or UNSUBSCRIBE not yet sent.
+data WaitingRequest
+  = WaitingSubscribe RequestId (NonEmpty Subscription) SubscribeProperties
   | WaitingUnsubscribe RequestId (NonEmpty SubscriptionFilter) UnsubscribeProperties
   deriving stock (Eq, Ord, Show)
 
-waitingRequestId :: Waiting -> RequestId
-waitingRequestId (WaitingPublish requestId _ _) = requestId
+waitingRequestId :: WaitingRequest -> RequestId
 waitingRequestId (WaitingSubscribe requestId _ _) = requestId
 waitingRequestId (WaitingUnsubscribe requestId _ _) = requestId
 
@@ -467,10 +475,10 @@ resetTimers engine =
     }
 
 stamp :: Engine -> Engine
-stamp engine = engine {engineLastSent = engineClock engine}
+stamp engine = engine {engineLastSent = Just (engineClock engine)}
 
 heard :: Engine -> Engine
-heard engine = engine {engineLastReceived = engineClock engine}
+heard engine = engine {engineLastReceived = Just (engineClock engine)}
 
 -- | The runtime reads again. What it did not read while paused is not held
 -- against the server: the wait for PINGRESP starts over.
@@ -478,8 +486,8 @@ resumeReading :: Engine -> Engine
 resumeReading engine =
   engine
     { engineReadPaused = False
-    , engineLastReceived = engineClock engine
-    , enginePingSent = enginePingSent engine *> engineClock engine
+    , engineLastReceived = Just (engineClock engine)
+    , enginePingSent = engineClock engine <$ enginePingSent engine
     }
 
 checkOutbound :: Engine -> Packet -> Maybe LocalError

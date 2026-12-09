@@ -88,7 +88,7 @@ abandonSubRequests = do
     )
   mapM_ (mapM_ notConnected . flightRequestId) subscribes
   mapM_ (notConnected . waitingRequestId) (engineWaitingRequests engine)
-  mapM_ (notConnected . waitingRequestId) (engineWaitingPublishes engine)
+  mapM_ (notConnected . waitingPublishId) (engineWaitingPublishes engine)
   case engineAuthExchange engine of
     Exchange (Reauth requestId) _ -> notConnected requestId
     _ -> pure ()

@@ -4,10 +4,8 @@ module Network.MQTT.Session
   (
     SessionStore (..),
     Snapshot (..),
-    snapshotSession,
-    loadSession,
-    snapshotFlowCount,
-    restoreSession,
+    encodeSnapshot,
+    decodeSnapshot,
     nowSeconds
   )
 where
@@ -32,7 +30,7 @@ import Data.Maybe (catMaybes)
 import Data.Set qualified as Set
 import Data.Text.Encoding qualified as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
-import Data.Word (Word16, Word32, Word64, Word8)
+import Data.Word (Word16, Word64, Word8)
 
 import Network.MQTT.Codec (DecodeResult (..), decodePacket, encodePacket)
 import Network.MQTT.Core
@@ -42,10 +40,8 @@ import Network.MQTT.Core
     QoS (..),
     word16ToPacketId
   )
-import Network.MQTT.Engine (Engine (..), PublishWait (..), SavedFlow (..), SessionState (..), restoredEngine, savedFlows, sessionOutlives)
+import Network.MQTT.Engine (PublishWait (..), SavedFlow (..), Snapshot (..))
 import Network.MQTT.Engine.Expiry (ageMessage, expiryInterval)
-import Network.MQTT.Engine.MonoTime (MonoTime)
-import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
@@ -57,38 +53,31 @@ data SessionStore = SessionStore
   , sessionDelete :: ClientId -> IO ()
   }
 
-data Snapshot = Snapshot
-  { snapshotClientId :: ClientId
-  , snapshotExpiry :: Word32
-  , snapshotFlows :: [SavedFlow]
-  , snapshotInbound :: [PacketId]
-  }
-  deriving stock (Eq, Show)
-
 formatVersion :: Word8
 formatVersion = 2
 
-snapshotSession :: Word64 -> Engine -> Maybe ByteString
-snapshotSession now engine = do
-  guard (sessionExists session && sessionOutlives engine)
-  clientId <- sessionClientId session
-  flows <- traverse (encodeFlow (engineVersion engine) now) (savedFlows engine)
-  let clientBytes = Text.encodeUtf8 (getClientId clientId)
-      inbound = Set.toList (engineInboundQoS2 engine)
+-- | The bytes of a snapshot saved at this time, in seconds on the clock of
+-- 'nowSeconds'. 'Nothing' when one of its publishes cannot be encoded.
+encodeSnapshot :: Word64 -> ProtocolVersion -> Snapshot -> Maybe ByteString
+encodeSnapshot now version snap = do
+  flows <- traverse (encodeFlow version now) (snapshotFlows snap)
   pure . Lazy.toStrict . toLazyByteString $
     word8 formatVersion
-      <> word8 (levelOf (engineVersion engine))
+      <> word8 (levelOf version)
       <> word16BE (fromIntegral (ByteString.length clientBytes))
       <> byteString clientBytes
-      <> word32BE (sessionExpiry session)
+      <> word32BE (snapshotExpiry snap)
       <> word64BE now
       <> word32BE (fromIntegral (length flows))
       <> mconcat flows
       <> word32BE (fromIntegral (length inbound))
       <> mconcat [word16BE (packetIdValue packetId) | packetId <- inbound]
   where
-    session :: SessionState
-    session = engineSession engine
+    clientBytes :: ByteString
+    clientBytes = Text.encodeUtf8 (getClientId (snapshotClientId snap))
+
+    inbound :: [PacketId]
+    inbound = snapshotInbound snap
 
 -- | A publish is written with the time its message expires, in seconds on
 -- the clock of 'nowSeconds', or 0 when it does not expire.
@@ -109,23 +98,11 @@ encodeFlow version now flow =
     SavedRelease packetId ->
       pure (word8 3 <> word16BE (packetIdValue packetId))
 
-loadSession :: Word64 -> ProtocolVersion -> ByteString -> Maybe Snapshot
-loadSession now version bytes =
+-- | The snapshot in these bytes, read at this time. 'Nothing' when the bytes
+-- are not a snapshot of this version, or the session has expired.
+decodeSnapshot :: Word64 -> ProtocolVersion -> ByteString -> Maybe Snapshot
+decodeSnapshot now version bytes =
   either (const Nothing) Just (AP.parseOnly (snapshotParser now version <* AP.endOfInput) bytes)
-
-snapshotFlowCount :: Snapshot -> Int
-snapshotFlowCount = length . snapshotFlows
-
-restoreSession :: ProtocolVersion -> [RequestId] -> MonoTime -> Snapshot -> Engine
-restoreSession version requests restoredAt snap =
-  restoredEngine
-    version
-    (snapshotClientId snap)
-    (snapshotExpiry snap)
-    restoredAt
-    requests
-    (snapshotFlows snap)
-    (snapshotInbound snap)
 
 nowSeconds :: IO Word64
 nowSeconds = fromInteger . floor <$> getPOSIXTime

@@ -21,6 +21,7 @@ module Network.MQTT.Client
     closeReason,
     serverReference,
     ConnectError (..),
+    PublishResult (..),
     ConnectionClosed (..),
     tcpTransport
   )
@@ -56,7 +57,6 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time.Clock (DiffTime, diffTimeToPicoseconds)
 import Data.Word (Word64)
-import GHC.Clock (getMonotonicTimeNSec)
 import System.Timeout (timeout)
 
 import Network.MQTT.Client.ConnectOptions
@@ -92,7 +92,6 @@ import Network.MQTT.Core (ProtocolVersion (..), nullClientId)
 import Network.MQTT.Engine (Engine)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
-import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
@@ -118,8 +117,8 @@ connect :: ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
 connect options
   | Just err <- validateConnect options = refuseConnect options (ConnectLocalFailure err)
   | otherwise = do
+      initial <- startingEngine options `onException` closeQuietly (optionsTransport options)
       next <- newTVarIO 0
-      initial <- startingEngine options next `onException` closeQuietly (optionsTransport options)
       result <- connectFrom options next initial
       pure (either (Left . fst) Right result)
 
@@ -142,10 +141,6 @@ connectFrom options next initial = mask \restore -> do
     start :: IO Client
     start = do
       client <- newClient options next
-      -- The CONNECT is timed from the engine's last tick, which on reconnect
-      -- is the old connection's: tick before it.
-      now <- getMonotonicTimeNSec
-      atomically (writeTQueue (clientEvents client) (Tick (MonoTime now)))
       void (asyncWithUnmask (\unmask -> unmask (engineThread (optionsConfig options) client initial)))
       pure client
 
@@ -212,36 +207,28 @@ awaitConnect client outcome =
     LocalFailure NotConnected -> do
       reason <- atomically (awaitClosed client)
       failed reason
-    LocalFailure err -> do
+    _ -> do
       shutdown client
-      pure (Left (ConnectLocalFailure err))
-    PublishSent {} -> unexpected
-    PublishAcknowledged {} -> unexpected
-    PublishRejected {} -> unexpected
-    SubscribeResult {} -> unexpected
-    UnsubscribeResult {} -> unexpected
-    DisconnectDone {} -> unexpected
-    Reauthenticated {} -> unexpected
+      pure (Left (ConnectLocalFailure (failure outcome)))
   where
     failed :: CloseReason -> IO (Either ConnectError (Client, ConnAck))
     failed reason = do
       atomically (awaitFinished client)
-      pure (Left (closeToConnectError reason))
+      pure (Left (connectError reason))
 
-    unexpected :: IO (Either ConnectError (Client, ConnAck))
-    unexpected = do
-      shutdown client
-      pure (Left (ConnectLocalFailure NotConnected))
+-- | A close for silence is a timeout, like the one 'optionsConnectTimeout'
+-- sets.
+connectError :: CloseReason -> ConnectError
+connectError ClosedPingTimeout = ConnectTimeout
+connectError ClosedConnectSilence = ConnectTimeout
+connectError reason = ConnectClosed reason
 
-closeToConnectError :: CloseReason -> ConnectError
-closeToConnectError (ClosedRefused connAck) = ConnectRefused connAck
-closeToConnectError (ClosedTransport err) = ConnectTransportFailed err
-closeToConnectError (ClosedProtocolError code detail) = ConnectProtocolError code detail
-closeToConnectError (ClosedByServer packet) = ConnectDisconnected packet
-closeToConnectError (ClosedAuthFailed detail) = ConnectAuthFailed detail
-closeToConnectError ClosedPingTimeout = ConnectLocalFailure NotConnected
-closeToConnectError ClosedConnectSilence = ConnectTimeout
-closeToConnectError ClosedByUser = ConnectLocalFailure NotConnected
+-- | The error of an outcome that is not the result its request asked for.
+-- The engine answers a request with a result of its own kind or with a
+-- 'LocalFailure', so the second equation is not reached.
+failure :: Outcome -> LocalError
+failure (LocalFailure err) = err
+failure _ = NotConnected
 
 connectPacket :: ConnectOptions -> Connect
 connectPacket options =
@@ -297,16 +284,33 @@ newClient options next = do
       , clientStop = stop
       }
 
-publish :: Client -> Message PublishProperties -> IO Outcome
-publish client message = request client (`CmdPublish` message)
+publish :: Client -> Message PublishProperties -> IO (Either LocalError PublishResult)
+publish client message = published <$> request client (`CmdPublish` message)
+  where
+    published :: Outcome -> Either LocalError PublishResult
+    published PublishSent = Right Sent
+    published (PublishAcknowledged reason) = Right (Acknowledged reason)
+    published (PublishRejected reason) = Right (Rejected reason)
+    published outcome = Left (failure outcome)
 
-subscribe :: Client -> NonEmpty Subscription -> SubscribeProperties -> IO Outcome
+-- | The reason code the server gave each subscription, in order.
+subscribe :: Client -> NonEmpty Subscription -> SubscribeProperties -> IO (Either LocalError [ReasonCode])
 subscribe client subscriptions properties =
-  request client (\requestId -> CmdSubscribe requestId subscriptions properties)
+  subscribed <$> request client (\requestId -> CmdSubscribe requestId subscriptions properties)
+  where
+    subscribed :: Outcome -> Either LocalError [ReasonCode]
+    subscribed (SubscribeResult reasons) = Right reasons
+    subscribed outcome = Left (failure outcome)
 
-unsubscribe :: Client -> NonEmpty SubscriptionFilter -> UnsubscribeProperties -> IO Outcome
+-- | The reason code the server gave each filter, in order. MQTT 3.1.1 has
+-- none, so the list is empty.
+unsubscribe :: Client -> NonEmpty SubscriptionFilter -> UnsubscribeProperties -> IO (Either LocalError [ReasonCode])
 unsubscribe client filters properties =
-  request client (\requestId -> CmdUnsubscribe requestId filters properties)
+  unsubscribed <$> request client (\requestId -> CmdUnsubscribe requestId filters properties)
+  where
+    unsubscribed :: Outcome -> Either LocalError [ReasonCode]
+    unsubscribed (UnsubscribeResult reasons) = Right reasons
+    unsubscribed outcome = Left (failure outcome)
 
 -- | The next message. Once the connection has closed and nothing is left to
 -- take, throws 'ConnectionClosed'.
@@ -328,16 +332,20 @@ disconnect :: Client -> IO ()
 disconnect client = void (disconnectWith client (State.disconnectWith reasonNormalDisconnection))
 
 -- | Send this DISCONNECT and close the connection. A DISCONNECT that is
--- refused is not sent, and the connection stays open: the result is then a
--- 'LocalFailure' other than 'NotConnected'.
-disconnectWith :: Client -> Disconnect -> IO Outcome
+-- refused is not sent, and the connection stays open: the result is then an
+-- error other than 'NotConnected'.
+disconnectWith :: Client -> Disconnect -> IO (Either LocalError ())
 disconnectWith client packet = do
   outcome <- request client (`CmdDisconnect` packet)
   when (closing outcome) do
     atomically (awaitFinished client)
     closeQuietly (clientTransport client)
-  pure outcome
+  pure (disconnected outcome)
   where
+    disconnected :: Outcome -> Either LocalError ()
+    disconnected DisconnectDone = Right ()
+    disconnected outcome = Left (failure outcome)
+
     closing :: Outcome -> Bool
     closing (LocalFailure NotConnected) = True
     closing (LocalFailure _) = False
@@ -379,8 +387,13 @@ reconnect old options = do
     putBack :: Engine -> IO ()
     putBack engine = atomically (returnFinalEngine old engine)
 
-reauthenticate :: Client -> Auth -> IO Outcome
-reauthenticate client auth = request client (`CmdReauthenticate` auth)
+-- | Re-authenticate, and return the AUTH the server ended the exchange with.
+reauthenticate :: Client -> Auth -> IO (Either LocalError Auth)
+reauthenticate client auth = reauthenticated <$> request client (`CmdReauthenticate` auth)
+  where
+    reauthenticated :: Outcome -> Either LocalError Auth
+    reauthenticated (Reauthenticated final) = Right final
+    reauthenticated outcome = Left (failure outcome)
 
 closeReason :: Client -> IO (Maybe CloseReason)
 closeReason client = phaseReason <$> readTVarIO (clientPhase client)
@@ -409,13 +422,20 @@ request client command = do
     Just result -> atomically (readTMVar result)
 
 data ConnectError
-  = ConnectRefused ConnAck
-  | ConnectDisconnected Disconnect
-  | ConnectTransportFailed IOError
-  | ConnectProtocolError ReasonCode Text
+  = ConnectClosed CloseReason
+    -- ^ the connection closed before it was accepted
   | ConnectLocalFailure LocalError
-  | ConnectAuthFailed Text
   | ConnectTimeout
+  deriving stock (Eq, Show)
+
+-- | What became of a publish that was sent.
+data PublishResult
+  = Sent
+    -- ^ QoS 0: written to the transport
+  | Acknowledged ReasonCode
+    -- ^ QoS 1 PUBACK with a reason code below 0x80, or QoS 2 PUBCOMP
+  | Rejected ReasonCode
+    -- ^ PUBACK or PUBREC with a reason code of 0x80 or more
   deriving stock (Eq, Show)
 
 -- | What 'receive' throws once the connection has closed and nothing is left.

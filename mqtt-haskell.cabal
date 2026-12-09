@@ -45,6 +45,7 @@ library
     containers,
     data-default,
     mtl,
+    nanotime >=0.3.3 && <0.4,
     network,
     safe-exceptions >=0.1.7 && <0.2,
     stm,
@@ -75,7 +76,6 @@ library
     Network.MQTT.Engine.Connect
     Network.MQTT.Engine.Input
     Network.MQTT.Engine.Keepalive
-    Network.MQTT.Engine.MonoTime
     Network.MQTT.Engine.Outbound
     Network.MQTT.Engine.Outcome
     Network.MQTT.Engine.Output
@@ -133,6 +133,7 @@ test-suite mqtt-haskell-test
     directory,
     hedgehog,
     mqtt-haskell,
+    nanotime,
     process,
     QuickCheck,
     tasty,
