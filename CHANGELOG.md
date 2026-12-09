@@ -41,6 +41,19 @@ This is the first release, so these describe the API rather than changes:
   to keep sessions in memory, as before.
 - `CloseReason` has the constructor `ClosedConnectSilence`.
 - `LocalError` has the constructor `InvalidDisconnectReason`.
+- `LocalError` has the constructors `WildcardNotSupported`,
+  `SharedNotSupported` and `SubscriptionIdentifierNotSupported`. A SUBSCRIBE
+  that uses what the CONNACK said the server does not support fails with one
+  of them, and nothing is sent (v5 §3.2.2.3.11 to §3.2.2.3.13).
+- The Session Expiry Interval and Server Keep Alive of `ConnAckProperties`,
+  and the Session Expiry Interval of `DisconnectProperties`, are `Maybe`:
+  `Nothing` is the absent property and `Just 0` is an explicit 0.
+- A Session Expiry Interval in the CONNACK replaces the one the CONNECT asked
+  for (v5 §3.2.2.3.2), and a Server Keep Alive of 0 turns keep-alive off.
+- `integralToMessageExpiryInterval` returns in an `Alternative`, and gives
+  `empty` for a value that does not fit in four bytes.
+- PINGREQ is also sent when nothing has been received for the Keep Alive, so
+  a server that has gone silent is noticed while the client keeps sending.
 - A PUBLISH resent after a reconnect is checked against the new CONNACK's
   Maximum QoS and Retain Available. A resend the CONNACK no longer allows fails
   with `QoSNotSupported` or `RetainNotSupported`, and nothing is sent.
@@ -64,6 +77,21 @@ This is the first release, so these describe the API rather than changes:
   `NotConnected`, and `reconnect` sends it again if the session resumes
   ([MQTT-4.4.0-1]): delivery across a reconnect is at least once. A publish
   not yet sent fails with `NotConnected` and is never sent.
+- PUBACK and PUBREC go out when a message enters the delivery queue, so the
+  server does not send it again. Before exiting, call `receive` until it
+  fails with end of file, or the messages still queued are lost.
+- A QoS 2 message for which no PUBREC had gone out when the connection closed
+  is not returned by the closed handle. The server sends it again when the
+  session resumes, in the same process or from the store, and that copy is
+  delivered ([MQTT-4.4.0-1]). It is lost if the session does not resume.
+- While the application is not calling `receive` and the delivery queue is
+  full, the client stops reading. Acknowledgements for its own publishes wait
+  until it reads again, and the ping timeout is not counted meanwhile.
+- A write to a peer that has stopped reading ends when the ping timeout
+  closes the connection. With a Keep Alive of 0 it does not end by itself;
+  `disconnect` then returns after waiting for the ping timeout.
+- `transportClose` must make a blocked `transportSend` or `transportRecv`
+  return or throw.
 - The client never follows a server redirection (Server Reference).
 - No automatic reconnect with backoff.
 - No TLS transport yet, and no WebSocket transport.

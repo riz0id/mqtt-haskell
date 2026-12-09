@@ -35,7 +35,7 @@ import Engine.Scenario
 import Network.MQTT.ClientId (ClientId (..))
 import Network.MQTT.Codec (DecodeError (..), EncodeError (..), ErrorClass (..), encodePacket)
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), PublishWait (..), SavedFlow (..), SessionState (..), Stage (..), newEngine, quotaLeft, savedFlows, step)
+import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), PublishWait (..), SavedFlow (..), SessionState (..), Stage (..), defaultEngine, quotaLeft, savedFlows, step)
 import Network.MQTT.Session (Snapshot (..), loadSession, restoreSession, snapshotFlowCount, snapshotSession)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
@@ -102,6 +102,8 @@ tests =
     , testProperty "5.0: a session with no Session Expiry Interval ends with its connection; Session Present 1 closes with DISCONNECT 0x82 ([MQTT-3.1.2-23], [MQTT-3.2.2-4])" endedSessionRefused
     , testProperty "5.0: a user DISCONNECT ends a session with no Session Expiry Interval, as a close does ([MQTT-3.1.2-23])" endedByDisconnect
     , testProperty "5.0: a Session Expiry Interval of 60 keeps the session across the close and resumes it ([MQTT-3.1.2-23])" resumedSessionKept
+    , testProperty "5.0: a Session Expiry Interval in CONNACK replaces the CONNECT's (v5 §3.2.2.3.2)" serverSessionExpiry
+    , testProperty "5.0: a Session Expiry Interval of 0 in our DISCONNECT ends the session (v5 §3.14.2.2.2)" disconnectSessionExpiry
     , testProperty "3.1.1: a CleanSession 1 session ends with its connection; CleanSession 0 with Session Present 1 closes ([MQTT-3.1.2-6])" cleanSessionEnds311
     , testProperty "a refused reconnect keeps a session that outlives its connection ([MQTT-3.2.2-4])" refusedKeepsSession
     , testProperty "5.0: a session written and read back is the same session ([MQTT-3.1.2-23])" (snapshotRoundTrip MQTT50)
@@ -155,6 +157,10 @@ tests =
         , testProperty "Keep Alive 1: an AUTH reply before CONNACK restarts the silence, so the close comes later ([MQTT-3.1.2-20], [MQTT-3.1.2-30])" authReplyRestartsSilence
         , testProperty "Keep Alive 1: a resumed session's clock runs from the CONNECT, not the CONNACK ([MQTT-3.1.2-20])" pingFromConnectResumed
         , testProperty "Keep Alive 0: no PINGREQ is sent (v5 §3.1.2.10)" noPingKeepAliveZero
+        , testProperty "Keep Alive 1: a client that keeps sending to a silent server pings it, and the ping timeout closes" pingSilentServer
+        , testProperty "Keep Alive 1: with packets both ways within the interval no PINGREQ is sent" noPingBothWays
+        , testProperty "Keep Alive 1: while the runtime is not reading the ping timeout is not counted; it counts from the resume" pausedNoPingTimeout
+        , testProperty "Keep Alive 1: a PINGRESP read after the resume ends the wait that the resume restarted" resumedPingResp
         ]
     , testGroup
         "5.0 flow control and packet size"
@@ -194,8 +200,9 @@ tests =
         [ testProperty "5.0: a shared subscription with No Local is refused, nothing sent ([MQTT-3.8.3-4])" sharedNoLocalRefused
         , testProperty "5.0: No Local on a plain filter, and a shared filter without it, are sent ([MQTT-3.8.3-4])" sharedNoLocalAllowed
         , testProperty "5.0: Subscription Identifiers 1 and 268,435,455 are sent in the SUBSCRIBE properties (v5 §3.8.2.1.2)" subIdSent
-        , testProperty "5.0: wildcard, shared and identifier availability 0 refuse nothing (v5 §3.2.2.3.11 to §3.2.2.3.13)" availabilityNotRefused
-        , testProperty "5.0: the server's DISCONNECT 0xA2 after an unsupported SUBSCRIBE closes, no DISCONNECT back" availabilityServerDisconnect
+        , testProperty "5.0: wildcard, shared and identifier availability 0 each refuse the SUBSCRIBE, nothing sent (v5 §3.2.2.3.11 to §3.2.2.3.13)" availabilityRefused
+        , testProperty "5.0: the server's DISCONNECT 0xA2 after a SUBSCRIBE closes, no DISCONNECT back" availabilityServerDisconnect
+        , testProperty "with every packet identifier in use, a freed one goes to a waiting SUBSCRIBE before a waiting PUBLISH" freedIdentifierOrder
         , testProperty "5.0: options on the wire: QoS bits 0-1, No Local bit 2, RAP bit 3, Retain Handling bits 4-5 (v5 §3.8.3.1)" optionBits
         , testProperty "SUBACK codes, 0x8F included, pass through in filter order ([MQTT-3.9.3-1])" subAckPassThrough
         , testProperty "5.0: a SUBACK with too few codes sends DISCONNECT 0x82, then closes (plan §5.3)" (subAckMismatch50 (1 :| []))
@@ -279,7 +286,7 @@ run = runVersion MQTT311
 runVersion :: ProtocolVersion -> [Input] -> ([[Output]], Engine)
 runVersion version inputs = (outputs, final)
   where
-    (final, outputs) = mapAccumL (flip (step testConfig)) (newEngine version) inputs
+    (final, outputs) = mapAccumL (flip (step testConfig)) defaultEngine {engineVersion = version} inputs
 
 -- | The outputs of the last step.
 lastOutputs :: [Input] -> [Output]
@@ -682,7 +689,11 @@ serverKeepAlive =
     let keepAlive props =
           negotiatedKeepAlive
             (engineNegotiated (snd (runVersion MQTT50 [connect50 60 noConnectProperties, connAck50 0x00 props])))
-     in (keepAlive noConnAckProperties {CA.propServerKeepAlive = KeepAlive 5}, keepAlive noConnAckProperties) === (5, 60)
+     in ( keepAlive noConnAckProperties {CA.propServerKeepAlive = Just (KeepAlive 5)}
+        , keepAlive noConnAckProperties
+        , keepAlive noConnAckProperties {CA.propServerKeepAlive = Just KeepAliveDisabled}
+        )
+          === (5, 60, 0)
 
 -- | 5.0 Session Present 1 after Clean Start: the client sends DISCONNECT 0x82
 -- and closes (v5 [MQTT-3.2.2-2]; v5 §4.13.1), as for every error found in a
@@ -1302,9 +1313,9 @@ queuedFailAtClose =
      in counterexample (show (drop 2 steps)) $
           property
             ( [r | Complete r (LocalFailure NotConnected) <- steps !! 5] == [RequestId 6, RequestId 7]
-                && null (engineWaiting afterClose)
+                && null (engineWaitingPublishes afterClose)
                 && sentPublishes (last steps) == [(pid 1, True)]
-                && null (engineWaiting final)
+                && null (engineWaitingPublishes final)
             )
 
 -- | After Session Present 1 with a smaller Receive Maximum, resends count
@@ -1511,14 +1522,61 @@ resumedSessionKept =
 -- | The inputs of an accepted 5.0 connection with one QoS 1 publish in flight,
 -- its close, and a reconnect with Clean Start 0 and Session Present 1.
 sessionAfterClose :: ConnectProperties -> [Input]
-sessionAfterClose properties =
+sessionAfterClose properties = sessionAfter properties noConnAckProperties (TransportFailed (userError "gone"))
+
+-- | The same, with the properties of the first CONNACK and the input that
+-- closes the first connection.
+sessionAfter :: ConnectProperties -> ConnAckProperties -> Input -> [Input]
+sessionAfter properties accepting close =
   [ connectClean50 0 False properties
-  , connAckPresent50 False noConnAckProperties
+  , connAckPresent50 False accepting
   , publishN 5 AtLeastOnce 1
-  , TransportFailed (userError "gone")
+  , close
   , connectClean50 9 False properties
   , connAckPresent50 True noConnAckProperties
   ]
+
+-- | The server's Session Expiry Interval is the one the session has (v5
+-- §3.2.2.3.2). The CONNECT asks for 60 and the CONNACK says 0: the session
+-- ends with the connection, so a Session Present 1 reconnect closes with
+-- DISCONNECT 0x82 and resends nothing. The CONNECT asks for none and the
+-- CONNACK says 60: the session is kept and the publish is resent.
+serverSessionExpiry :: Property
+serverSessionExpiry =
+  once $
+    let told interval = noConnAckProperties {CA.propSessionExpiryInterval = Just interval}
+        asked interval = noConnectProperties {C.propSessionExpiryInterval = interval}
+        gone = TransportFailed (userError "gone")
+        shortened = lastOutputs50 (sessionAfter (asked (SessionExpiryInterval 60)) (told SessionEndsOnClose) gone)
+        lengthened = lastOutputs50 (sessionAfter (asked SessionEndsOnClose) (told (SessionExpiryInterval 60)) gone)
+     in counterexample (show (shortened, lengthened)) $
+          property
+            ( sentDisconnects shortened == [ReasonCode 0x82]
+                && null (sentPublishes shortened)
+                && sentPublishes lengthened == [(pid 1, True)]
+            )
+
+-- | A DISCONNECT of ours with a Session Expiry Interval of 0 ends a session
+-- that had 60 seconds (v5 §3.14.2.2.2): a Session Present 1 reconnect closes
+-- with DISCONNECT 0x82 and resends nothing. The DISCONNECT carries the
+-- property.
+disconnectSessionExpiry :: Property
+disconnectSessionExpiry =
+  once $
+    let ending = Disconnect {disconnectReason = ReasonCode 0, disconnectProperties = noDisconnectProperties {D.propSessionExpiryInterval = Just SessionEndsOnClose}}
+        inputs =
+          sessionAfter
+            noConnectProperties {C.propSessionExpiryInterval = SessionExpiryInterval 60}
+            noConnAckProperties
+            (Command (CmdDisconnect (RequestId 6) ending))
+        (steps, _) = runVersion MQTT50 inputs
+        outputs = last steps
+     in counterexample (show steps) $
+          property
+            ( [d | Send (DisconnectPacket d) <- steps !! 3] == [ending]
+                && sentDisconnects outputs == [ReasonCode 0x82]
+                && null (sentPublishes outputs)
+            )
 
 -- | On 3.1.1 a CleanSession 1 session ends with its connection; a reconnect
 -- with CleanSession 0 and Session Present 1 has nothing to resume, so the
@@ -2328,39 +2386,84 @@ subIdSent =
             .&&. property (all (hasId [0x0B, 0x01]) (wire 1))
             .&&. property (all (hasId [0x0B, 0xFF, 0xFF, 0xFF, 0x7F]) (wire 268435455))
 
--- | The specification puts no MUST NOT on the client when the CONNACK says
--- wildcard subscriptions, Subscription Identifiers or shared subscriptions
--- are not supported; it makes the SUBSCRIBE a Protocol Error for the server,
--- which answers it (v5 §3.2.2.3.11 to §3.2.2.3.13). So the engine sends it.
-availabilityNotRefused :: Property
-availabilityNotRefused =
+-- | When the CONNACK says wildcard subscriptions, Subscription Identifiers or
+-- shared subscriptions are not supported, a SUBSCRIBE that uses one is a
+-- Protocol Error for the server (v5 §3.2.2.3.11 to §3.2.2.3.13). The engine
+-- refuses it, as it refuses a PUBLISH above the Maximum QoS: the request
+-- fails, nothing is sent and the connection stays open. A SUBSCRIBE that
+-- uses none of the three is sent under the same CONNACK, and each one is
+-- sent when the CONNACK does not turn it off.
+availabilityRefused :: Property
+availabilityRefused =
   once $
-    let unavailable =
+    let noWildcard = noConnAckProperties {CA.propWildcardSubscriptionAvailable = False}
+        noShared = noConnAckProperties {CA.propSharedSubscriptionAvailable = False}
+        noSubId = noConnAckProperties {CA.propSubscriptionIdentifierAvailable = False}
+        none =
           noConnAckProperties
             { CA.propWildcardSubscriptionAvailable = False
             , CA.propSubscriptionIdentifierAvailable = False
             , CA.propSharedSubscriptionAvailable = False
             }
-        subscriptions = Subscription (PlainFilter (TopicFilter "a/+")) (plainOptions AtMostOnce) :| [Subscription sharedA (plainOptions AtMostOnce)]
-        (steps, final) = runVersion MQTT50 (connected50 unavailable ++ [subscribeWith subscriptions (withId 9)])
-        negotiated = engineNegotiated final
-     in counterexample (show (last steps)) $
+        shared = Subscription sharedA (plainOptions AtMostOnce) :| []
+        requests =
+          [ (one "a/+", noSubscribeProperties)
+          , (one "a/#", noSubscribeProperties)
+          , (shared, noSubscribeProperties)
+          , (one "a", withId 9)
+          ]
+        outcome limits (subscriptions, properties) =
+          runVersion MQTT50 (connected50 limits ++ [subscribeWith subscriptions properties])
+        refusals limits = [[err | Complete _ (LocalFailure err) <- last steps] | (steps, _) <- map (outcome limits) requests]
+        sends limits = [length (sentSubscribes (last steps)) | (steps, _) <- map (outcome limits) requests]
+        open limits = [engineConnState final == Connected | (_, final) <- map (outcome limits) requests]
+     in counterexample (show (map refusals [noWildcard, noShared, noSubId, none])) $
           property
-            ( length (sentSubscribes (last steps)) == 1
-                && not (negotiatedWildcardAvailable negotiated)
-                && not (negotiatedSubIdAvailable negotiated)
-                && not (negotiatedSharedAvailable negotiated)
+            ( refusals noWildcard == [[WildcardNotSupported], [WildcardNotSupported], [], []]
+                && sends noWildcard == [0, 0, 1, 1]
+                && refusals noShared == [[], [], [SharedNotSupported], []]
+                && sends noShared == [1, 1, 0, 1]
+                && refusals noSubId == [[], [], [], [SubscriptionIdentifierNotSupported]]
+                && sends noSubId == [1, 1, 1, 0]
+                && sends none == [0, 0, 0, 0]
+                && sends noConnAckProperties == [1, 1, 1, 1]
+                && and (open none)
+                && length (sentSubscribes (last (fst (outcome none (one "a", noSubscribeProperties))))) == 1
             )
 
--- | The server's answer to an unsupported SUBSCRIBE, DISCONNECT 0xA2 here,
--- closes with 'ClosedByServer'; nothing is sent back ([MQTT-3.14.4-1]).
+-- | All 65,535 packet identifiers are taken by SUBSCRIBEs awaiting SUBACK. A
+-- QoS 1 publish and then a subscribe wait for one. The SUBACK that frees
+-- identifier 1 sends the waiting SUBSCRIBE with it, though the publish was
+-- asked for first; the SUBACK that frees identifier 2 sends the PUBLISH.
+freedIdentifierOrder :: Property
+freedIdentifierOrder =
+  once $
+    let full = connected50 noConnAckProperties ++ map subscribeN [10 .. 65544]
+        waiting = full ++ [publishN 5 AtLeastOnce 1, subscribeN 6]
+        (steps, final) = runVersion MQTT50 (waiting ++ [subAck 1 (0x00 :| []), subAck 2 (0x00 :| [])])
+        (_, queued) = runVersion MQTT50 waiting
+        first = steps !! (length steps - 2)
+        second = last steps
+     in counterexample (show (first, second)) $
+          property
+            ( length (inUse queued) == 65535
+                && (length (engineWaitingPublishes queued), length (engineWaitingRequests queued)) == (1, 1)
+                && map subscribePacketId (sentSubscribes first) == [PacketId 1]
+                && null (sentPublishes first)
+                && sentPublishes second == [(pid 2, False)]
+                && null (sentSubscribes second)
+                && (null (engineWaitingPublishes final) && null (engineWaitingRequests final))
+            )
+
+-- | A server's DISCONNECT 0xA2 after a SUBSCRIBE closes with
+-- 'ClosedByServer'; nothing is sent back ([MQTT-3.14.4-1]).
 availabilityServerDisconnect :: Property
 availabilityServerDisconnect =
   once $
     let disconnect = Disconnect {disconnectReason = ReasonCode 0xA2, disconnectProperties = noDisconnectProperties}
         outputs =
           lastOutputs50
-            ( connected50 noConnAckProperties {CA.propWildcardSubscriptionAvailable = False}
+            ( connected50 noConnAckProperties
                 ++ [subscribeWith (one "a/#") noSubscribeProperties, Received (DisconnectPacket disconnect)]
             )
      in counterexample (show outputs) $
@@ -2552,7 +2655,7 @@ expiryWaitingExpired =
             ( steps !! 5 == [Complete (RequestId 6) (LocalFailure MessageExpired)]
                 && not (any isSend outputs)
                 && null (inUse final)
-                && null (engineWaiting final)
+                && null (engineWaitingPublishes final)
                 && null (engineInFlight final)
             )
 
@@ -2759,7 +2862,7 @@ expiryTickBlocked =
           property
             ( null early
                 && expired == [Complete (RequestId 6) (LocalFailure MessageExpired)]
-                && length (engineWaiting final) == 1
+                && length (engineWaitingPublishes final) == 1
                 && sentExpiries afterAck == [(pid 1, False, Nothing)]
             )
 
@@ -3203,7 +3306,7 @@ connAckRefusal =
 -- configuration.
 lastOutputsWith :: Config -> [Input] -> [Output]
 lastOutputsWith config inputs =
-  case snd (mapAccumL (flip (step config)) (newEngine MQTT50) inputs) of
+  case snd (mapAccumL (flip (step config)) defaultEngine {engineVersion = MQTT50} inputs) of
     [] -> []
     steps -> last steps
 
@@ -3279,6 +3382,110 @@ pingRepeatsUntilTimeout =
                     && closed - firstPing < timeout + lead
                     && all (< closed) pings
                 )
+            _ -> property False
+
+-- | The ticks of 'ticksTo', each second one followed by these inputs: one
+-- group every 500 ms.
+ticksWith :: Word64 -> [Input] -> [Input]
+ticksWith end extra = concat (zipWith (\n tick -> if even n then tick : extra else [tick]) [0 :: Int ..] (ticksTo end))
+
+-- | The times of the 'Tick' steps that close with a ping timeout.
+pingTimeouts :: [Input] -> [[Output]] -> [Word64]
+pingTimeouts inputs steps = [t | (Tick (MonoTime t), outputs) <- zip inputs steps, Close ClosedPingTimeout <- outputs]
+
+-- | Keep Alive 1, a QoS 0 publish every 500 ms and a server that sends
+-- nothing after CONNACK. The publishes keep the time since the last packet
+-- sent below the Keep Alive, so no PINGREQ is due for the server's sake; one
+-- goes out because nothing was received for the interval, and with no
+-- PINGRESP the ping timeout closes the connection.
+pingSilentServer :: Property
+pingSilentServer =
+  once $
+    let inputs =
+          [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties]
+            ++ ticksWith 6000 [publishN 5 AtMostOnce 1]
+        (steps, _) = runVersion MQTT50 inputs
+        pings = pingTimes inputs steps
+        closes = pingTimeouts inputs steps
+        timeout = configPingTimeout testConfig
+        lead = configPingLead testConfig
+     in counterexample (show (pings, closes)) $
+          case (pings, closes) of
+            ([ping], [closed]) ->
+              property (ping <= 1000000000 && closed - ping >= timeout && closed - ping < timeout + lead)
+            _ -> property False
+
+-- | The same with a QoS 0 PUBLISH from the server every 500 ms too: packets
+-- go both ways within the interval, so no PINGREQ is sent and the connection
+-- stays open.
+noPingBothWays :: Property
+noPingBothWays =
+  once $
+    let inbound =
+          Received
+            ( PublishPacket
+                Publish
+                  { publishDup = False
+                  , publishPacketId = Nothing
+                  , publishMessage =
+                      Message
+                        { messageTopic = TopicName "t"
+                        , messagePayload = Payload "x"
+                        , messageQoS = AtMostOnce
+                        , messageRetain = False
+                        , messageProperties = noPublishProperties
+                        }
+                  }
+            )
+        inputs =
+          [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties]
+            ++ ticksWith 6000 [publishN 5 AtMostOnce 1, inbound]
+        (steps, final) = runVersion MQTT50 inputs
+     in counterexample (show (pingTimes inputs steps)) $
+          property (null (pingTimes inputs steps) && engineConnState final == Connected)
+
+-- | Keep Alive 1 and no PINGRESP, as in 'pingRepeatsUntilTimeout', but the
+-- runtime says it stopped reading: the PINGREQs keep going out, and eight
+-- seconds pass with no ping timeout, since a PINGRESP could not have been
+-- read. Once the runtime reads again the timeout is counted from that point.
+pausedNoPingTimeout :: Property
+pausedNoPingTimeout =
+  once $
+    let paused = [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties, tickMs 0, ReadPaused] ++ drop 1 (ticksTo 8000)
+        later = [Tick (MonoTime (t * 1000000)) | t <- [8100, 8350 .. 12000]]
+        inputs = paused ++ [ReadResumed] ++ later
+        (pausedSteps, stillPaused) = runVersion MQTT50 paused
+        (steps, _) = runVersion MQTT50 inputs
+        resumedAt = 7850000000
+        timeout = configPingTimeout testConfig
+        lead = configPingLead testConfig
+     in counterexample (show (pingTimes inputs steps, pingTimeouts inputs steps)) $
+          case pingTimeouts inputs steps of
+            [closed] ->
+              property
+                ( length (pingTimes paused pausedSteps) >= 7
+                    && engineConnState stillPaused == Connected
+                    && closed - resumedAt >= timeout
+                    && closed - resumedAt < timeout + lead
+                )
+            _ -> property False
+
+-- | After the same pause, a PINGRESP read once the runtime reads again ends
+-- that wait. The server then stays silent, so a later PINGREQ times out: the
+-- close comes later than it would counted from the resume.
+resumedPingResp :: Property
+resumedPingResp =
+  once $
+    let inputs =
+          [connect50 1 noConnectProperties, connAck50 0x00 noConnAckProperties, tickMs 0, ReadPaused]
+            ++ drop 1 (ticksTo 8000)
+            ++ [ReadResumed, Received PingRespPacket]
+            ++ [Tick (MonoTime (t * 1000000)) | t <- [8100, 8350 .. 13000]]
+        (steps, _) = runVersion MQTT50 inputs
+        resumedAt = 7850000000
+     in counterexample (show (pingTimes inputs steps, pingTimeouts inputs steps)) $
+          case pingTimeouts inputs steps of
+            [closed] -> property (closed - resumedAt >= configPingTimeout testConfig + configPingLead testConfig)
             _ -> property False
 
 -- | A DISCONNECT request is checked against the server's Maximum Packet Size

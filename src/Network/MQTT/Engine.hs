@@ -3,7 +3,7 @@
 module Network.MQTT.Engine
   (
     Engine (..),
-    newEngine,
+    defaultEngine,
     step,
     AuthExchange (..),
     AuthKind (..),
@@ -11,12 +11,15 @@ module Network.MQTT.Engine
     ConnState (..),
     InFlight (..),
     Stage (..),
+    FlightTotals (..),
+    flightTotals,
     quotaLeft,
     Negotiated (..),
     PublishWait (..),
     SavedFlow (..),
     savedFlows,
     restoredEngine,
+    forgetInbound,
     sessionOutlives,
     SessionState (..),
     PendingAck (..),
@@ -24,6 +27,7 @@ module Network.MQTT.Engine
   )
 where
 
+import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (get, gets, runRWS)
 import Data.Maybe (isJust)
 
@@ -53,7 +57,7 @@ import Network.MQTT.Engine.Outbound
   )
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Engine.Session (PublishWait (..), SavedFlow (..), restoredEngine, savedFlows, sessionOutlives)
+import Network.MQTT.Engine.Session (PublishWait (..), SavedFlow (..), forgetInbound, restoredEngine, savedFlows, sessionOutlives)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (AckProperties (..), SomeAck (..))
@@ -76,6 +80,8 @@ dispatch (TransportFailed err) = onTransportFailed err
 dispatch (Enqueued packetId) = stepEnqueued packetId
 dispatch (AuthAnswer answer) = stepAuthAnswer answer
 dispatch (AuthFailed detail) = stepAuthFailed detail
+dispatch ReadPaused = update (\engine -> engine {engineReadPaused = True})
+dispatch ReadResumed = update resumeReading
 dispatch (Tick now) = do
   update (\engine -> engine {engineClock = Just now})
   stepTick now
@@ -100,6 +106,7 @@ dispatchCommand (CmdConnect requestId connect) = do
 receivePacket :: Packet -> Transition ()
 receivePacket packet = do
   engine <- get
+  when (live engine) (update heard)
   if live engine && negotiatedProblemInfoOff (engineNegotiated engine) && carriesReasonText packet
     then protocolError "Reason String or User Property with Request Problem Information 0"
     else dispatchReceived packet

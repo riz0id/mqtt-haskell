@@ -34,7 +34,7 @@ data ConnAck = ConnAck
   , connAckProperties :: ConnAckProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- ConnAckResult ---------------------------------------------------------------
 
@@ -42,7 +42,7 @@ data ConnAck = ConnAck
 data ConnAckResult
   = ConnAckV311 ConnectReturnCode
   | ConnAckV50 ReasonCode
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- ConnectReturnCode -----------------------------------------------------------
 
@@ -96,20 +96,22 @@ instance Enum ConnectReturnCode where
 
 -- | The properties allowed in a CONNACK packet (v5 §3.2.2.3, Table 2-4).
 data ConnAckProperties = ConnAckProperties
-  { propSessionExpiryInterval :: SessionExpiryInterval
-    -- ^ 0x11, Four Byte Integer
+  { propSessionExpiryInterval :: Maybe SessionExpiryInterval
+    -- ^ 0x11, Four Byte Integer. 'Nothing' is the absence of the property:
+    -- the Session Expiry Interval sent in CONNECT stands.
     --
-    -- Default: the Session Expiry Interval sent in CONNECT.
+    -- Default: 'Nothing'.
   , propAssignedClientIdentifier :: Text
     -- ^ 0x12, UTF-8 string. 'Text.empty' is the same as sending an empty
     -- 'propAssignedClientIdentifier', or 'propAssignedClientIdentifier' is
     -- absent.
     --
     -- Default: @Text.empty@.
-  , propServerKeepAlive :: KeepAlive
-    -- ^ 0x13, Two Byte Integer
+  , propServerKeepAlive :: Maybe KeepAlive
+    -- ^ 0x13, Two Byte Integer. 'Nothing' is the absence of the property:
+    -- the Keep Alive the client sent in CONNECT stands.
     --
-    -- Default: the "Keep Alive" value the client sent in CONNECT.
+    -- Default: 'Nothing'.
   , propAuthenticationMethod :: Text
     -- ^ 0x15, UTF-8 string. An empty 'propAuthenticationMethod' (i.e. the bytes
     -- @15 00 00@ or the absence of a value) is interpreted as the absence of

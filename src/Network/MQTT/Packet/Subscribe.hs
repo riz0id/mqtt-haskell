@@ -24,7 +24,7 @@ data Subscribe = Subscribe
   , subscribeSubscriptions :: NonEmpty Subscription
     -- ^ at least one filter with its options
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- SubscribeProperties ---------------------------------------------------------
 

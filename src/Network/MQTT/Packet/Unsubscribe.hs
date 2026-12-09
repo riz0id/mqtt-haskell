@@ -23,7 +23,7 @@ data Unsubscribe = Unsubscribe
   , unsubscribeFilters :: NonEmpty SubscriptionFilter
     -- ^ at least one filter to remove
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- UnsubscribeProperties -------------------------------------------------------
 

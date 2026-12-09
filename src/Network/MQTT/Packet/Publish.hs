@@ -24,7 +24,7 @@ data Publish = Publish
   , publishMessage :: Message PublishProperties
     -- ^ the message carried by the packet
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- PublishProperties -----------------------------------------------------------
 

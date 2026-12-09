@@ -72,7 +72,7 @@ import Engine.Scenario
     noDisconnectProperties,
     testConfig
   )
-import Network.MQTT.Engine (Engine (..), InFlight (..), Negotiated (..))
+import Network.MQTT.Engine (Engine (..), FlightTotals, InFlight (..), Negotiated (..), flightTotals)
 import Network.MQTT.Engine qualified as Engine (Stage (..))
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
@@ -94,6 +94,7 @@ import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
+import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.PacketId (PacketId (..))
 import Network.MQTT.Property
@@ -106,6 +107,8 @@ import Network.MQTT.Property qualified as Property
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.QoS (QoS (..))
 import Network.MQTT.ReasonCode (ReasonCode (..), reasonProtocolError)
+import Network.MQTT.Subscription (Subscription (..))
+import Network.MQTT.SubscriptionFilter (SharedFilter (..), SubscriptionFilter (..), TopicFilter (..))
 import Network.MQTT.TopicName (TopicName (..))
 
 -- | One property per invariant, 500 random sequences each. The first five
@@ -132,6 +135,8 @@ tests =
     , testProperty "5.0: a PUBLISH's Message Expiry Interval is above 0 and at most the requested one" (holds MessageExpiry)
     , testProperty "AUTH is sent only on 5.0, with the CONNECT's method and reason 0x18 or 0x19" (holds AuthRules)
     , testProperty "with ticks at most the ping lead apart, the gap between packets sent never exceeds the Keep Alive ([MQTT-3.1.2-23])" (holds KeepAliveGap)
+    , testProperty "5.0: no SUBSCRIBE uses what the CONNACK said the server does not support" (holds SubscribeAvailability)
+    , testProperty "the engine's totals over its in-flight messages are those of the messages" (holds FlightTotalsAgree)
     ]
 
 -- | The property for one invariant: no step of any scenario violates it.
@@ -237,6 +242,14 @@ data Invariant
     -- at a 'Tick', provided every 'Tick' since then came at most
     -- 'configPingLead' after the one before, whether or not a PINGREQ is
     -- outstanding (v3 [MQTT-3.1.2-23]; v5 §3.1.2.10)
+  | FlightTotalsAgree
+    -- ^ the totals the engine keeps beside its in-flight messages (the
+    -- identifiers in use, the units of quota held, the publishes awaiting a
+    -- resend) are the totals of those messages after every step
+  | SubscribeAvailability
+    -- ^ no SUBSCRIBE sent on an open connection has a wildcard, a shared
+    -- subscription or a Subscription Identifier that the CONNACK that opened
+    -- it said the server does not support (v5 §3.2.2.3.11 to §3.2.2.3.13)
   deriving stock (Eq, Show)
 
 -- Model -----------------------------------------------------------------------
@@ -260,6 +273,11 @@ data Model = Model
     -- ^ the server's Receive Maximum from the CONNACK of this connection
   , modelMaxPacket :: Maybe Integer
     -- ^ the server's Maximum Packet Size from the CONNACK of this connection
+  , modelWildcardAvailable :: Bool
+  , modelSharedAvailable :: Bool
+  , modelSubIdAvailable :: Bool
+    -- ^ the three availability flags from the CONNACK of this connection;
+    -- True when absent or with no connection
   , modelQuotaHeld :: [PacketId]
     -- ^ QoS 1 and 2 PUBLISHes sent on this connection and not yet
     -- acknowledged
@@ -277,8 +295,8 @@ data Model = Model
     -- ^ the Authentication Method of the last CONNECT sent
   , modelSessionOutlives :: Bool
     -- ^ whether the session of this connection outlives it: a positive
-    -- Session Expiry Interval on 5.0, CleanSession 0 on 3.1.1 (see
-    -- 'connectOutlives')
+    -- Session Expiry Interval on 5.0, the CONNACK's if it has one (v5
+    -- §3.2.2.3.2), and CleanSession 0 on 3.1.1 (see 'connectOutlives')
   , modelHasSession :: Bool
     -- ^ whether a CONNACK has accepted a connection since the last CONNECT
     -- with Clean Start 1, so that the client holds session state; without it
@@ -298,6 +316,9 @@ initialModel =
     , modelPubrelSent = []
     , modelReceiveMax = 65535
     , modelMaxPacket = Nothing
+    , modelWildcardAvailable = True
+    , modelSharedAvailable = True
+    , modelSubIdAvailable = True
     , modelQuotaHeld = []
     , modelResendable = []
     , modelAliasMax = 0
@@ -406,10 +427,15 @@ input (Received packet) model =
                   { modelConn = Open
                   , modelReceiveMax = fromIntegral (Property.getReceiveMaximum (CA.propReceiveMaximum props))
                   , modelMaxPacket = toInteger <$> packetSizeToWord32 (CA.propMaximumPacketSize props)
+                  , modelWildcardAvailable = CA.propWildcardSubscriptionAvailable props
+                  , modelSharedAvailable = CA.propSharedSubscriptionAvailable props
+                  , modelSubIdAvailable = CA.propSubscriptionIdentifierAvailable props
                   , modelQuotaHeld = []
                   , modelAliasMax = fromIntegral (CA.propTopicAliasMaximum props)
                   , modelAliases = []
                   , modelHasSession = True
+                  , modelSessionOutlives =
+                      maybe (modelSessionOutlives model) (> SessionEndsOnClose) (CA.propSessionExpiryInterval props)
                   }
            in if connAckSessionPresent ca
                 then opened {modelResendable = [pid | (pid, stage) <- modelOut model, publishStage stage]}
@@ -771,8 +797,27 @@ checkAuth version model packet =
 checkLimits :: ProtocolVersion -> Model -> Model -> Packet -> [(Invariant, String)]
 checkLimits version before after packet
   | modelConn before /= Open = []
-  | otherwise = quota ++ size
+  | otherwise = quota ++ size ++ availability
   where
+    availability =
+      [ (SubscribeAvailability, "SUBSCRIBE with " ++ what ++ ", which the CONNACK said is not supported")
+      | SubscribePacket s <- [packet]
+      , let filters = map subscriptionFilter (toList (subscribeSubscriptions s))
+      , (used, what) <-
+          [ (any wildcard filters && not (modelWildcardAvailable before), "a wildcard (v5 §3.2.2.3.11)")
+          , (any shared filters && not (modelSharedAvailable before), "a shared subscription (v5 §3.2.2.3.13)")
+          ,
+            ( isJust (S.propSubscriptionIdentifier (subscribeProperties s)) && not (modelSubIdAvailable before)
+            , "a Subscription Identifier (v5 §3.2.2.3.12)"
+            )
+          ]
+      , used
+      ]
+    wildcard filt = Text.any (\c -> c == '+' || c == '#') (filterText filt)
+    filterText (PlainFilter (TopicFilter text)) = text
+    filterText (SharedSubscription (SharedFilter _ (TopicFilter text))) = text
+    shared (SharedSubscription _) = True
+    shared (PlainFilter _) = False
     quota =
       [ ( ReceiveMaximum
         , show (length (modelQuotaHeld after))
@@ -926,13 +971,22 @@ messageExpiry model trace =
       | otherwise = Nothing
 
 -- | The engine's own record agrees: no identifier is held twice by the
--- in-flight messages and the pending SUBSCRIBEs and UNSUBSCRIBEs.
+-- in-flight messages and the pending SUBSCRIBEs and UNSUBSCRIBEs, and the
+-- totals it keeps beside the flights are the totals of those flights.
 engineState :: Engine -> [(Invariant, String)]
 engineState engine =
   [ (UniquePacketIds, "engine holds an identifier twice: " ++ show held)
   | nub held /= held
   ]
+    ++ [ ( FlightTotalsAgree
+         , "engine's flight totals " ++ show (engineFlightTotals engine) ++ " are not those of its flights, " ++ show totals
+         )
+       | engineFlightTotals engine /= totals
+       ]
   where
+    totals :: FlightTotals
+    totals = flightTotals (engineInFlight engine)
+
     held :: [PacketId]
     held = map flightPacketId (toList (engineInFlight engine))
 

@@ -23,6 +23,7 @@ import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
+import Network.MQTT.Packet.Disconnect qualified as Disconnect
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
@@ -157,6 +158,19 @@ connackTests =
             ++ [0x27, 0x00, 0x01, 0x00, 0x00, 0x28, 0x00, 0x2A, 0x00]
         )
         (ConnAckPacket (ConnAck True (ConnAckV50 (ReasonCode 0)) connAckProps)),
+      -- A Session Expiry Interval 0x11 = 0 (5) and a Server Keep Alive 0x13 =
+      -- 0 (3) are written: an explicit 0 is not the absence of the property
+      -- (v5 §3.2.2.3.2, §3.2.2.3.14). Remaining Length 11 = 1 + 1 + 1 + 8.
+      both "v5 Session Expiry Interval 0, Server Keep Alive 0" MQTT50
+        [0x20, 0x0B, 0x00, 0x00, 0x08, 0x11, 0x00, 0x00, 0x00, 0x00, 0x13, 0x00, 0x00]
+        ( ConnAckPacket
+            ( ConnAck False (ConnAckV50 (ReasonCode 0))
+                (noProps :: ConnAck.ConnAckProperties)
+                  { ConnAck.propSessionExpiryInterval = Just SessionEndsOnClose,
+                    ConnAck.propServerKeepAlive = Just KeepAliveDisabled
+                  }
+            )
+        ),
       -- A refusal with a Server Reference 0x1C = "s" (4) and Reason String
       -- 0x1F = "r" (4): reason 0x9D, Server moved (v5 §3.2.2.2, §3.2.2.3.9,
       -- §3.2.2.3.16). Remaining Length 11 = 1 + 1 + 1 + 8.
@@ -172,7 +186,7 @@ connackTests =
     connAckProps =
       (noProps :: ConnAck.ConnAckProperties)
         { ConnAck.propAssignedClientIdentifier = "id",
-          ConnAck.propServerKeepAlive = KeepAlive 30,
+          ConnAck.propServerKeepAlive = Just (KeepAlive 30),
           ConnAck.propReceiveMaximum = ReceiveMaximum 10,
           ConnAck.propTopicAliasMaximum = 8,
           ConnAck.propMaximumQoS = AtLeastOnce,
@@ -325,6 +339,15 @@ miscTests =
       both "v3.1.1 DISCONNECT" MQTT311 [0xE0, 0x00] (DisconnectPacket (Disconnect (ReasonCode 0) noProps)),
       both "v5 DISCONNECT full form" MQTT50 [0xE0, 0x02, 0x00, 0x00] (DisconnectPacket (Disconnect (ReasonCode 0) noProps)),
       both "v5 DISCONNECT with reason 0x04" MQTT50 [0xE0, 0x02, 0x04, 0x00] (DisconnectPacket (Disconnect (ReasonCode 4) noProps)),
+      -- A Session Expiry Interval 0x11 = 0 (5) is written: it ends the session,
+      -- where no property leaves the CONNECT's interval (v5 §3.14.2.2.2).
+      both "v5 DISCONNECT with Session Expiry Interval 0" MQTT50
+        [0xE0, 0x07, 0x00, 0x05, 0x11, 0x00, 0x00, 0x00, 0x00]
+        ( DisconnectPacket
+            ( Disconnect (ReasonCode 0)
+                (noProps :: Disconnect.DisconnectProperties) {Disconnect.propSessionExpiryInterval = Just SessionEndsOnClose}
+            )
+        ),
       [ decodeOnly "v5 DISCONNECT short form, Remaining Length 0" MQTT50 [0xE0, 0x00] (DisconnectPacket (Disconnect (ReasonCode 0) noProps)),
         decodeOnly "v5 DISCONNECT short form, Remaining Length 1" MQTT50 [0xE0, 0x01, 0x8E] (DisconnectPacket (Disconnect (ReasonCode 0x8E) noProps)),
         decodeOnly "v5 AUTH short form, Remaining Length 0" MQTT50 [0xF0, 0x00] (AuthPacket (Auth (ReasonCode 0) noProps))

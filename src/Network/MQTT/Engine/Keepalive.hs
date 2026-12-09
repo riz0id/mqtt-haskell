@@ -29,8 +29,8 @@ stepTick now = do
 expireWaiting :: MonoTime -> Transition ()
 expireWaiting now = do
   engine <- get
-  let (expired, kept) = Seq.partition hasExpired (engineWaiting engine)
-  put engine {engineWaiting = kept}
+  let (expired, kept) = Seq.partition hasExpired (engineWaitingPublishes engine)
+  put engine {engineWaitingPublishes = kept}
   mapM_ (\w -> complete (waitingRequestId w) (LocalFailure MessageExpired)) expired
   where
     hasExpired :: Waiting -> Bool
@@ -56,9 +56,12 @@ tickKeepAlive now = do
         | getMonoTime now >= before = getMonoTime now - before
         | otherwise = 0
 
+  let idleSince :: Maybe MonoTime -> Bool
+      idleSince = maybe False (\time -> elapsed time >= due)
+
   if
     | live engine, isNothing (engineLastSent engine) ->
-        put engine {engineLastSent = Just now}
+        put engine {engineLastSent = Just now, engineLastReceived = Just now}
     | not (live engine) -> pure ()
     | engineConnState engine == Connecting
     , isJust (negotiatedAuthMethod (engineNegotiated engine)) ->
@@ -69,11 +72,12 @@ tickKeepAlive now = do
                 closeWith ClosedConnectSilence
           _ -> pure ()
     | Just pingSent <- enginePingSent engine
+    , not (engineReadPaused engine)
     , elapsed pingSent >= configPingTimeout config ->
         closeWith ClosedPingTimeout
-    | Just lastSent <- engineLastSent engine
-    , interval > 0
-    , elapsed lastSent >= due -> do
+    | interval > 0
+    , idleSince (engineLastSent engine)
+        || (isNothing (enginePingSent engine) && idleSince (engineLastReceived engine)) -> do
         put
           engine
             { engineLastSent = Just now,

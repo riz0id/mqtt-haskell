@@ -6,9 +6,11 @@ module Network.MQTT.Packet.Disconnect
   )
 where
 
+import Data.Default (Default (..))
 import Data.Text (Text)
-import Data.Word (Word32)
+import Data.Text qualified as Text
 
+import Network.MQTT.Property (SessionExpiryInterval)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- Disconnect ------------------------------------------------------------------
@@ -20,16 +22,17 @@ data Disconnect = Disconnect
   , disconnectProperties :: DisconnectProperties
     -- ^ MQTT 5.0 properties
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- DisconnectProperties --------------------------------------------------------
 
 -- | The properties allowed in a DISCONNECT packet (v5 §3.14.2.2, Table 2-4).
 data DisconnectProperties = DisconnectProperties
-  { propSessionExpiryInterval :: Word32
-    -- ^ 0x11, Four Byte Integer
+  { propSessionExpiryInterval :: Maybe SessionExpiryInterval
+    -- ^ 0x11, Four Byte Integer. 'Nothing' is the absence of the property:
+    -- the Session Expiry Interval sent in CONNECT stands.
     --
-    -- Default: the Session Expiry Interval sent in CONNECT.
+    -- Default: 'Nothing'.
   , propServerReference :: Text
     -- ^ 0x1C, UTF-8 string. An empty @propServerReference@ (i.e. the bytes
     -- @1C 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
@@ -44,3 +47,21 @@ data DisconnectProperties = DisconnectProperties
     -- Default: the empty list, @[]@.
   }
   deriving stock (Eq, Ord, Show)
+
+-- | Implemented via 'defaultDisconnectProperties'.
+--
+-- @since 1.0.0
+instance Default DisconnectProperties where
+  def = defaultDisconnectProperties
+
+-- DisconnectProperties - Basic Operations -------------------------------------
+
+
+defaultDisconnectProperties :: DisconnectProperties
+defaultDisconnectProperties =
+  DisconnectProperties
+    { propSessionExpiryInterval = def
+    , propServerReference = Text.empty
+    , propReasonString = def
+    , propUserProperties = def
+    }

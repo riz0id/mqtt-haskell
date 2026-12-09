@@ -178,9 +178,9 @@ willFields w@Connect.WillProperties {Connect.propUserProperties = users} =
 connAckFields :: ConnAck.ConnAckProperties -> [Field]
 connAckFields a =
   concat
-    [ whenNot SessionEndsOnClose PropSessionExpiryInterval sessionExpiry (ConnAck.propSessionExpiryInterval a),
+    [ whenJust PropSessionExpiryInterval sessionExpiry (ConnAck.propSessionExpiryInterval a),
       whenNot Text.empty PropAssignedClientIdentifier encodeString (ConnAck.propAssignedClientIdentifier a),
-      whenNot def PropServerKeepAlive keepAlive (ConnAck.propServerKeepAlive a),
+      whenJust PropServerKeepAlive keepAlive (ConnAck.propServerKeepAlive a),
       whenNot Text.empty PropAuthenticationMethod encodeString (ConnAck.propAuthenticationMethod a),
       whenNot ByteString.empty PropAuthenticationData encodeBinary (ConnAck.propAuthenticationData a),
       whenNot Text.empty PropResponseInformation encodeString (ConnAck.propResponseInformation a),
@@ -226,7 +226,7 @@ unsubscribeFields u = each PropUserProperty encodeStringPair (Unsubscribe.propUs
 disconnectFields :: Disconnect.DisconnectProperties -> [Field]
 disconnectFields d =
   concat
-    [ whenNot 0 PropSessionExpiryInterval word32 (Disconnect.propSessionExpiryInterval d),
+    [ whenJust PropSessionExpiryInterval sessionExpiry (Disconnect.propSessionExpiryInterval d),
       whenNot Text.empty PropServerReference encodeString (Disconnect.propServerReference d),
       whenJust PropReasonString encodeString (Disconnect.propReasonString d),
       each PropUserProperty encodeStringPair (Disconnect.propUserProperties d)
@@ -483,9 +483,9 @@ connAckFromEntries es = do
   shared <- once PropSharedSubscriptionAvailable (flagValue protocolError PropSharedSubscriptionAvailable) es
   pure
     ConnAck.ConnAckProperties
-      { ConnAck.propSessionExpiryInterval = fromMaybe SessionEndsOnClose sessionExpiryV,
+      { ConnAck.propSessionExpiryInterval = sessionExpiryV,
         ConnAck.propAssignedClientIdentifier = fromMaybe Text.empty clientId,
-        ConnAck.propServerKeepAlive = fromMaybe def serverKeepAlive,
+        ConnAck.propServerKeepAlive = serverKeepAlive,
         ConnAck.propAuthenticationMethod = fromMaybe Text.empty authMethod,
         ConnAck.propAuthenticationData = fromMaybe ByteString.empty authData,
         ConnAck.propResponseInformation = fromMaybe Text.empty responseInfo,
@@ -543,13 +543,13 @@ unsubscribeFromEntries es = do
 
 disconnectFromEntries :: [Entry] -> Either DecodeError Disconnect.DisconnectProperties
 disconnectFromEntries es = do
-  sessionExpiryV <- once PropSessionExpiryInterval asWord32 es
+  sessionExpiryV <- once PropSessionExpiryInterval sessionExpiryValue es
   serverRef <- once PropServerReference asText es
   reasonString <- once PropReasonString asText es
   users <- repeated PropUserProperty asStringPair es
   pure
     Disconnect.DisconnectProperties
-      { Disconnect.propSessionExpiryInterval = fromMaybe 0 sessionExpiryV,
+      { Disconnect.propSessionExpiryInterval = sessionExpiryV,
         Disconnect.propServerReference = fromMaybe Text.empty serverRef,
         Disconnect.propReasonString = reasonString,
         Disconnect.propUserProperties = users

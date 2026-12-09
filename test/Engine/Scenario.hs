@@ -67,7 +67,7 @@ import Network.MQTT.Engine
     PendingAck (..),
     SessionState (sessionCleanStart, sessionExists),
     Stage (..),
-    newEngine,
+    defaultEngine,
     step
   )
 import Network.MQTT.Engine.Config (Config (..))
@@ -179,7 +179,7 @@ genScenario = do
   version <- elements [MQTT311, MQTT50]
   dense <- frequency [(2, pure False), (1, pure True)]
   len <- sized (\size -> choose (0, min 80 (size + 5)))
-  inputs <- go len dense version (newEngine version) 0 1
+  inputs <- go len dense version defaultEngine {engineVersion = version} 0 1
   pure (Scenario version inputs)
   where
     go :: Int -> Bool -> ProtocolVersion -> Engine -> Word64 -> Word64 -> Gen [Input]
@@ -231,6 +231,8 @@ renderInput input =
     AuthAnswer a -> "auth answer " ++ renderAuth a
     AuthFailed _ -> "auth failed"
     Oversized -> "oversized"
+    ReadPaused -> "read paused"
+    ReadResumed -> "read resumed"
   where
     req (RequestId r) = "r" ++ show r
 
@@ -307,14 +309,16 @@ data Trace = Trace
 
 -- | Thread a fresh engine through 'step' and collect every output.
 runScenario :: Scenario -> [Trace]
-runScenario (Scenario version inputs) = go (newEngine version) inputs
+runScenario (Scenario version inputs) = go defaultEngine {engineVersion = version} inputs
   where
     go _ [] = []
     go engine (input : rest) =
       let (engine', outputs) = step testConfig input engine
        in Trace input outputs engine' : go engine' rest
 
--- | The next input, weighted by the engine's connection state. In a dense
+-- | The next input, weighted by the engine's connection state. A connected
+-- engine is sometimes told that the runtime stopped reading, and then that
+-- it reads again. In a dense
 -- scenario, 'Tick' steps are at most 'configPingLead' (see 'genTick'), and
 -- a connected engine gets many more of them, so that silences long enough
 -- for a PINGREQ occur.
@@ -343,6 +347,7 @@ genInput dense version engine now requestId =
         , (1, pure (TransportFailed (userError "transport")))
         , (1, Malformed <$> genDecodeError)
         , (1, pure Oversized)
+        , (if paused then 4 else 1, pure (if paused then ReadResumed else ReadPaused))
         , (if hasMethod && not running then 4 else 1, Command <$> genReauth requestId)
         , (auth50 (if running && not pending then 10 else 1), Received <$> genServerAuth engine)
         , (if pending then 10 else 1, genAuthAnswer engine)
@@ -387,6 +392,8 @@ genInput dense version engine now requestId =
     -- the handler's answer while a challenge is pending.
     hasMethod = isJust (negotiatedAuthMethod (engineNegotiated engine))
     running = engineAuthExchange engine /= NoExchange
+    -- A pause of the runtime's reader mostly ends soon.
+    paused = engineReadPaused engine
     pending = case engineAuthExchange engine of
       Exchange _ HandlerTurn -> True
       _ -> False
@@ -660,15 +667,19 @@ genConnAck version engine = do
 -- sometimes small enough to refuse some of the generated PUBLISH and
 -- SUBSCRIBE packets (8 bytes and up), but never below the 6 bytes of the
 -- largest acknowledgement or DISCONNECT the engine sends. Maximum QoS is 0
--- or 1 when present (v5 §3.2.2.3.4). The wildcard, Subscription Identifier
+-- or 1 when present (v5 §3.2.2.3.4). A Session Expiry Interval, when present,
+-- is 0 or 600 and replaces the CONNECT's (v5 §3.2.2.3.2), and a Server Keep
+-- Alive may be 0. The wildcard, Subscription Identifier
 -- and shared subscription availability flags are 0 or 1 when present (v5
--- §3.2.2.3.11 to §3.2.2.3.13); the engine sends every SUBSCRIBE regardless.
+-- §3.2.2.3.11 to §3.2.2.3.13); the engine refuses a SUBSCRIBE that uses what
+-- is turned off.
 genServerLimits :: Gen ConnAckProperties
 genServerLimits = do
   receiveMaximum <- frequency [(1, pure (CA.propReceiveMaximum noConnAckProperties)), (3, ReceiveMaximum <$> choose (1, 3))]
   maximumQoS <- orAbsent ExactlyOnce (elements [AtMostOnce, AtLeastOnce])
   retainAvailable <- orAbsent True arbitrary
-  keepAlive <- orAbsent KeepAliveDisabled (KeepAlive <$> elements [1, 2])
+  keepAlive <- orAbsent Nothing (Just . KeepAlive <$> elements [0, 1, 2])
+  sessionExpiry <- frequency [(3, pure Nothing), (1, Just <$> elements [SessionEndsOnClose, SessionExpiryInterval 600])]
   topicAliasMaximum <- orAbsent 0 (choose (1, 4))
   maximumPacketSize <- orAbsent PacketSizeUnspecified (PacketSize <$> oneof [choose (8, 12), choose (64, 4096)])
   wildcardAvailable <- orAbsent True arbitrary
@@ -680,6 +691,7 @@ genServerLimits = do
       , CA.propMaximumQoS = maximumQoS
       , CA.propRetainAvailable = retainAvailable
       , CA.propServerKeepAlive = keepAlive
+      , CA.propSessionExpiryInterval = sessionExpiry
       , CA.propTopicAliasMaximum = topicAliasMaximum
       , CA.propMaximumPacketSize = maximumPacketSize
       , CA.propWildcardSubscriptionAvailable = wildcardAvailable

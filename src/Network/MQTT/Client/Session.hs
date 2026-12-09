@@ -17,7 +17,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import Network.MQTT.Client.ConnectOptions (ConnectOptions (..), SessionPolicy (..))
 import Network.MQTT.Client.Internal (Client (..))
 import Network.MQTT.ClientId (ClientId, nullClientId)
-import Network.MQTT.Engine (Engine (..), SessionState (..), newEngine)
+import Network.MQTT.Engine (Engine (..), SessionState (..), defaultEngine)
 import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Session (Snapshot (..), SessionStore (..), loadSession, nowSeconds, restoreSession, snapshotFlowCount, snapshotSession)
@@ -44,7 +44,7 @@ startingEngine options next
     clientId = optionsClientId options
 
     fresh :: Engine
-    fresh = newEngine (optionsVersion options)
+    fresh = defaultEngine {engineVersion = optionsVersion options}
 
     restore :: Snapshot -> IO Engine
     restore snap = do

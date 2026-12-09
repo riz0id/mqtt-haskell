@@ -59,7 +59,7 @@ import Network.MQTT.Client.ConnectOptions
   )
 import Network.MQTT.Client.Internal (Client (..))
 import Network.MQTT.Client.Session (resumedOptions, sameSession, startingEngine)
-import Network.MQTT.Client.Threads (deliveryThread, engineThread, readerThread, shutdown, tickInterval, tickerThread)
+import Network.MQTT.Client.Threads (deliveryThread, engineThread, microseconds, readerThread, shutdown, tickInterval, tickerThread, writerThread)
 import Network.MQTT.Client.Transport (closeQuietly, tcpTransport)
 import Network.MQTT.Codec (encodedLength)
 import Network.MQTT.Engine (Engine)
@@ -125,14 +125,14 @@ connectFrom options next initial
     start :: IO Client
     start = do
       client <- newClient options next
-      workers <- mapM (\worker -> asyncWithUnmask (\unmask -> unmask (worker client))) [readerThread, tickerThread, deliveryThread]
+      workers <- mapM (\worker -> asyncWithUnmask (\unmask -> unmask (worker client))) [readerThread, writerThread, tickerThread, deliveryThread]
       atomically (writeTVar (clientWorkers client) workers)
       void (asyncWithUnmask (\unmask -> unmask (engineThread (optionsConfig options) client initial)))
       pure client
 
     awaitConnack :: Client -> IO (Either ConnectError (Client, ConnAck))
     awaitConnack client = do
-      outcome <- timeout (micros connectTimeout) (request client (`CmdConnect` packet))
+      outcome <- timeout (microseconds connectTimeout) (request client (`CmdConnect` packet))
       case outcome of
         Just result -> awaitConnect client result
         Nothing -> do
@@ -141,9 +141,6 @@ connectFrom options next initial
 
     connectTimeout :: Word64
     connectTimeout = fromMaybe defaultTimeout (optionsConnectTimeout options)
-
-    micros :: Word64 -> Int
-    micros ns = fromIntegral (min (fromIntegral (maxBound :: Int)) ((ns + 999) `div` 1000))
 
 refuseConnect :: ConnectOptions -> e -> IO (Either e a)
 refuseConnect options err = do
@@ -239,6 +236,8 @@ newClient options next = do
   delivery <- newTBQueueIO (fromIntegral capacity)
   inbox <- newTQueueIO
   inboxSize <- newTVarIO 0
+  outbox <- newTQueueIO
+  writerDone <- newEmptyTMVarIO
   closed <- newTVarIO Nothing
   finished <- newEmptyTMVarIO
   workers <- newTVarIO []
@@ -253,6 +252,8 @@ newClient options next = do
       , clientInbox = inbox
       , clientInboxSize = inboxSize
       , clientInboxLimit = capacity
+      , clientOutbox = outbox
+      , clientWriterDone = writerDone
       , clientClosed = closed
       , clientFinished = finished
       , clientWorkers = workers

@@ -43,13 +43,35 @@ import Data.Word (Word16, Word32)
 
 newtype PacketSize = PacketSize
   { getPacketSize :: Word32 }
-  deriving newtype (Bounded, Enum, Eq)
+  deriving newtype (Eq)
+
+-- | @since 1.0.0
+instance Bounded PacketSize where
+  minBound = PacketSize { getPacketSize = 1 }
+
+  maxBound = PacketSizeUnspecified
 
 -- | Implemented via 'PacketSizeUnspecified'.
 --
 -- @since 1.0.0
 instance Default PacketSize where
   def = PacketSizeUnspecified
+
+-- | 'PacketSizeUnspecified' comes last, as in 'Ord'.
+--
+-- @since 1.0.0
+instance Enum PacketSize where
+  fromEnum PacketSizeUnspecified = fromIntegral (maxBound :: Word32) + 1
+  fromEnum (PacketSize n) = fromIntegral n
+
+  toEnum n
+    | n == fromEnum PacketSizeUnspecified = PacketSizeUnspecified
+    | 1 <= n && n < fromEnum PacketSizeUnspecified = PacketSize { getPacketSize = fromIntegral n }
+    | otherwise = error "toEnum: not a 'PacketSize'"
+
+  enumFrom x = enumFromTo x maxBound
+
+  enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
 
 -- | @since 1.0.0
 instance Ord PacketSize where
@@ -162,8 +184,8 @@ pattern NoMessageExpiryInterval = MessageExpiryInterval { getMessageExpiryInterv
 
 -- MessageExpiryInterval - Basic Operations ------------------------------------
 
-integralToMessageExpiryInterval :: (Bits a, Integral a) => a -> MessageExpiryInterval
-integralToMessageExpiryInterval = MessageExpiryInterval . toIntegralSized
+integralToMessageExpiryInterval :: (Alternative m, Bits a, Integral a) => a -> m MessageExpiryInterval
+integralToMessageExpiryInterval = maybe empty (pure . MessageExpiryInterval . Just) . toIntegralSized
 
 -- TopicAlias------------------------------------------------------------------
 
@@ -211,6 +233,9 @@ instance Enum ReceiveMaximum where
 
   toEnum = fromMaybe (error "toEnum: not a 'ReceiveMaximum'") . integralToReceiveMaximum
 
+  enumFrom x = enumFromTo x maxBound
+
+  enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
 
 -- | @since 1.0.0
 instance Show ReceiveMaximum where
@@ -242,6 +267,10 @@ instance Enum SubscriptionIdentifier where
   fromEnum = fromIntegral . getSubscriptionIdentifier
 
   toEnum = fromMaybe (error "toEnum: not a 'SubscriptionIdentifier'") . integralToSubscriptionIdentifier
+
+  enumFrom x = enumFromTo x maxBound
+
+  enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
 
 -- | @since 1.0.0
 instance Show SubscriptionIdentifier where

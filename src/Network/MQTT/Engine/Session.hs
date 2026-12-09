@@ -6,7 +6,8 @@ module Network.MQTT.Engine.Session
     PublishWait (..),
     SavedFlow (..),
     savedFlows,
-    restoredEngine
+    restoredEngine,
+    forgetInbound
   )
 where
 
@@ -73,9 +74,8 @@ savedFlows engine = mapMaybe saved (toList (engineInFlight engine))
 
 restoredEngine :: ProtocolVersion -> ClientId -> Word32 -> MonoTime -> [RequestId] -> [SavedFlow] -> [PacketId] -> Engine
 restoredEngine version clientId expiry restoredAt requests flows inbound =
-  defaultEngine
+  (setFlights (Seq.fromList (zipWith inFlightOf requests flows)) defaultEngine)
     { engineVersion = version
-    , engineInFlight = Seq.fromList (zipWith inFlightOf requests flows)
     , engineInboundQoS2 = Set.fromList inbound
     , engineSession =
         def
@@ -103,3 +103,9 @@ restoredEngine version clientId expiry restoredAt requests flows inbound =
           flightStage = stage,
           flightHoldsQuota = False
         }
+
+-- | Forget inbound QoS 2 messages by their identifiers: the next PUBLISH
+-- with one of them is a new message.
+forgetInbound :: [PacketId] -> Engine -> Engine
+forgetInbound packetIds engine =
+  engine {engineInboundQoS2 = foldr Set.delete (engineInboundQoS2 engine) packetIds}

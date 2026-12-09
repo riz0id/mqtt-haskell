@@ -40,7 +40,7 @@ startConnect requestId connect = do
 -- | The engine once a CONNECT is sent, before the CONNACK.
 connectingState :: RequestId -> Connect -> Engine -> Engine
 connectingState requestId connect engine =
-  session
+  (setFlights (fmap (\flight -> flight {flightHoldsQuota = False}) (engineInFlight session)) session)
     { engineConnState = Connecting
     , engineConnectRequest = Just requestId
     , engineNegotiated =
@@ -52,13 +52,14 @@ connectingState requestId connect engine =
           , negotiatedAuthMethod = textToMaybe (propAuthenticationMethod properties)
           , negotiatedProblemInfoOff = not (propRequestProblemInformation properties)
           }
-    , engineInFlight = fmap (\flight -> flight {flightHoldsQuota = False}) (engineInFlight session)
     , engineInboundUnacked = mempty
     , engineAliasSend = mempty
     , engineAliasReceive = mempty
     , engineAckQueue = mempty
     , engineLastSent = engineClock engine
+    , engineLastReceived = engineClock engine
     , enginePingSent = Nothing
+    , engineReadPaused = False
     , engineSession =
         (engineSession session)
           { sessionCleanStart = connectCleanStart connect
@@ -137,6 +138,8 @@ connectedState connAck engine =
         session
           { sessionExists = True
           , sessionAccepted = True
+          , sessionExpiry =
+              maybe (sessionExpiry session) getSessionExpiryInterval (CA.propSessionExpiryInterval properties)
           , sessionClientId =
               maybe
                 (sessionClientId session)
@@ -151,11 +154,11 @@ connectedState connAck engine =
     answering = engine {engineConnectRequest = Nothing}
     session = engineSession engine
 
-    serverKeepAlive negotiated
-      | keepAlive == KeepAliveDisabled = negotiated
-      | otherwise = negotiated {negotiatedKeepAlive = getKeepAlive keepAlive}
-      where
-        keepAlive = CA.propServerKeepAlive properties
+    serverKeepAlive negotiated =
+      maybe
+        negotiated
+        (\keepAlive -> negotiated {negotiatedKeepAlive = getKeepAlive keepAlive})
+        (CA.propServerKeepAlive properties)
 
     serverLimits negotiated =
       negotiated

@@ -42,4 +42,9 @@ data Input
   | AuthAnswer Auth
   | AuthFailed Text
   | Oversized
+  | ReadPaused
+    -- ^ the runtime stopped reading from the transport: the application's
+    -- queue is full
+  | ReadResumed
+    -- ^ the runtime reads again
   deriving stock (Eq, Show)

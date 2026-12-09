@@ -13,7 +13,7 @@ import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan)
 import Control.Concurrent.STM (readTMVar)
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.MVar (MVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, tryPutMVar)
-import Control.Exception (AsyncException (..), IOException, onException, throwIO, try)
+import Control.Exception (AsyncException (..), IOException, onException, throw, throwIO, try)
 import Control.Monad (forM, unless, void)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
@@ -170,6 +170,11 @@ tests =
     , testProperty "5.0: optionsAuth without a method fails with AuthMethodMissing, nothing sent ([MQTT-4.12.0-6])" authWithoutMethod
     , testProperty "5.0: reauthenticate round trip: AUTH 0x19, 0x18, 0x18, 0x00 ([MQTT-4.12.1-1])" reauthRoundTrip
     , testProperty "5.0: a handler that throws during re-authentication: DISCONNECT 0x80, ClosedAuthFailed ([MQTT-4.12.1-2])" reauthHandlerThrows
+    , testProperty "Keep Alive 1: an application that does not call receive is not closed for a PINGRESP it could not read" pausedReceiveStaysOpen
+    , testProperty "Keep Alive 1: a peer that stops reading is closed by the ping timeout, and the blocked publish fails" blockedWriteClosed
+    , testProperty "Keep Alive 0: disconnect returns while a write is blocked" blockedWriteDisconnect
+    , testProperty "the DISCONNECT is written before the transport is closed, however slow the write" disconnectFlushed
+    , testProperty "a write that fails closes with ClosedTransport, and the QoS 0 publish fails" writeFailureCloses
     , testGroup
         "reconnect"
         [ testProperty "refused while the old connection is open: AlreadyConnected, nothing sent" reconnectWhileOpen
@@ -189,7 +194,8 @@ tests =
         , testProperty "3.1.1: Session Present 0 discards the in-flight messages, nothing resent ([MQTT-3.2.2-5])" (reconnectDiscarded MQTT311)
         , testProperty "5.0: Session Present 0 discards the in-flight messages, nothing resent ([MQTT-3.2.2-5])" (reconnectDiscarded MQTT50)
         , testProperty "5.0: the quota and topic aliases start again on the new connection ([MQTT-4.9.0-1], [MQTT-3.3.2-7])" reconnectQuotaAliases
-        , testProperty "a QoS 2 message not yet received is received once, through the old handle ([MQTT-4.3.3-10])" reconnectNoLoss
+        , testProperty "a QoS 2 message with no PUBREC sent at close is received once, through the new handle ([MQTT-4.3.3-10], [MQTT-4.4.0-1])" reconnectNoLoss
+        , testProperty "a QoS 2 message with no PUBREC sent at close is not in the stored session: the next connect receives it ([MQTT-4.4.0-1])" storeStrandedQoS2
         , testProperty "request identifiers keep increasing across the two handles" reconnectRequestIds
         , testProperty "5.0: a reconnect that fails after Session Present 0 keeps the discard; nothing resent later ([MQTT-3.2.2-5])" reconnectFailedAfterDiscard
         , testProperty "a reconnect refused by CONNACK keeps the session; a later Session Present 1 resends ([MQTT-4.4.0-1])" reconnectFailedAfterRefusal
@@ -1040,26 +1046,24 @@ reconnectWhileOpen =
     disconnect old
     pure (refusal .&&. counterexample ("old open=" ++ show open ++ ", old transport closed=" ++ show oldClosed) (open && not oldClosed))
 
--- | The engine thread dies with an exception (the transport throws
--- 'ThreadKilled' when the DISCONNECT is written), so no engine is kept:
+-- | The engine thread dies with an exception (a publish whose payload
+-- throws 'ThreadKilled' when the engine measures it), so no engine is kept:
 -- 'reconnect' fails with 'NotConnected', nothing is sent and the new
 -- transport is closed.
 reconnectAfterDeath :: Property
 reconnectAfterDeath =
   once $ ioProperty $ do
-    let hook packet =
-          case packet of
-            DisconnectPacket _ -> throwIO ThreadKilled
-            _ -> pure ()
-    (transport, _) <- fakeTransportHooked MQTT311 hook (resuming MQTT311 False noConnAck)
+    (transport, _) <- fakeTransport MQTT311 (resuming MQTT311 False noConnAck)
     result <- guarded (persistent MQTT311 transport)
     case result of
       Just (Right (old, _)) -> do
-        -- Returns once 'finish' has run. The close reason stays
-        -- 'ClosedByUser', recorded before the DISCONNECT was written; had
-        -- the engine been kept, the reconnect below would succeed.
-        disconnect old
-        refusedReconnect old MQTT311 (ConnectLocalFailure NotConnected)
+        outcome <- timeout 5000000 (publish old (messageOf AtMostOnce (TopicName "t") "x") {messagePayload = Payload (throw ThreadKilled)})
+        finished <- waitFinished old
+        -- Had the engine been kept, the reconnect below would succeed.
+        refusal <- refusedReconnect old MQTT311 (ConnectLocalFailure NotConnected)
+        pure $
+          counterexample ("outcome=" ++ show outcome ++ ", finished=" ++ show finished) $
+            property (outcome == Just (LocalFailure NotConnected) && finished) .&&. refusal
       _ -> pure (counterexample "connect failed" False)
 
 -- | A 3.1.1 session cannot continue on 5.0: 'VersionChanged', nothing sent,
@@ -1499,15 +1503,17 @@ reconnectQuotaAliases =
                    ]
           )
 
--- | No loss of a QoS 2 message across a close and a resumed session. With a
--- delivery capacity of 1, the server sends two QoS 2 PUBLISHes: the first
--- fills the application's queue and is answered with PUBREC; the second is
--- accepted by the engine, which records its identifier, but waits in the
--- internal queue, so no PUBREC goes out. The client disconnects. The server
--- resumes the session, resends the second PUBLISH with DUP=1 and sends PUBREL
--- for the first. The engine answers PUBREC and does not deliver it again
--- ([MQTT-4.3.3-10]). The old handle still receives both messages, in order,
--- then end of file; the new handle receives only what follows.
+-- | No loss and no duplicate of a QoS 2 message across a close and a resumed
+-- session. With a delivery capacity of 1, the server sends two QoS 2
+-- PUBLISHes: the first fills the application's queue and is answered with
+-- PUBREC; the second is accepted by the engine but waits in the internal
+-- queue, so no PUBREC goes out. The client disconnects, and the second
+-- message leaves the session with its identifier: the server still owns it.
+-- The server resumes the session, resends the second PUBLISH with DUP=1 and
+-- sends PUBREL for the first ([MQTT-4.4.0-1]). The engine delivers the
+-- resent message and answers PUBREC. The old handle receives the first
+-- message, then end of file; the new handle receives the second, once, and
+-- then what follows ([MQTT-4.3.3-10]).
 reconnectNoLoss :: Property
 reconnectNoLoss =
   once $ ioProperty $ do
@@ -1546,33 +1552,33 @@ reconnectNoLoss =
                 _ -> []
         (transport2, fake) <- fakeTransport MQTT311 script
         resumed <- guardedReconnect old (persistent MQTT311 transport2)
-        newFirst <-
+        newMessages <-
           case resumed of
             Just (Right (new, _)) -> do
-              message <- timeout 5000000 (receive new)
+              messages <- sequence [timeout 5000000 (receive new), timeout 5000000 (receive new)]
               disconnect new
-              pure (messagePayload <$> message)
-            _ -> pure Nothing
+              pure [messagePayload m | Just m <- messages]
+            _ -> pure []
         let next = timeout 5000000 (try (receive old) :: IO (Either IOException (Message PublishProperties)))
-        oldMessages <- sequence [next, next, next]
+        oldMessages <- sequence [next, next]
         oldSent <- sentPackets MQTT311 oldFake
         sent <- sentPackets MQTT311 fake
         let oldPayloads = [messagePayload m | Just (Right m) <- oldMessages]
             ended = case oldMessages of
-              [_, _, Just (Left _)] -> True
+              [_, Just (Left _)] -> True
               _ -> False
         pure $
           counterexample
             ( "recorded=" ++ show (isJust recorded) ++ ", waiting=" ++ show waiting
-                ++ ", new handle first: " ++ show newFirst ++ ", old handle: " ++ show oldPayloads
+                ++ ", new handle: " ++ show newMessages ++ ", old handle: " ++ show oldPayloads
                 ++ ", ended=" ++ show ended ++ ", old sent: " ++ show oldSent ++ ", new sent: " ++ show sent
             )
             $ property
               ( isJust recorded
                   && waiting
                   && [ackPacketId a | PubRecPacket a <- oldSent] == [PacketId 1]
-                  && newFirst == Just (Payload "after")
-                  && oldPayloads == [Payload "m1", Payload "m2"]
+                  && newMessages == [Payload "m2", Payload "after"]
+                  && oldPayloads == [Payload "m1"]
                   && ended
                   && [ackPacketId a | PubRecPacket a <- sent] == [PacketId 2]
                   && [ackPacketId a | PubCompPacket a <- sent] == [PacketId 1, PacketId 2]
@@ -1724,3 +1730,236 @@ reconnectFailedAfterRefusal =
                    , (pidOf 2, False, AtLeastOnce, Payload "two")
                    ]
           )
+
+-- Reader and writer -----------------------------------------------------------
+
+-- | A QoS 0 PUBLISH from the server on topic "t".
+inboundQoS0 :: ByteString -> Packet
+inboundQoS0 payload =
+  PublishPacket Publish {publishDup = False, publishPacketId = Nothing, publishMessage = messageOf AtMostOnce (TopicName "t") payload}
+
+-- | With a delivery capacity of 1 and an application that does not call
+-- 'receive', the reader stops reading once two of the server's ten messages
+-- are held, so the PINGRESP the server sends is not read. That is not a ping
+-- timeout: well after the timeout has passed the connection is still open.
+-- The application then receives all ten messages, and the connection stays
+-- open.
+pausedReceiveStaysOpen :: Property
+pausedReceiveStaysOpen =
+  once $ ioProperty $ do
+    pinged <- newEmptyMVar
+    let script packet =
+          case packet of
+            ConnectPacket _ -> accepted MQTT311 False noConnAck : map (inboundQoS0 . ByteString.singleton) [1 .. 10]
+            PingReqPacket -> [PingRespPacket]
+            _ -> []
+        hook packet =
+          case packet of
+            PingReqPacket -> void (tryPutMVar pinged ())
+            _ -> pure ()
+    (transport, _) <- fakeTransportHooked MQTT311 hook script
+    result <- guarded (options transport) {optionsKeepAlive = 1, optionsPingTimeout = 100000000, optionsDeliveryCapacity = 1}
+    case result of
+      Just (Right (client, _)) -> do
+        sawPing <- timeout 5000000 (readMVar pinged)
+        threadDelay 700000
+        paused <- closeReason client
+        messages <- forM [1 .. 10 :: Int] (const (timeout 5000000 (receive client)))
+        threadDelay 400000
+        drained <- closeReason client
+        disconnect client
+        pure $
+          counterexample ("PINGREQ seen=" ++ show (isJust sawPing) ++ ", while paused: " ++ show paused ++ ", after: " ++ show drained) $
+            property
+              ( isJust sawPing
+                  && isNothing paused
+                  && [messagePayload m | Just m <- messages] == map (Payload . ByteString.singleton) [1 .. 10]
+                  && isNothing drained
+              )
+      _ -> pure (counterexample "connect failed" False)
+
+-- | The transport, with writes that block once the flag is set, until the
+-- transport is closed.
+blockingTransport :: Transport -> IO (Transport, IORef Bool)
+blockingTransport transport = do
+  blocked <- newIORef False
+  closed <- newEmptyMVar :: IO (MVar ())
+  let send bytes = do
+        blocking <- readIORef blocked
+        if blocking
+          then readMVar closed >> throwIO (userError "closed")
+          else transportSend transport bytes
+      close = tryPutMVar closed () >> transportClose transport
+  pure (transport {transportSend = send, transportClose = close}, blocked)
+
+-- | The peer stops reading after CONNACK, so the write of a QoS 0 PUBLISH
+-- blocks. The client goes on: its PINGREQ waits behind the blocked write, no
+-- PINGRESP comes, and the ping timeout closes the connection. The publish
+-- fails with 'NotConnected'.
+blockedWriteClosed :: Property
+blockedWriteClosed =
+  once $ ioProperty $ do
+    (fake, _) <- fakeTransport MQTT311 (resuming MQTT311 False noConnAck)
+    (transport, blocked) <- blockingTransport fake
+    result <- guarded (options transport) {optionsKeepAlive = 1, optionsPingTimeout = 100000000}
+    case result of
+      Just (Right (client, _)) -> do
+        writeIORef blocked True
+        outcome <- forkPublish client (messageOf AtMostOnce (TopicName "t") "x")
+        finished <- waitFinished client
+        reason <- closeReason client
+        failed <- timeout 5000000 (readMVar outcome)
+        pure $
+          counterexample ("finished=" ++ show finished ++ ", reason=" ++ show reason ++ ", publish=" ++ show failed) $
+            property (finished && reason == Just ClosedPingTimeout && failed == Just (LocalFailure NotConnected))
+      _ -> pure (counterexample "connect failed" False)
+
+-- | With Keep Alive 0 nothing notices the blocked write, but the client
+-- still takes requests: 'disconnect' returns once the wait for the writer
+-- has run out, and the blocked publish fails with 'NotConnected'.
+blockedWriteDisconnect :: Property
+blockedWriteDisconnect =
+  once $ ioProperty $ do
+    (fake, _) <- fakeTransport MQTT311 (resuming MQTT311 False noConnAck)
+    (transport, blocked) <- blockingTransport fake
+    result <- guarded (options transport) {optionsPingTimeout = 200000000}
+    case result of
+      Just (Right (client, _)) -> do
+        writeIORef blocked True
+        outcome <- forkPublish client (messageOf AtMostOnce (TopicName "t") "x")
+        _ <- waitPending client 1
+        returned <- timeout 5000000 (disconnect client)
+        reason <- closeReason client
+        failed <- timeout 5000000 (readMVar outcome)
+        pure $
+          counterexample ("disconnect returned=" ++ show (isJust returned) ++ ", reason=" ++ show reason ++ ", publish=" ++ show failed) $
+            property (isJust returned && reason == Just ClosedByUser && failed == Just (LocalFailure NotConnected))
+      _ -> pure (counterexample "connect failed" False)
+
+-- | Every write takes 50 ms. 'disconnect' still puts the DISCONNECT on the
+-- wire before the transport is closed (v3 §3.14.4; v5 §3.14.4).
+disconnectFlushed :: Property
+disconnectFlushed =
+  once $ ioProperty $ do
+    (fake, _) <- fakeTransport MQTT311 (resuming MQTT311 False noConnAck)
+    events <- newIORef []
+    let record event = atomicModifyIORef' events (\seen -> (event : seen, ()))
+        slow =
+          fake
+            { transportSend = \bytes -> do
+                threadDelay 50000
+                transportSend fake bytes
+                record (Just bytes)
+            , transportClose = record Nothing >> transportClose fake
+            }
+    result <- guarded (options slow)
+    case result of
+      Just (Right (client, _)) -> do
+        returned <- timeout 5000000 (disconnect client)
+        seen <- reverse <$> readIORef events
+        let written = [packet | Just bytes <- takeWhile isJust seen, Decoded packet _ <- [decodePacket MQTT311 bytes]]
+        pure $
+          counterexample ("written before the first close: " ++ show written) $
+            property (isJust returned && [() | DisconnectPacket _ <- written] == [()])
+      _ -> pure (counterexample "connect failed" False)
+
+-- | The write of a QoS 0 PUBLISH fails: the connection closes with
+-- 'ClosedTransport' and the publish fails with 'NotConnected', since it was
+-- not written.
+writeFailureCloses :: Property
+writeFailureCloses =
+  once $ ioProperty $ do
+    let hook packet =
+          case packet of
+            PublishPacket _ -> throwIO (userError "write failed")
+            _ -> pure ()
+    (transport, _) <- fakeTransportHooked MQTT311 hook (resuming MQTT311 False noConnAck)
+    result <- guarded (options transport)
+    case result of
+      Just (Right (client, _)) -> do
+        outcome <- timeout 5000000 (publish client (messageOf AtMostOnce (TopicName "t") "x"))
+        finished <- waitFinished client
+        reason <- closeReason client
+        let transportFailed = case reason of
+              Just (ClosedTransport _) -> True
+              _ -> False
+        pure $
+          counterexample ("publish=" ++ show outcome ++ ", reason=" ++ show reason) $
+            property (outcome == Just (LocalFailure NotConnected) && finished && transportFailed)
+      _ -> pure (counterexample "connect failed" False)
+
+-- | The first connection of 'reconnectNoLoss', with a session store, and
+-- then a new 'connect' from the store, as a restarted process makes. The
+-- second message had no PUBREC sent when the connection closed, so the
+-- stored session does not hold its identifier: the server's resend is
+-- delivered by the new client, which answers PUBREC. The first message was
+-- acknowledged, so the old handle still has it and the new client only
+-- completes its flow.
+storeStrandedQoS2 :: Property
+storeStrandedQoS2 =
+  once $ ioProperty $ do
+    (store, _) <- memoryStore
+    let inbound dup n payload =
+          PublishPacket
+            Publish
+              { publishDup = dup
+              , publishPacketId = Just (PacketId n)
+              , publishMessage = messageOf ExactlyOnce (TopicName "t") payload
+              }
+        firstScript packet =
+          case packet of
+            ConnectPacket _ -> [accepted MQTT311 False noConnAck, inbound False 1 "m1", inbound False 2 "m2"]
+            _ -> []
+    pubrec <- newEmptyMVar
+    let hook packet =
+          case packet of
+            PubRecPacket _ -> void (tryPutMVar pubrec ())
+            _ -> pure ()
+    (transport, _) <- fakeTransportHooked MQTT311 hook firstScript
+    result <- guarded (storedOptions MQTT311 store transport) {optionsDeliveryCapacity = 1}
+    case result of
+      Just (Right (old, _)) -> do
+        recorded <- timeout 5000000 (readMVar pubrec)
+        waiting <- waitUntil ((== 1) <$> readTVar (clientInboxSize old))
+        disconnect old
+        let script packet =
+              case packet of
+                ConnectPacket _ -> [accepted MQTT311 True noConnAck, inbound True 2 "m2", PubRelPacket (ackFor 1)]
+                PubRecPacket a -> [PubRelPacket a]
+                _ -> []
+        (transport2, fake) <- fakeTransport MQTT311 script
+        restarted <- guarded (storedOptions MQTT311 store transport2)
+        newMessage <-
+          case restarted of
+            Just (Right (new, _)) -> do
+              message <- timeout 5000000 (receive new)
+              completed <- waitSent fake (\sent -> [ackPacketId a | PubCompPacket a <- sent] == [PacketId 1, PacketId 2])
+              disconnect new
+              pure (if completed then messagePayload <$> message else Nothing)
+            _ -> pure Nothing
+        oldMessage <- timeout 5000000 (receive old)
+        sent <- sentPackets MQTT311 fake
+        pure $
+          counterexample
+            ( "recorded=" ++ show (isJust recorded) ++ ", waiting=" ++ show waiting
+                ++ ", new handle: " ++ show newMessage ++ ", old handle: " ++ show (messagePayload <$> oldMessage)
+                ++ ", new sent: " ++ show sent
+            )
+            $ property
+              ( isJust recorded
+                  && waiting
+                  && newMessage == Just (Payload "m2")
+                  && fmap messagePayload oldMessage == Just (Payload "m1")
+                  && [ackPacketId a | PubRecPacket a <- sent] == [PacketId 2]
+              )
+      _ -> pure (counterexample "connect failed" False)
+
+-- | Wait, for at most five seconds, until the packets the fake server
+-- decoded satisfy the condition.
+waitSent :: Fake -> ([Packet] -> Bool) -> IO Bool
+waitSent fake condition = isJust <$> timeout 5000000 poll
+  where
+    poll :: IO ()
+    poll = do
+      sent <- sentPackets MQTT311 fake
+      unless (condition sent) (threadDelay 10000 >> poll)

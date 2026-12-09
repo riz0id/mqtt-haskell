@@ -47,6 +47,15 @@ data LocalError
     -- ^ the message's QoS is above the server's Maximum QoS
   | RetainNotSupported
     -- ^ the server does not support retained messages
+  | WildcardNotSupported
+    -- ^ the server does not support Wildcard Subscriptions, and a filter of
+    -- the SUBSCRIBE has a wildcard (v5 §3.2.2.3.11)
+  | SharedNotSupported
+    -- ^ the server does not support Shared Subscriptions, and a filter of
+    -- the SUBSCRIBE is shared (v5 §3.2.2.3.13)
+  | SubscriptionIdentifierNotSupported
+    -- ^ the server does not support Subscription Identifiers, and the
+    -- SUBSCRIBE has one (v5 §3.2.2.3.12)
   | MessageExpired
     -- ^ the message's expiry interval ran out before it could be sent
   | NotAuthenticated

@@ -31,6 +31,10 @@ instance Enum PacketId where
 
   toEnum = fromMaybe (error "toEnum: not a 'PacketId'") . integralToPacketId
 
+  enumFrom x = enumFromTo x maxBound
+
+  enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
+
 -- PacketId - Basic Operations -------------------------------------------------
 
 integralToPacketId :: (Alternative m, Bits a, Integral a) => a -> m PacketId

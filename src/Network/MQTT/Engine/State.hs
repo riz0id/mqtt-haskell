@@ -27,13 +27,21 @@ module Network.MQTT.Engine.State
     defaultSession,
     -- * InFlight
     InFlight (..),
+    unsent,
     Stage (..),
     StageKind (..),
     stageKind,
+    -- * FlightTotals
+    FlightTotals (..),
+    -- ** Basic Operations
+    flightTotals,
+    setFlights,
+    addFlight,
+    removeFlight,
+    adjustFlight,
     quotaLeft,
     Waiting (..),
     waitingRequestId,
-    isWaitingPublish,
     PendingAck (..),
     Transition,
     complete,
@@ -43,6 +51,8 @@ module Network.MQTT.Engine.State
     toIdle,
     resetTimers,
     stamp,
+    heard,
+    resumeReading,
     checkOutbound,
     forgetFlows,
     disconnectWith,
@@ -53,11 +63,13 @@ module Network.MQTT.Engine.State
 where
 
 import Control.Monad.Trans.RWS.Strict (RWS, get, put, tell)
-import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Sequence (Seq)
+import Data.Sequence qualified as Seq
 import Data.Set (Set)
+import Data.Set qualified as Set
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word64)
@@ -72,7 +84,7 @@ import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (AckProperties (..), SomeAck (..))
-import Network.MQTT.Packet.Disconnect (Disconnect (..), DisconnectProperties (..))
+import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
@@ -92,14 +104,18 @@ data Engine = Engine
   , engineConnState :: ConnState
   , engineNegotiated :: Negotiated
   , engineInFlight :: Seq InFlight
-  , engineWaiting :: Seq Waiting
+  , engineFlightTotals :: FlightTotals
+  , engineWaitingPublishes :: Seq Waiting
+  , engineWaitingRequests :: Seq Waiting
   , engineInboundQoS2 :: Set PacketId
   , engineInboundUnacked :: Set PacketId
   , engineAckQueue :: Seq PendingAck
   , engineAliasSend :: Map TopicName Word16
   , engineAliasReceive :: Map Word16 TopicName
   , engineLastSent :: Maybe MonoTime
+  , engineLastReceived :: Maybe MonoTime
   , enginePingSent :: Maybe MonoTime
+  , engineReadPaused :: Bool
   , engineConnectRequest :: Maybe RequestId
   , engineSession :: SessionState
   , engineClock :: Maybe MonoTime
@@ -123,14 +139,18 @@ defaultEngine =
     , engineConnState = def
     , engineNegotiated = def
     , engineInFlight = mempty
-    , engineWaiting = mempty
+    , engineFlightTotals = flightTotals mempty
+    , engineWaitingPublishes = mempty
+    , engineWaitingRequests = mempty
     , engineInboundQoS2 = mempty
     , engineInboundUnacked = mempty
     , engineAckQueue = mempty
     , engineAliasSend = mempty
     , engineAliasReceive = mempty
     , engineLastSent = def
+    , engineLastReceived = def
     , enginePingSent = def
+    , engineReadPaused = False
     , engineConnectRequest = def
     , engineSession = def
     , engineClock = def
@@ -282,6 +302,14 @@ data InFlight = InFlight
   }
   deriving stock (Eq, Ord, Show)
 
+-- | Whether the flight is a publish of a resumed session that has not been
+-- sent again on this connection.
+unsent :: InFlight -> Bool
+unsent flight =
+  isJust (flightRequestId flight)
+    && stageKind (flightStage flight) `elem` [PubackStage, PubrecStage]
+    && not (flightHoldsQuota flight)
+
 -- StageKind -------------------------------------------------------------------
 
 data StageKind
@@ -313,18 +341,87 @@ stageKind AwaitingPubcomp = PubcompStage
 stageKind AwaitingSuback {} = SubackStage
 stageKind AwaitingUnsuback {} = UnsubackStage
 
+-- FlightTotals ----------------------------------------------------------------
+
+-- | Totals over 'engineInFlight', kept in step with it so that a publish does
+-- not walk every flight. 'engineInFlight' is changed only through
+-- 'setFlights', 'addFlight', 'removeFlight' and 'adjustFlight'.
+data FlightTotals = FlightTotals
+  { totalsInUse :: !(Set PacketId)
+    -- ^ the packet identifiers of the flights
+  , totalsHeld :: !Int
+    -- ^ the flights holding a unit of the send quota
+  , totalsUnsent :: !Int
+    -- ^ the flights that are 'unsent'
+  }
+  deriving stock (Eq, Ord, Show)
+
+-- FlightTotals - Basic Operations ---------------------------------------------
+
+-- | The totals of these flights.
+flightTotals :: Seq InFlight -> FlightTotals
+flightTotals = foldr counted FlightTotals {totalsInUse = mempty, totalsHeld = 0, totalsUnsent = 0}
+
+counted :: InFlight -> FlightTotals -> FlightTotals
+counted flight totals =
+  FlightTotals
+    { totalsInUse = Set.insert (flightPacketId flight) (totalsInUse totals)
+    , totalsHeld = totalsHeld totals + fromEnum (flightHoldsQuota flight)
+    , totalsUnsent = totalsUnsent totals + fromEnum (unsent flight)
+    }
+
+uncounted :: InFlight -> FlightTotals -> FlightTotals
+uncounted flight totals =
+  FlightTotals
+    { totalsInUse = Set.delete (flightPacketId flight) (totalsInUse totals)
+    , totalsHeld = totalsHeld totals - fromEnum (flightHoldsQuota flight)
+    , totalsUnsent = totalsUnsent totals - fromEnum (unsent flight)
+    }
+
+-- | Replace the flights.
+setFlights :: Seq InFlight -> Engine -> Engine
+setFlights flights engine = engine {engineInFlight = flights, engineFlightTotals = flightTotals flights}
+
+-- | Add a flight after the others.
+addFlight :: InFlight -> Engine -> Engine
+addFlight flight engine =
+  engine
+    { engineInFlight = engineInFlight engine Seq.|> flight
+    , engineFlightTotals = counted flight (engineFlightTotals engine)
+    }
+
+-- | Take out the flight at this index, if there is one.
+removeFlight :: Int -> Engine -> Engine
+removeFlight index engine =
+  case Seq.lookup index (engineInFlight engine) of
+    Nothing -> engine
+    Just flight ->
+      engine
+        { engineInFlight = Seq.deleteAt index (engineInFlight engine)
+        , engineFlightTotals = uncounted flight (engineFlightTotals engine)
+        }
+
+-- | Change the flight at this index, if there is one.
+adjustFlight :: (InFlight -> InFlight) -> Int -> Engine -> Engine
+adjustFlight change index engine =
+  case Seq.lookup index (engineInFlight engine) of
+    Nothing -> engine
+    Just flight ->
+      engine
+        { engineInFlight = Seq.update index (change flight) (engineInFlight engine)
+        , engineFlightTotals = counted (change flight) (uncounted flight (engineFlightTotals engine))
+        }
+
 -- | The publishes the server will still accept: its Receive Maximum less the
 -- in-flight publishes holding quota.
 quotaLeft :: Engine -> Word16
-quotaLeft engine
-  | held >= limit = 0
-  | otherwise = limit - held
+quotaLeft engine = limit - fromIntegral (min (fromIntegral limit) held)
   where
     limit :: Word16
     limit = negotiatedServerReceiveMax (engineNegotiated engine)
 
-    held :: Word16
-    held = fromIntegral (length (filter flightHoldsQuota (toList (engineInFlight engine))))
+    held :: Int
+    held = totalsHeld (engineFlightTotals engine)
 
 -- | A request not yet sent. A publish keeps the time its message expires, if
 -- it does.
@@ -338,10 +435,6 @@ waitingRequestId :: Waiting -> RequestId
 waitingRequestId (WaitingPublish requestId _ _) = requestId
 waitingRequestId (WaitingSubscribe requestId _ _) = requestId
 waitingRequestId (WaitingUnsubscribe requestId _ _) = requestId
-
-isWaitingPublish :: Waiting -> Bool
-isWaitingPublish WaitingPublish {} = True
-isWaitingPublish _ = False
 
 data PendingAck = PendingAck
   { pendingPacketId :: PacketId
@@ -361,10 +454,29 @@ toIdle engine =
     }
 
 resetTimers :: Engine -> Engine
-resetTimers engine = engine {engineLastSent = Nothing, enginePingSent = Nothing}
+resetTimers engine =
+  engine
+    { engineLastSent = Nothing
+    , engineLastReceived = Nothing
+    , enginePingSent = Nothing
+    , engineReadPaused = False
+    }
 
 stamp :: Engine -> Engine
 stamp engine = engine {engineLastSent = engineClock engine}
+
+heard :: Engine -> Engine
+heard engine = engine {engineLastReceived = engineClock engine}
+
+-- | The runtime reads again. What it did not read while paused is not held
+-- against the server: the wait for PINGRESP starts over.
+resumeReading :: Engine -> Engine
+resumeReading engine =
+  engine
+    { engineReadPaused = False
+    , engineLastReceived = engineClock engine
+    , enginePingSent = enginePingSent engine *> engineClock engine
+    }
 
 checkOutbound :: Engine -> Packet -> Maybe LocalError
 checkOutbound engine packet =
@@ -377,23 +489,13 @@ checkOutbound engine packet =
       | otherwise -> Nothing
 
 forgetFlows :: Engine -> Engine
-forgetFlows engine =
-  engine
-    { engineInFlight = mempty
-    , engineInboundQoS2 = mempty
-    }
+forgetFlows engine = (setFlights mempty engine) {engineInboundQoS2 = mempty}
 
 disconnectWith :: ReasonCode -> Disconnect
 disconnectWith reason =
   Disconnect
     { disconnectReason = reason
-    , disconnectProperties =
-        DisconnectProperties
-          { propSessionExpiryInterval = 0
-          , propServerReference = Text.empty
-          , propReasonString = Nothing
-          , propUserProperties = []
-          }
+    , disconnectProperties = def
     }
 
 successAck :: PacketId -> SomeAck ReasonCode

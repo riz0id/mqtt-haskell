@@ -121,7 +121,9 @@ test-suite mqtt-haskell-test
     Integration.Broker
     Integration.Runtime
     Integration.Suite
+    Property.Bounds
     Test.Gen
+    Test.Laws.Bounded
     Test.Laws.Eq
     Test.Laws.Ord
     Topic.Match

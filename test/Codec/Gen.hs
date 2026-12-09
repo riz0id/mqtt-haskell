@@ -142,9 +142,9 @@ instance Props ConnAckProperties where
   noProps = fromEntries (connAckFromEntries [])
   genProps =
     ConnAck.ConnAckProperties
-      <$> (SessionExpiryInterval <$> arbitrary)
+      <$> maybeG (SessionExpiryInterval <$> orZero)
       <*> smallText
-      <*> (KeepAlive <$> arbitrary)
+      <*> maybeG (KeepAlive <$> orZero)
       <*> smallText
       <*> smallBytes
       <*> smallText
@@ -190,7 +190,7 @@ instance Props DisconnectProperties where
   noProps = fromEntries (disconnectFromEntries [])
   genProps =
     Disconnect.DisconnectProperties
-      <$> arbitrary
+      <$> maybeG (SessionExpiryInterval <$> orZero)
       <*> smallText
       <*> maybeG smallText
       <*> genUsers
@@ -233,6 +233,11 @@ smallBytes = ByteString.pack <$> resize 8 arbitrary
 
 maybeG :: Gen a -> Gen (Maybe a)
 maybeG g = frequency [(1, pure Nothing), (2, Just <$> g)]
+
+-- | Zero often: where a property may be absent, an explicit 0 is a value of
+-- its own.
+orZero :: (Arbitrary a, Num a) => Gen a
+orZero = frequency [(1, pure 0), (2, arbitrary)]
 
 genUsers :: Gen [(Text, Text)]
 genUsers = resize 3 (listOf ((,) <$> smallText <*> smallText))

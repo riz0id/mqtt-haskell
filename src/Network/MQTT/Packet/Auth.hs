@@ -20,7 +20,7 @@ data Auth = Auth
   , authProperties :: AuthProperties
     -- ^ authentication method and data, plus other MQTT 5.0 properties
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- AuthProperties --------------------------------------------------------------
 
@@ -41,4 +41,4 @@ data AuthProperties = AuthProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)

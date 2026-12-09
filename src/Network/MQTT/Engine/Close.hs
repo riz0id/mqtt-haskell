@@ -26,7 +26,8 @@ import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.Session (endSession)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
-import Network.MQTT.Packet.Disconnect (Disconnect (..))
+import Network.MQTT.Packet.Disconnect (Disconnect (..), DisconnectProperties (..))
+import Network.MQTT.Property (SessionExpiryInterval (..))
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.ReasonCode
   ( ReasonCode,
@@ -79,14 +80,15 @@ abandonSubRequests = do
   let subscribes, flights :: Seq.Seq InFlight
       (subscribes, flights) = Seq.partition ((`elem` [SubackStage, UnsubackStage]) . stageKind . flightStage) (engineInFlight engine)
   put
-    ( engine
-        { engineInFlight = flights,
-          engineWaiting = mempty,
+    ( (setFlights flights engine)
+        { engineWaitingPublishes = mempty,
+          engineWaitingRequests = mempty,
           engineAuthExchange = NoExchange
         }
     )
   mapM_ (mapM_ notConnected . flightRequestId) subscribes
-  mapM_ (notConnected . waitingRequestId) (engineWaiting engine)
+  mapM_ (notConnected . waitingRequestId) (engineWaitingRequests engine)
+  mapM_ (notConnected . waitingRequestId) (engineWaitingPublishes engine)
   case engineAuthExchange engine of
     Exchange (Reauth requestId) _ -> notConnected requestId
     _ -> pure ()
@@ -106,7 +108,7 @@ startDisconnect requestId disconnect = do
           send (DisconnectPacket disconnect)
           complete requestId DisconnectDone
           abandonSubRequests
-          update (\e -> (resetTimers (endSession e)) {engineConnState = Disconnecting})
+          update (\e -> (resetTimers (endSession (expiring e))) {engineConnState = Disconnecting})
           tell [Close ClosedByUser]
     Connecting -> do
       complete requestId DisconnectDone
@@ -116,6 +118,15 @@ startDisconnect requestId disconnect = do
   where
     reason = disconnectReason disconnect
     refuse err = complete requestId (LocalFailure err)
+
+    -- A Session Expiry Interval in our DISCONNECT replaces the session's (v5
+    -- §3.14.2.2.2).
+    expiring :: Engine -> Engine
+    expiring engine =
+      case propSessionExpiryInterval (disconnectProperties disconnect) of
+        Just interval | engineVersion engine == MQTT50 ->
+          engine {engineSession = (engineSession engine) {sessionExpiry = getSessionExpiryInterval interval}}
+        _ -> engine
 
 onMalformed :: DecodeError -> Transition ()
 onMalformed err = do

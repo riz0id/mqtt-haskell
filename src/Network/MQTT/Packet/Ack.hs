@@ -76,5 +76,5 @@ defaultAckProperties :: AckProperties
 defaultAckProperties =
   AckProperties
     { propReasonString = def
-    , propUserProperties = []
+    , propUserProperties = def
     }
