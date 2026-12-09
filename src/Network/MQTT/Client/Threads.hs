@@ -59,7 +59,15 @@ import System.IO.Error (eofErrorType, mkIOError)
 import System.Timeout (timeout)
 
 import Network.MQTT.Client.ConnectOptions (AuthHandler, Transport (..))
-import Network.MQTT.Client.Internal (Client (..), Write (..))
+import Network.MQTT.Client.Internal
+  ( Client (..),
+    Write (..),
+    clientAuth,
+    clientInboxLimit,
+    clientReceiveLimit,
+    clientTransport,
+    clientVersion
+  )
 import Network.MQTT.Client.Session (persistSession)
 import Network.MQTT.Client.Transport (closeQuietly)
 import Network.MQTT.Codec (DecodeResult (..), decodePacket, encodedLength, encodePacket, frameSize)
@@ -252,10 +260,12 @@ finish config client reason final = do
   closeQuietly (clientTransport client)
   readTVarIO (clientWorkers client) >>= mapM_ cancel
   kept <- traverse (atomically . dropStranded client) final
-  forM_ kept (persistSession client)
   atomically $ do
     pending <- swapTVar (clientPending client) Map.empty
     forM_ pending \result -> tryPutTMVar result (LocalFailure NotConnected)
+    void (tryPutTMVar (clientEnded client) ())
+  forM_ kept (persistSession client)
+  atomically $ do
     forM_ kept (tryPutTMVar (clientFinalEngine client))
     void (tryPutTMVar (clientFinished client) ())
 
@@ -307,10 +317,11 @@ readerThread client = readMore ByteString.empty
     awaitInboxSpace = do
       full <- atomically do
         full <- inboxFull
-        when full (post client ReadPaused)
-        pure full
+        full <$ when full (post client ReadPaused)
+
       when full $ atomically do
-        inboxFull >>= check . not
+        full' <- inboxFull
+        check (not full')
         post client ReadResumed
 
     inboxFull :: STM Bool
@@ -341,11 +352,10 @@ readSize :: Int
 readSize = 4096
 
 tickerThread :: Client -> IO ()
-tickerThread client =
-  forever $ do
-    now <- getMonotonicTimeNSec
-    atomically (post client (Tick (MonoTime now)))
-    threadDelay tickInterval
+tickerThread client = forever do
+  now <- getMonotonicTimeNSec
+  atomically (post client (Tick (MonoTime now)))
+  threadDelay tickInterval
 
 tickInterval :: Int
 tickInterval = 250000
@@ -360,9 +370,8 @@ microseconds ns = fromIntegral (min longest (ns `div` 1000 + min 1 (ns `mod` 100
     longest = fromIntegral (maxBound :: Int) `div` 2000
 
 deliveryThread :: Client -> IO ()
-deliveryThread client =
-  forever $ atomically $ do
-    (packetId, message) <- readTQueue (clientInbox client)
-    writeTBQueue (clientDelivery client) message
-    modifyTVar' (clientInboxSize client) (subtract 1)
-    forM_ packetId (post client . Enqueued)
+deliveryThread client = forever $ atomically do
+  (packetId, message) <- readTQueue (clientInbox client)
+  writeTBQueue (clientDelivery client) message
+  modifyTVar' (clientInboxSize client) (subtract 1)
+  forM_ packetId (post client . Enqueued)

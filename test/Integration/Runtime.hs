@@ -12,7 +12,7 @@ where
 import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan)
 import Control.Concurrent.STM (readTMVar)
 import Control.Concurrent (forkIO, threadDelay)
-import Control.Concurrent.MVar (MVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, tryPutMVar)
+import Control.Concurrent.MVar (MVar, isEmptyMVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, tryPutMVar)
 import Control.Exception (AsyncException (..), IOException, onException, throw, throwIO, try)
 import Control.Monad (forM, unless, void)
 import Data.ByteString (ByteString)
@@ -22,6 +22,7 @@ import Data.Word (Word16, Word8)
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import GHC.Conc (STM, atomically, readTVar, readTVarIO, retry)
+import System.IO.Error (isEOFError)
 import System.Timeout (timeout)
 import Test.QuickCheck (Property, counterexample, ioProperty, once, property, (.&&.))
 import Test.Tasty (TestTree, testGroup)
@@ -146,6 +147,7 @@ tests =
   testGroup
     "Runtime (fake transport)"
     [ testProperty "no CONNACK within optionsConnectTimeout fails with ConnectTimeout" connackTimeout
+    , testProperty "optionsConnectTimeout = Just 0 uses the 30 s default, so an answering server connects" connectTimeoutZero
     , testProperty "a CONNECT write blocked until the transport closes still fails with ConnectTimeout" blockedSendTimeout
     , testProperty "an interrupted connect closes the transport" interruptedConnect
     , testProperty "empty ClientId with PersistentSession fails with ConnectEmptyClientId ([MQTT-3.1.3-7])" emptyClientIdRefused
@@ -185,6 +187,8 @@ tests =
         , testProperty "3.1.1: a session in the store resumes on the next connect, its QoS 1 message resent with DUP ([MQTT-3.1.2-23])" (storeResumes MQTT311)
         , testProperty "5.0: a session in the store resumes on the next connect, its QoS 1 message resent with DUP ([MQTT-3.1.2-23])" (storeResumes MQTT50)
         , testProperty "5.0: an empty session in the store is stored, and resumes with Session Present 1 ([MQTT-3.1.2-23])" (storeResumesEmpty MQTT50)
+        , testProperty "3.1.1: a blocked sessionSave holds up neither the pending publish nor receive, and disconnect waits for the save" (blockedSaveEnds MQTT311)
+        , testProperty "5.0: a blocked sessionSave holds up neither the pending publish nor receive, and disconnect waits for the save" (blockedSaveEnds MQTT50)
         , testProperty "a CleanSession connect deletes the stored session before it starts ([MQTT-3.1.2-6])" (storeCleanDeletes MQTT50)
         , testProperty "a connect the server refuses leaves the stored session as it was ([MQTT-3.2.2-4], [MQTT-3.1.2-23])" storeKeptOnRefusal
         , testProperty "a store that throws on load does not leave the transport open" (storeThrows (PersistentSession 600))
@@ -203,6 +207,7 @@ tests =
         , testProperty "5.0: a fresh connect with Session Present 1 sends DISCONNECT 0x82, ConnectProtocolError ([MQTT-3.2.2-4])" (connectNoSession MQTT50)
         , testProperty "3.1.1: reconnect with Session Present 1 resumes the session (v3 §3.2.2.2)" (reconnectSessionPresent MQTT311)
         , testProperty "5.0: reconnect with Session Present 1 resumes the session ([MQTT-3.2.2-4])" (reconnectSessionPresent MQTT50)
+        , testProperty "5.0, Keep Alive 1, Authentication Method: three reconnects after a gap longer than the Keep Alive each connect, and only the CONNECT goes out before the CONNACK ([MQTT-3.1.2-30], [MQTT-3.1.2-20])" reconnectAfterGap
         ]
     ]
 
@@ -252,6 +257,21 @@ connackTimeout =
     (transport, fake) <- fakeTransport MQTT311 silent
     result <- guarded (options transport) {optionsConnectTimeout = Just 200000000}
     expectFailure "connect" (== ConnectTimeout) fake result
+
+-- | 'optionsConnectTimeout' of 0 means the 30 s default, as 'optionsPingTimeout'
+-- does: a server that answers CONNECT connects.
+connectTimeoutZero :: Property
+connectTimeoutZero =
+  once $ ioProperty $ do
+    (transport, _) <- fakeTransport MQTT311 (answering False (ConnAckV311 ReturnAccepted))
+    result <- guarded (options transport) {optionsConnectTimeout = Just 0}
+    connected <-
+      case result of
+        Just (Right (client, _)) -> disconnect client >> pure True
+        _ -> pure False
+    pure $
+      counterexample ("connect: " ++ maybe "no result within 5 s" (either show (const "connected")) result) $
+        property connected
 
 -- | The CONNECT write blocks until the transport is closed: 'connect' still
 -- gives up with 'ConnectTimeout', because giving up closes the transport.
@@ -1196,6 +1216,48 @@ storeResumes version =
           )
       _ -> pure (counterexample "the first connect failed" False)
 
+-- | A 'sessionSave' that blocks ends nothing that waits on the connection: the
+-- pending publish fails and 'receive' reports the end of the connection while
+-- the save is still blocked. 'disconnect' waits for the save, so it has not
+-- returned until the save is released.
+blockedSaveEnds :: ProtocolVersion -> Property
+blockedSaveEnds version =
+  once $ ioProperty $ do
+    gate <- newEmptyMVar :: IO (MVar ())
+    let store :: SessionStore
+        store =
+          SessionStore
+            { sessionLoad = \_ -> pure Nothing,
+              sessionSave = \_ _ -> readMVar gate,
+              sessionDelete = \_ -> pure ()
+            }
+    (transport, _) <- fakeTransport version (resuming version False noConnAck)
+    result <- guarded (storedOptions version store transport)
+    case result of
+      Just (Right (client, _)) -> do
+        first <- forkPublish client (messageOf AtLeastOnce (TopicName "t") "one")
+        _ <- waitPending client 1
+        done <- newEmptyMVar :: IO (MVar ())
+        _ <- forkIO (disconnect client >> putMVar done ())
+        outcome <- timeout 5000000 (readMVar first)
+        received <- timeout 5000000 (try (receive client))
+        disconnected <- not <$> isEmptyMVar done
+        putMVar gate ()
+        finished <- timeout 5000000 (readMVar done)
+        let ended :: Bool
+            ended = maybe False (either isEOFError (const False)) received
+        pure $
+          counterexample
+            ("publish=" ++ show outcome ++ ", receive ended=" ++ show ended ++ ", disconnect returned=" ++ show disconnected ++ ", released=" ++ show (isJust finished))
+            ( property
+                ( outcome == Just (LocalFailure NotConnected)
+                    && ended
+                    && not disconnected
+                    && isJust finished
+                )
+            )
+      _ -> pure (counterexample "the first connect failed" False)
+
 -- | A session with nothing unacknowledged is stored too, so the next connect
 -- with Session Present 1 resumes it and resends nothing ([MQTT-3.1.2-23]).
 storeResumesEmpty :: ProtocolVersion -> Property
@@ -1360,6 +1422,60 @@ reconnectSessionPresent version =
             property (connAckSessionPresent connAck && open)
       Just (Left err) -> pure (counterexample ("reconnect: " ++ show err) False)
       Nothing -> pure (counterexample "reconnect: no result within 5 s" False)
+
+-- | A reconnect times its CONNECT from now, not from the old connection's
+-- last tick. With an Authentication Method nothing but AUTH and DISCONNECT
+-- goes out before CONNACK ([MQTT-3.1.2-30]), so a CONNECT timed from 800 ms
+-- ago would be closed as silent at the first tick. The CONNACK comes 300 ms
+-- late, after at least one tick.
+reconnectAfterGap :: Property
+reconnectAfterGap =
+  once $ ioProperty $ do
+    (transport, _) <- lateConnAck
+    result <- guarded (gapOptions transport)
+    case result of
+      Just (Right (client, _)) -> do
+        rounds <- reconnecting (3 :: Int) client
+        pure $
+          counterexample (unlines (map show rounds)) $
+            property (length rounds == 3 && all fine rounds)
+      _ -> pure (counterexample ("connect failed: " ++ maybe "timeout" (either show (const "")) result) False)
+  where
+    lateConnAck :: IO (Transport, Fake)
+    lateConnAck = fakeTransportHooked MQTT50 hook (authServer False)
+
+    hook :: Packet -> IO ()
+    hook packet =
+      case packet of
+        ConnectPacket _ -> threadDelay 300000
+        _ -> pure ()
+
+    gapOptions :: Transport -> ConnectOptions
+    gapOptions transport = (authOptions transport Nothing) {optionsKeepAlive = 1}
+
+    -- Each round: disconnect, wait past the Keep Alive, reconnect. It gives
+    -- whether the connection was open, or why the reconnect failed, and what
+    -- the new connection sent. The rounds stop at the first failure.
+    reconnecting :: Int -> Client -> IO [(Either String Bool, [Packet])]
+    reconnecting 0 client = [] <$ disconnect client
+    reconnecting n client = do
+      disconnect client
+      threadDelay 800000
+      (transport, fake) <- lateConnAck
+      reconnected <- guardedReconnect client (gapOptions transport)
+      case reconnected of
+        Just (Right (new, _)) -> do
+          open <- isNothing <$> closeReason new
+          rest <- reconnecting (n - 1) new
+          sent <- sentPackets MQTT50 fake
+          pure ((Right open, sent) : rest)
+        _ -> do
+          sent <- sentPackets MQTT50 fake
+          pure [(Left (maybe "no result within 5 s" (either show (const "")) reconnected), sent)]
+
+    fine :: (Either String Bool, [Packet]) -> Bool
+    fine (Right True, [ConnectPacket _, DisconnectPacket _]) = True
+    fine _ = False
 
 -- | A QoS 1 and a QoS 2 message are sent and not acknowledged; the old
 -- connection closes and both 'publish' calls return 'NotConnected', but the
@@ -1865,8 +1981,9 @@ disconnectFlushed =
 
 -- | 'disconnectWith' sends the DISCONNECT it is given. Reason 0x87 is one only
 -- a server may send (v5 [MQTT-3.14.2-1]): it is refused, nothing is sent and
--- the connection stays open. Reason 0x04 with a Session Expiry Interval then
--- reaches the server as given, and the connection closes.
+-- the connection stays open. So is a Session Expiry Interval of 60, since the
+-- CONNECT's was 0 (v5 §3.14.2.2.2). Reason 0x04 with a Session Expiry Interval
+-- of 0 then reaches the server as given, and the connection closes.
 disconnectWithReason :: Property
 disconnectWithReason =
   once $ ioProperty $ do
@@ -1876,15 +1993,19 @@ disconnectWithReason =
       Just (Right (client, _)) -> do
         refusal <- timeout 5000000 (disconnectWith client (disconnectPacket (ReasonCode 0x87) noDisconnect))
         afterRefusal <- closeReason client
+        extended <- timeout 5000000 (disconnectWith client (disconnectPacket (ReasonCode 0x00) extending))
+        afterExtended <- closeReason client
         done <- timeout 5000000 (disconnectWith client (disconnectPacket reasonDisconnectWithWill expiring))
         afterDone <- closeReason client
         sent <- sentPackets MQTT50 fake
         let disconnects = [d | DisconnectPacket d <- sent]
         pure $
-          counterexample (show (refusal, afterRefusal, done, afterDone, disconnects)) $
+          counterexample (show (refusal, afterRefusal, extended, afterExtended, done, afterDone, disconnects)) $
             property
               ( refusal == Just (LocalFailure (InvalidDisconnectReason (ReasonCode 0x87)))
                   && isNothing afterRefusal
+                  && extended == Just (LocalFailure SessionExpiryNotAllowed)
+                  && isNothing afterExtended
                   && done == Just DisconnectDone
                   && afterDone == Just ClosedByUser
                   && disconnects == [disconnectPacket reasonDisconnectWithWill expiring]
@@ -1896,6 +2017,9 @@ disconnectWithReason =
 
     expiring :: DisconnectProperties
     expiring = noDisconnect {D.propSessionExpiryInterval = Just (SessionExpiryInterval 0)}
+
+    extending :: DisconnectProperties
+    extending = noDisconnect {D.propSessionExpiryInterval = Just (SessionExpiryInterval 60)}
 
 -- | The write of a QoS 0 PUBLISH fails: the connection closes with
 -- 'ClosedTransport' and the publish fails with 'NotConnected', since it was

@@ -1,6 +1,12 @@
 module Network.MQTT.Client
   (
     Client (..),
+    clientTransport,
+    clientVersion,
+    clientSessionStore,
+    clientAuth,
+    clientInboxLimit,
+    clientReceiveLimit,
     connect,
     publish,
     subscribe,
@@ -49,6 +55,7 @@ import Data.Maybe (fromMaybe, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word64)
+import GHC.Clock (getMonotonicTimeNSec)
 import System.IO.Error (eofErrorType, mkIOError)
 import System.Timeout (timeout)
 
@@ -58,7 +65,16 @@ import Network.MQTT.Client.ConnectOptions
     SessionPolicy (..),
     Transport
   )
-import Network.MQTT.Client.Internal (Client (..))
+import Network.MQTT.Client.Internal
+  ( Client (..),
+    clientAuth,
+    clientInboxLimit,
+    clientReceiveLimit,
+    clientSessionStore,
+    clientTransport,
+    clientVersion,
+    deliveryCapacity
+  )
 import Network.MQTT.Client.Session (resumedOptions, sameSession, startingEngine)
 import Network.MQTT.Client.Threads (deliveryThread, engineThread, microseconds, readerThread, shutdown, tickInterval, tickerThread, writerThread)
 import Network.MQTT.Client.Transport (closeQuietly, tcpTransport)
@@ -66,6 +82,7 @@ import Network.MQTT.Codec (encodedLength)
 import Network.MQTT.Engine (Engine)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
+import Network.MQTT.Engine.MonoTime (MonoTime (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
@@ -82,7 +99,7 @@ import Network.MQTT.Packet.Disconnect qualified as Disconnect
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
-import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..), packetSizeToWord32)
+import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..))
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.ReasonCode (ReasonCode, reasonNormalDisconnection)
 import Network.MQTT.Subscription (Subscription)
@@ -127,6 +144,10 @@ connectFrom options next initial
     start :: IO Client
     start = do
       client <- newClient options next
+      -- The CONNECT is timed from the engine's last tick, which on reconnect
+      -- is the old connection's: tick before it.
+      now <- getMonotonicTimeNSec
+      atomically (writeTQueue (clientEvents client) (Tick (MonoTime now)))
       workers <- mapM (\worker -> asyncWithUnmask (\unmask -> unmask (worker client))) [readerThread, writerThread, tickerThread, deliveryThread]
       atomically (writeTVar (clientWorkers client) workers)
       void (asyncWithUnmask (\unmask -> unmask (engineThread (optionsConfig options) client initial)))
@@ -142,7 +163,10 @@ connectFrom options next initial
           pure (Left ConnectTimeout)
 
     connectTimeout :: Word64
-    connectTimeout = fromMaybe defaultTimeout (optionsConnectTimeout options)
+    connectTimeout =
+      case optionsConnectTimeout options of
+        Just t | t /= 0 -> t
+        _ -> defaultTimeout
 
 refuseConnect :: ConnectOptions -> e -> IO (Either e a)
 refuseConnect options err = do
@@ -235,47 +259,35 @@ newClient :: ConnectOptions -> TVar Word64 -> IO Client
 newClient options next = do
   events <- newTQueueIO
   pending <- newTVarIO Map.empty
-  delivery <- newTBQueueIO (fromIntegral capacity)
+  delivery <- newTBQueueIO (fromIntegral (deliveryCapacity options))
   inbox <- newTQueueIO
   inboxSize <- newTVarIO 0
   outbox <- newTQueueIO
   writerDone <- newEmptyTMVarIO
   closed <- newTVarIO Nothing
+  ended <- newEmptyTMVarIO
   finished <- newEmptyTMVarIO
   workers <- newTVarIO []
   stop <- newEmptyTMVarIO
   final <- newEmptyTMVarIO
   pure
     Client
-      { clientEvents = events
+      { clientOptions = options
+      , clientEvents = events
       , clientPending = pending
       , clientNextRequest = next
       , clientDelivery = delivery
       , clientInbox = inbox
       , clientInboxSize = inboxSize
-      , clientInboxLimit = capacity
       , clientOutbox = outbox
       , clientWriterDone = writerDone
       , clientClosed = closed
+      , clientEnded = ended
       , clientFinished = finished
       , clientWorkers = workers
       , clientStop = stop
       , clientFinalEngine = final
-      , clientTransport = optionsTransport options
-      , clientVersion = optionsVersion options
-      , clientReceiveLimit = receiveLimit
-      , clientSessionStore = optionsSessionStore options
-      , clientAuth = optionsAuth options
       }
-  where
-    capacity :: Int
-    capacity = max 1 (optionsDeliveryCapacity options)
-
-    receiveLimit :: Maybe Int
-    receiveLimit =
-      case optionsVersion options of
-        MQTT50 -> fromIntegral <$> packetSizeToWord32 (propMaximumPacketSize (optionsProperties options))
-        MQTT311 -> Nothing
 
 publish :: Client -> Message PublishProperties -> IO Outcome
 publish client message = request client (`CmdPublish` message)
@@ -308,7 +320,7 @@ receive client = do
         Just (_, message) -> do
           modifyTVar' (clientInboxSize client) (subtract 1)
           pure (Just message)
-        Nothing -> Nothing <$ readTMVar (clientFinished client)
+        Nothing -> Nothing <$ readTMVar (clientEnded client)
 
 disconnect :: Client -> IO ()
 disconnect client = void (disconnectWith client (State.disconnectWith reasonNormalDisconnection))

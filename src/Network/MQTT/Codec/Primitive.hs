@@ -28,8 +28,11 @@ module Network.MQTT.Codec.Primitive
   )
 where
 
+import Control.Applicative (Alternative (..))
+import Control.Monad (guard)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Except (ExceptT, runExceptT)
+
 import Data.Attoparsec.Binary (anyWord16be, anyWord32be)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
@@ -118,16 +121,18 @@ maxVarInt = 268435455
 
 -- | Encode a Variable Byte Integer in the fewest bytes (v5 §1.5.5,
 -- [MQTT-1.5.5-1]). 'Nothing' if the value is negative or above 'maxVarInt'.
-encodeVarInt :: Int -> Maybe ByteString
-encodeVarInt n
-  | n < 0 || n > maxVarInt = Nothing
-  | otherwise = Just (ByteString.pack (go n))
+encodeVarInt :: Alternative m => Int -> m ByteString
+encodeVarInt n = ByteString.pack (go n) <$ guard (n >= 0 && n <= maxVarInt)
   where
+    go :: Int -> [Word8]
     go x
       | x' == 0 = [fromIntegral low]
       | otherwise = fromIntegral (low .|. 0x80) : go x'
       where
+        low :: Int
         low = x .&. 0x7F
+
+        x' :: Int
         x' = x `shiftR` 7
 
 -- | Decode a Variable Byte Integer from the front of a buffer. Returns
@@ -161,10 +166,10 @@ parseVarInt = go 0 0
 -- | Encode a UTF-8 string with a two-byte big-endian length prefix
 -- (v5 §1.5.4; v3 §1.5.3). 'Nothing' if the encoding exceeds 65,535 bytes
 -- ([MQTT-1.5.4-3] in v5) or the text contains U+0000 ([MQTT-1.5.4-2] in v5).
-encodeString :: Text -> Maybe ByteString
-encodeString t
-  | Text.any (== '\0') t = Nothing
-  | otherwise = encodeBinary (Text.encodeUtf8 t)
+encodeString :: Alternative m => Text -> m ByteString
+encodeString t =
+  guard (not (Text.any (== '\0') t))
+    *> maybe empty pure (encodeBinary (Text.encodeUtf8 t))
 
 -- | A length-prefixed UTF-8 string. Invalid UTF-8, including surrogate code
 -- points, is Malformed Packet ([MQTT-1.5.4-1] in v5; [MQTT-1.5.3-1] in v3).
@@ -183,17 +188,13 @@ parseString = do
 
 -- | Encode binary data with a two-byte big-endian length prefix
 -- (v5 §1.5.6). 'Nothing' if longer than 65,535 bytes.
-encodeBinary :: ByteString -> Maybe ByteString
-encodeBinary b
-  | n > 65535 = Nothing
-  | otherwise =
-      Just
-        ( ByteString.cons
-            (fromIntegral (n `shiftR` 8))
-            (ByteString.cons (fromIntegral n) b)
-        )
+encodeBinary :: Alternative m => ByteString -> m ByteString
+encodeBinary b =
+  ByteString.cons (fromIntegral (len `shiftR` 8)) (ByteString.cons (fromIntegral len) b)
+    <$ guard (len <= 65535)
   where
-    n = ByteString.length b
+    len :: Int
+    len = ByteString.length b
 
 -- | Length-prefixed binary data. Run by 'parsedWith', a prefix or data cut short
 -- is 'Incomplete'.
@@ -206,11 +207,8 @@ parseBinary = do
 
 -- | Encode a UTF-8 string pair: name then value, each as 'encodeString'
 -- (v5 §1.5.7). 'Nothing' if either string cannot be encoded.
-encodeStringPair :: (Text, Text) -> Maybe ByteString
-encodeStringPair (k, v) = do
-  k' <- encodeString k
-  v' <- encodeString v
-  Just (k' <> v')
+encodeStringPair :: Alternative m => (Text, Text) -> m ByteString
+encodeStringPair (k, v) = liftA2 (<>) (encodeString k) (encodeString v)
 
 -- | A UTF-8 string pair. Errors are those of 'parseString'.
 parseStringPair :: Parser (Text, Text)

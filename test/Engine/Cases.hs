@@ -104,6 +104,7 @@ tests =
     , testProperty "5.0: a Session Expiry Interval of 60 keeps the session across the close and resumes it ([MQTT-3.1.2-23])" resumedSessionKept
     , testProperty "5.0: a Session Expiry Interval in CONNACK replaces the CONNECT's (v5 §3.2.2.3.2)" serverSessionExpiry
     , testProperty "5.0: a Session Expiry Interval of 0 in our DISCONNECT ends the session (v5 §3.14.2.2.2)" disconnectSessionExpiry
+    , testProperty "5.0: after a CONNECT with Session Expiry Interval 0, a DISCONNECT with a non-zero one is refused, nothing sent, connection open (v5 §3.14.2.2.2)" disconnectExpiryAfterZero
     , testProperty "3.1.1: a CleanSession 1 session ends with its connection; CleanSession 0 with Session Present 1 closes ([MQTT-3.1.2-6])" cleanSessionEnds311
     , testProperty "a refused reconnect keeps a session that outlives its connection ([MQTT-3.2.2-4])" refusedKeepsSession
     , testProperty "5.0: a session written and read back is the same session ([MQTT-3.1.2-23])" (snapshotRoundTrip MQTT50)
@@ -1614,6 +1615,36 @@ disconnectSessionExpiry =
             ( [d | Send (DisconnectPacket d) <- steps !! 3] == [ending]
                 && sentDisconnects outputs == [ReasonCode 0x82]
                 && null (sentPublishes outputs)
+            )
+
+-- | After a CONNECT with a Session Expiry Interval of 0, our DISCONNECT may not
+-- set a non-zero one (v5 §3.14.2.2.2): it is refused with nothing sent and the
+-- connection still open, also when the CONNACK gave the session 60 seconds. A
+-- DISCONNECT with 0 goes out and the connection closes.
+disconnectExpiryAfterZero :: Property
+disconnectExpiryAfterZero =
+  once $
+    let request interval =
+          Command
+            ( CmdDisconnect
+                (RequestId 9)
+                Disconnect
+                  { disconnectReason = ReasonCode 0x00
+                  , disconnectProperties = noDisconnectProperties {D.propSessionExpiryInterval = Just interval}
+                  }
+            )
+        lengthened = noConnAckProperties {CA.propSessionExpiryInterval = Just (SessionExpiryInterval 60)}
+        refusal accepting = runVersion MQTT50 (connected50 accepting ++ [request (SessionExpiryInterval 60)])
+        refused accepting =
+          last (fst (refusal accepting)) == [Complete (RequestId 9) (LocalFailure SessionExpiryNotAllowed)]
+            && snd (refusal accepting) == snd (runVersion MQTT50 (connected50 accepting))
+        allowed = lastOutputs50 (connected50 noConnAckProperties ++ [request SessionEndsOnClose])
+     in counterexample (show (last (fst (refusal noConnAckProperties)), last (fst (refusal lengthened)), allowed)) $
+          property
+            ( refused noConnAckProperties
+                && refused lengthened
+                && sentDisconnects allowed == [ReasonCode 0x00]
+                && Close ClosedByUser `elem` allowed
             )
 
 -- | On 3.1.1 a CleanSession 1 session ends with its connection; a reconnect

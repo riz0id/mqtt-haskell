@@ -330,7 +330,7 @@ genInput dense version engine now requestId =
         [ (8, Command <$> genPublish requestId)
         , (2, Command <$> genSubscribe version requestId)
         , (2, Command <$> genUnsubscribe version requestId)
-        , (1, pure (Command (CmdDisconnect requestId disconnect)))
+        , (1, Command . CmdDisconnect requestId <$> genDisconnect)
         , (1, Command <$> genConnect version requestId)
         , (6, Received <$> genInboundPublish engine)
         , (4, Received . PubAckPacket <$> genAck awaitingPuback)
@@ -421,6 +421,15 @@ genInput dense version engine now requestId =
       [pendingPacketId a | a <- toList (engineAckQueue engine), pendingAwaiting a]
 
     disconnect = Disconnect {disconnectReason = ReasonCode 0, disconnectProperties = noDisconnectProperties}
+
+    -- On 5.0 our DISCONNECT sometimes sets a Session Expiry Interval, which
+    -- the engine refuses after a CONNECT with 0 (v5 §3.14.2.2.2).
+    genDisconnect :: Gen Disconnect
+    genDisconnect
+      | version == MQTT50 = do
+          interval <- elements [Nothing, Just SessionEndsOnClose, Just (SessionExpiryInterval 600)]
+          pure disconnect {disconnectProperties = noDisconnectProperties {D.propSessionExpiryInterval = interval}}
+      | otherwise = pure disconnect
 
     genPubRec = do
       a <- genAck awaitingPubrec

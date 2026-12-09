@@ -103,6 +103,7 @@ startDisconnect requestId disconnect = do
     Connected
       | engineVersion engine == MQTT50, not (clientDisconnectReason reason) ->
           refuse (InvalidDisconnectReason reason)
+      | engineVersion engine == MQTT50, extends engine -> refuse SessionExpiryNotAllowed
       | Just err <- checkOutbound engine (DisconnectPacket disconnect) -> refuse err
       | otherwise -> do
           send (DisconnectPacket disconnect)
@@ -118,6 +119,13 @@ startDisconnect requestId disconnect = do
   where
     reason = disconnectReason disconnect
     refuse err = complete requestId (LocalFailure err)
+
+    -- A CONNECT with a Session Expiry Interval of 0 keeps it at 0 (v5
+    -- §3.14.2.2.2).
+    extends :: Engine -> Bool
+    extends engine =
+      negotiatedConnectExpiry (engineNegotiated engine) == 0
+        && any (> SessionEndsOnClose) (propSessionExpiryInterval (disconnectProperties disconnect))
 
     -- A Session Expiry Interval in our DISCONNECT replaces the session's (v5
     -- §3.14.2.2.2).

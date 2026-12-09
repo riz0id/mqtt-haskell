@@ -37,6 +37,8 @@ data Input
   | Received Packet
   | Malformed DecodeError
   | Tick MonoTime
+    -- ^ the time now; the engine times what it sends from the last tick, so
+    -- a runtime that stopped ticking ticks again before 'CmdConnect'
   | TransportFailed IOError
   | Enqueued PacketId
   | AuthAnswer Auth

@@ -51,6 +51,7 @@ connectingState requestId connect engine =
           , negotiatedReceiveQuota = getReceiveMaximum (propReceiveMaximum properties)
           , negotiatedAuthMethod = textToMaybe (propAuthenticationMethod properties)
           , negotiatedProblemInfoOff = not (propRequestProblemInformation properties)
+          , negotiatedConnectExpiry = getSessionExpiryInterval (propSessionExpiryInterval properties)
           }
     , engineInboundUnacked = mempty
     , engineAliasSend = mempty

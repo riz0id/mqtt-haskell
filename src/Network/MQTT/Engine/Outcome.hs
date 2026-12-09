@@ -81,4 +81,8 @@ data LocalError
   | InvalidDisconnectReason ReasonCode
     -- ^ a DISCONNECT with this reason code is one only a server may send
     -- (v5 [MQTT-3.14.2-1]); nothing was sent and the connection stays open
+  | SessionExpiryNotAllowed
+    -- ^ the DISCONNECT sets a non-zero Session Expiry Interval, and the
+    -- CONNECT's was 0 (v5 §3.14.2.2.2); nothing was sent and the connection
+    -- stays open
   deriving stock (Eq, Show)

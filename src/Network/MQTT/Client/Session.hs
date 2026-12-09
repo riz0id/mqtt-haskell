@@ -15,7 +15,7 @@ import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 
 import Network.MQTT.Client.ConnectOptions (ConnectOptions (..), SessionPolicy (..))
-import Network.MQTT.Client.Internal (Client (..))
+import Network.MQTT.Client.Internal (Client (..), clientSessionStore)
 import Network.MQTT.ClientId (ClientId, nullClientId)
 import Network.MQTT.Engine (Engine (..), SessionState (..), defaultEngine)
 import Network.MQTT.Engine.MonoTime (MonoTime (..))

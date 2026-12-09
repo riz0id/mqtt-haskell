@@ -228,6 +228,7 @@ data Negotiated = Negotiated
   , negotiatedReceiveQuota :: Word16
   , negotiatedServerReceiveMax :: Word16
   , negotiatedProblemInfoOff :: Bool
+  , negotiatedConnectExpiry :: Word32
   }
   deriving stock (Eq, Ord, Show)
 
@@ -256,6 +257,7 @@ defaultNegotiated =
     , negotiatedReceiveQuota = maxBound
     , negotiatedServerReceiveMax = maxBound
     , negotiatedProblemInfoOff = False
+    , negotiatedConnectExpiry = 0
     }
 
 -- SessionState ----------------------------------------------------------------

@@ -27,7 +27,7 @@ import Data.Text.Encoding qualified as Text
 -- assign one.
 newtype ClientId = ClientId
   { getClientId :: Text }
-  deriving newtype (Eq, IsString, Ord, Show)
+  deriving newtype (Eq, IsString, Monoid, Ord, Semigroup, Show)
 
 -- | Implemented via 'emptyClientId'.
 --

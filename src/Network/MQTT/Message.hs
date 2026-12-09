@@ -9,7 +9,10 @@ module Network.MQTT.Message
 where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified  as ByteString
+import Data.Coerce (coerce)
 import Data.Default (Default (..))
+import Data.String (IsString (..))
 
 import Network.MQTT.QoS (QoS)
 import Network.MQTT.TopicName (TopicName)
@@ -19,7 +22,7 @@ import Network.MQTT.TopicName (TopicName)
 -- | Application message body. May be empty.
 newtype Payload = Payload
   { getPayload :: ByteString }
-  deriving newtype (Eq, Ord, Show)
+  deriving newtype (Eq, IsString, Monoid, Ord, Semigroup, Show)
 
 -- | Implemented via 'defaultPayload'.
 --
@@ -31,7 +34,7 @@ instance Default Payload where
 -- Payload - Basic Operations --------------------------------------------------
 
 defaultPayload :: Payload
-defaultPayload = Payload { getPayload = mempty }
+defaultPayload = coerce ByteString.empty
 
 -- Message ---------------------------------------------------------------------
 

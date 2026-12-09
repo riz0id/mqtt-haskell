@@ -91,6 +91,7 @@ import Network.MQTT.Packet.ConnAck qualified as CA
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
+import Network.MQTT.Packet.Disconnect qualified as D
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
@@ -128,6 +129,7 @@ tests =
     , testProperty "DUP is 1 exactly on redelivery" (holds DupRules)
     , testProperty "nothing but CONNECT, and AUTH and DISCONNECT with a method, is sent before CONNACK" (holds NothingBeforeConnAck)
     , testProperty "5.0: a protocol error close is preceded by DISCONNECT with its code" (holds DisconnectOnError)
+    , testProperty "5.0: no DISCONNECT sets a non-zero Session Expiry Interval after a CONNECT with 0" (holds DisconnectExpiry)
     , testProperty "unacknowledged QoS > 0 PUBLISHes never exceed the server's Receive Maximum" (holds ReceiveMaximum)
     , testProperty "no packet exceeds the server's Maximum Packet Size" (holds MaximumPacketSize)
     , testProperty "outbound topic aliases are in range and defined before use" (holds TopicAliases)
@@ -201,6 +203,9 @@ data Invariant
     -- preceded in the same step by DISCONNECT with the same reason code and
     -- no properties; before CONNACK, on 3.1.1, and for every other close but
     -- the user's, no DISCONNECT is sent (v5 §4.13.1; plan §5.1, §5.5)
+  | DisconnectExpiry
+    -- ^ on 5.0, no DISCONNECT sent after a CONNECT with a Session Expiry
+    -- Interval of 0 sets a non-zero one (v5 §3.14.2.2.2)
   | ReceiveMaximum
     -- ^ the QoS 1 and 2 PUBLISHes sent on this connection and not yet
     -- acknowledged, resends included, never exceed the Receive Maximum of the
@@ -297,6 +302,9 @@ data Model = Model
     -- ^ whether the session of this connection outlives it: a positive
     -- Session Expiry Interval on 5.0, the CONNACK's if it has one (v5
     -- §3.2.2.3.2), and CleanSession 0 on 3.1.1 (see 'connectOutlives')
+  , modelConnectExpiryZero :: Bool
+    -- ^ whether the last CONNECT sent was on 5.0 with a Session Expiry
+    -- Interval of 0
   , modelHasSession :: Bool
     -- ^ whether a CONNACK has accepted a connection since the last CONNECT
     -- with Clean Start 1, so that the client holds session state; without it
@@ -326,6 +334,7 @@ initialModel =
     , modelRequested = []
     , modelAuthMethod = Nothing
     , modelSessionOutlives = False
+    , modelConnectExpiryZero = False
     , modelHasSession = False
     , modelSilence = Silence Nothing Nothing True
     }
@@ -501,6 +510,7 @@ output resume version model out =
               ++ checkSend resume version aliased resolved
               ++ checkAuth version aliased packet
               ++ checkLimits version model model' packet
+              ++ checkDisconnect model packet
           )
     Close _ -> (closed model, [])
     _ -> (model, [])
@@ -599,6 +609,8 @@ sent packet model =
       (if connectCleanStart c then discarded else model)
         { modelConn = AwaitingConnAck (connectCleanStart c)
         , modelSessionOutlives = connectOutlives c
+        , modelConnectExpiryZero =
+            connectVersion c == MQTT50 && C.propSessionExpiryInterval (connectProperties c) == SessionEndsOnClose
         , modelAcksOwed = []
         , modelPubrelSent = []
         , modelQuotaHeld = []
@@ -608,7 +620,14 @@ sent packet model =
         , modelAliases = []
         , modelAuthMethod = textToMaybe (C.propAuthenticationMethod (connectProperties c))
         }
-    DisconnectPacket _ -> closed model
+    -- A Session Expiry Interval in our DISCONNECT replaces the session's (v5
+    -- §3.14.2.2.2), as 'expiring' in the engine does.
+    DisconnectPacket d ->
+      closed
+        model
+          { modelSessionOutlives =
+              maybe (modelSessionOutlives model) (> SessionEndsOnClose) (D.propSessionExpiryInterval (disconnectProperties d))
+          }
     PublishPacket p
       | Just pid <- publishPacketId p ->
           let msg = publishMessage p
@@ -791,6 +810,19 @@ checkAuth version model packet =
       where
         sentMethod = textToMaybe (A.propAuthenticationMethod (authProperties a))
     _ -> []
+
+-- | The 'DisconnectExpiry' rule, checked on a packet sent: the model before
+-- the send.
+checkDisconnect :: Model -> Packet -> [(Invariant, String)]
+checkDisconnect model packet =
+  [ ( DisconnectExpiry
+    , "DISCONNECT with " ++ show interval ++ " after a CONNECT with Session Expiry Interval 0 (v5 §3.14.2.2.2)"
+    )
+  | DisconnectPacket d <- [packet]
+  , modelConnectExpiryZero model
+  , Just interval <- [D.propSessionExpiryInterval (disconnectProperties d)]
+  , interval > SessionEndsOnClose
+  ]
 
 -- | The flow-control and packet-size limits of the connection, checked on a
 -- packet sent while it is open: the model before the send and after it.

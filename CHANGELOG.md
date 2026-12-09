@@ -28,6 +28,9 @@ First release, 0.1.0.0.
 - `clientDisconnectReason` checks a DISCONNECT reason code against the codes a
   client may send (v5 Table 3-10). A DISCONNECT with another code fails with
   `InvalidDisconnectReason`, nothing is sent, and the connection stays open.
+  After a CONNECT with a Session Expiry Interval of 0, a DISCONNECT that sets
+  a non-zero one fails with `SessionExpiryNotAllowed` the same way (v5
+  §3.14.2.2.2).
 - On reconnect with no ClientId, the server-assigned ClientId of the session
   is used (v5 [MQTT-3.1.3-2]).
 
@@ -42,7 +45,8 @@ This is the first release, so these describe the API rather than changes:
 - `ConnectOptions` has the field `optionsSessionStore`. Set it to `Nothing`
   to keep sessions in memory, as before.
 - `CloseReason` has the constructor `ClosedConnectSilence`.
-- `LocalError` has the constructor `InvalidDisconnectReason`.
+- `LocalError` has the constructors `InvalidDisconnectReason` and
+  `SessionExpiryNotAllowed`.
 - `LocalError` has the constructors `WildcardNotSupported`,
   `SharedNotSupported` and `SubscriptionIdentifierNotSupported`. A SUBSCRIBE
   that uses what the CONNACK said the server does not support fails with one
