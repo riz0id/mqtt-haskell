@@ -108,7 +108,6 @@ test-suite mqtt-haskell-test
   other-modules:
     Client.Phase
     Engine.Cases
-    Engine.Invariants
     Engine.Scenario
     Engine.Timed
     Integration.Broker
@@ -119,11 +118,16 @@ test-suite mqtt-haskell-test
     MQTT.Codec.Primitive
     MQTT.Codec.Property
     MQTT.Core
+    MQTT.Engine
+    MQTT.Engine.Connect
     MQTT.Property
     MQTT.ReasonCode
     MQTT.Subscription
     MQTT.Topic
+    Test.Engine
+    Test.Engine.Model
     Test.Gen.Core
+    Test.Gen.Engine
     Test.Gen.Packet
     Test.Gen.Property
     Test.Gen.Topic
@@ -137,6 +141,7 @@ test-suite mqtt-haskell-test
   build-depends:
     attoparsec >=0.14.4 && <0.15,
     bytestring >=0.11.2 && <0.13,
+    containers >=0.7 && <0.8,
     data-default >=0.8 && <0.9,
     directory >=1.3 && <1.4,
     hedgehog >=1.7 && <1.8,

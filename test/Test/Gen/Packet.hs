@@ -7,6 +7,7 @@ module Test.Gen.Packet
     genVersioned,
     -- * Packets
     genPacket,
+    genConnect,
     packetName,
     genMessage,
     genSubscribeOptions,
@@ -105,16 +106,15 @@ genPacket v =
       UnsubAckPacket <$> genUnsubAck,
       DisconnectPacket <$> genDisconnect,
       ConnAckPacket <$> genConnAck,
-      ConnectPacket <$> genConnect
+      ConnectPacket <$> genConnect v
     ]
       <> [AuthPacket <$> (Auth <$> genReasonCode <*> genAuthProperties) | v5]
   where
     v5 :: Bool
     v5 = v == MQTT50
 
-    -- Properties exist only in MQTT 5.0.
     props :: Default p => Gen p -> Gen p
-    props g = if v5 then g else pure def
+    props = forVersion v
 
     reason :: Gen ReasonCode
     reason = if v5 then genReasonCode else pure (ReasonCode 0)
@@ -154,19 +154,25 @@ genPacket v =
         <*> (if v5 then ConnAckV50 <$> genReasonCode else ConnAckV311 <$> genReturnCode)
         <*> props genConnAckProperties
 
-    -- In 3.1.1 a password needs a user name (v3 [MQTT-3.1.2-22]).
-    genConnect =
-      connect
-        <$> Gen.bool
-        <*> genKeepAlive
-        <*> genClientId
-        <*> Gen.maybe (genMessage Connect.propPayloadFormatIndicator (props genWillProperties))
-        <*> Gen.maybe genSmallText
-        <*> Gen.maybe genSmallBytes
-        <*> props genConnectProperties
+-- | Properties exist only in MQTT 5.0.
+forVersion :: Default p => ProtocolVersion -> Gen p -> Gen p
+forVersion v g = if v == MQTT50 then g else pure def
 
+-- | A CONNECT valid for the version. In 3.1.1 a password needs a user name
+-- (v3 [MQTT-3.1.2-22]).
+genConnect :: ProtocolVersion -> Gen Connect
+genConnect v =
+  connect
+    <$> Gen.bool
+    <*> genKeepAlive
+    <*> genClientId
+    <*> Gen.maybe (genMessage Connect.propPayloadFormatIndicator (forVersion v genWillProperties))
+    <*> Gen.maybe genSmallText
+    <*> Gen.maybe genSmallBytes
+    <*> forVersion v genConnectProperties
+  where
     connect clean keepAlive cid will user pass =
-      Connect v clean keepAlive cid will user (if v5 then pass else user *> pass)
+      Connect v clean keepAlive cid will user (if v == MQTT50 then pass else user *> pass)
 
 -- | One to four values.
 nonEmpty :: Gen a -> Gen (NonEmpty a)
