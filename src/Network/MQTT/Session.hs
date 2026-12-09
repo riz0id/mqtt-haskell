@@ -118,10 +118,13 @@ snapshotParser now version = do
   clientBytes <- AP.take (fromIntegral clientLength)
   expiry <- anyWord32be
   saved <- anyWord64be
+
   let elapsed :: Word64
       elapsed = if now >= saved then now - saved else 0
-      expired :: Bool
+
+  let expired :: Bool
       expired = expiry /= maxBound && elapsed >= fromIntegral expiry
+
   guard (not expired)
   clientId <- either (const (fail "client id is not UTF-8")) (pure . ClientId) (Text.decodeUtf8' clientBytes)
   flowCount <- anyWord32be

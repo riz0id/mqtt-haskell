@@ -118,6 +118,7 @@ import Network.MQTT.SubscriptionFilter
     sharePrefix
   )
 import Network.MQTT.TopicName (TopicName (..), mkTopicName)
+import Data.Text.Foreign (lengthWord8)
 
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString
 encodePacket v pkt = ByteString.concat <$> encodeFrame v pkt
