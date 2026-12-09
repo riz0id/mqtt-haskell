@@ -9,7 +9,6 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck (testProperty, (===))
 
 import Network.MQTT.SubscriptionFilter
-import Network.MQTT.Topic
 
 p :: String -> Either SubscriptionFilterError SubscriptionFilter
 p = parseSubscriptionFilter . Text.pack

@@ -13,7 +13,6 @@ module Network.MQTT
     module Network.MQTT.Session,
     module Network.MQTT.Subscription,
     module Network.MQTT.SubscriptionFilter,
-    module Network.MQTT.Topic,
     module Network.MQTT.TopicName,
     -- Property records in the packet modules share field names, so those
     -- modules cannot be re-exported whole without clashing selectors.
@@ -61,5 +60,4 @@ import Network.MQTT.ReasonCode
 import Network.MQTT.Session
 import Network.MQTT.Subscription
 import Network.MQTT.SubscriptionFilter
-import Network.MQTT.Topic
 import Network.MQTT.TopicName

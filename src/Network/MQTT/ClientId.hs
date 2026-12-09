@@ -16,6 +16,7 @@ import Control.Monad (guard)
 import Data.ByteString qualified as ByteString
 import Data.Coerce (coerce)
 import Data.Default (Default (..))
+import Data.String (IsString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
@@ -26,7 +27,7 @@ import Data.Text.Encoding qualified as Text
 -- assign one.
 newtype ClientId = ClientId
   { getClientId :: Text }
-  deriving newtype (Eq, Ord, Show)
+  deriving newtype (Eq, IsString, Ord, Show)
 
 -- | Implemented via 'emptyClientId'.
 --

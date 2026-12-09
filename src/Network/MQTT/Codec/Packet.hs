@@ -103,9 +103,9 @@ import Network.MQTT.SubscriptionFilter
     SubscriptionFilter (..),
     TopicFilter (..),
     mkSharedFilter,
-    mkTopicFilter
+    mkTopicFilter,
+    parseSubscriptionFilter
   )
-import Network.MQTT.Topic (parseSubscriptionFilter)
 import Network.MQTT.TopicName (TopicName (..), mkTopicName)
 import Control.Applicative (Alternative(..))
 

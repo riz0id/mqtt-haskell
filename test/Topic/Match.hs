@@ -11,8 +11,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck (testProperty)
 
 import Network.MQTT.SubscriptionFilter (TopicFilter (..))
-import Network.MQTT.Topic (matches)
-import Network.MQTT.TopicName (TopicName (..))
+import Network.MQTT.TopicName (TopicName (..), matches)
 import Topic.Reference (refMatches)
 
 genLevel :: Gen Text

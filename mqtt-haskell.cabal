@@ -100,7 +100,6 @@ library
     Network.MQTT.Session
     Network.MQTT.Subscription
     Network.MQTT.SubscriptionFilter
-    Network.MQTT.Topic
     Network.MQTT.TopicName
 
 test-suite mqtt-haskell-test

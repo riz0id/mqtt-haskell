@@ -1,6 +1,10 @@
 module Network.MQTT.SubscriptionFilter
   ( -- * SubscriptionFilter
     SubscriptionFilter (..),
+    -- ** Basic Operations
+    parseSubscriptionFilter,
+    -- * SubscriptionFilterError
+    SubscriptionFilterError (..),
     -- * SharedFilter
     SharedFilter (..),
     -- ** Basic Operations
@@ -16,9 +20,13 @@ module Network.MQTT.SubscriptionFilter
   )
 where
 
-import Control.Monad.Except (MonadError (..))
+import Control.Applicative (optional)
+import Control.Monad.Except (MonadError (..), liftEither, modifyError)
 
+import Data.Attoparsec.Text qualified as AP
+import Data.Bifunctor (first)
 import Data.ByteString qualified as ByteString
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
@@ -31,6 +39,50 @@ data SubscriptionFilter
   = PlainFilter TopicFilter
   | SharedSubscription SharedFilter
   deriving stock (Eq, Ord, Show)
+
+-- SubscriptionFilter - Basic Operations ---------------------------------------
+
+-- | Parse the text of a SUBSCRIBE or UNSUBSCRIBE filter. Text beginning with
+-- @$share/@ is a 'SharedSubscription' (v5 §4.8.2, MQTT-4.8.2-2); anything
+-- else is a 'PlainFilter'. This follows the literal reading of @$share@
+-- (implementation-plan §8, row "Shared subscription @$share/g/#@ and
+-- @$@-topics"): the prefix is parsed here, and the inner filter is matched
+-- like any other.
+parseSubscriptionFilter ::
+  MonadError SubscriptionFilterError m =>
+  Text ->
+  m SubscriptionFilter
+parseSubscriptionFilter txt = do
+  -- The shape parser fails only for a shared subscription with no filter
+  -- after its group name.
+  shape <-
+    liftEither
+      (first (const SubscriptionFilterShareWithoutFilter) (AP.parseOnly shapeParser txt))
+  case shape of
+    Plain t -> PlainFilter <$> plain t
+    Shared name t -> do
+      filt <- plain t
+      shared <- modifyError SubscriptionFilterInvalidShareName (mkSharedFilter name filt)
+      pure (SharedSubscription shared)
+  where
+    plain :: MonadError SubscriptionFilterError n => Text -> n TopicFilter
+    plain t = modifyError SubscriptionFilterInvalidFilter (mkTopicFilter t)
+
+-- The shape of a filter, before its parts are checked: a shared subscription
+-- with its group name and filter, or a plain filter. The group name runs to the
+-- first @/@, which must be present.
+data Shape
+  = Plain Text
+  | Shared Text Text
+
+shapeParser :: AP.Parser Shape
+shapeParser = do
+  shared <- isJust <$> optional (AP.string (Text.pack "$share/"))
+  if shared
+    then do
+      name <- AP.takeWhile (/= '/')
+      AP.char '/' *> (Shared name <$> AP.takeText)
+    else Plain <$> AP.takeText
 
 -- SharedFilter ----------------------------------------------------------------
 
@@ -129,4 +181,16 @@ data SharedFilterError
     -- ^ the group name contains U+0000
   | SharedGroupInvalidChar
     -- ^ the group name contains @/@, @+@ or @#@
+  deriving stock (Eq, Show)
+
+-- SubscriptionFilterError -----------------------------------------------------
+
+-- | The reason a 'Text' is not a valid subscription filter.
+data SubscriptionFilterError
+  = SubscriptionFilterInvalidFilter TopicFilterError
+    -- ^ the topic filter, or the filter after @$share/{name}/@, is invalid
+  | SubscriptionFilterInvalidShareName SharedFilterError
+    -- ^ the share name is empty or contains @/@, @+@ or @#@
+  | SubscriptionFilterShareWithoutFilter
+    -- ^ the text is @$share/{name}@ with no @/{filter}@ after the name
   deriving stock (Eq, Show)
