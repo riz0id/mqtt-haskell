@@ -34,8 +34,8 @@ m :: String -> String -> Bool
 m f t = matches (TopicFilter (Text.pack f)) (TopicName (Text.pack t))
 
 yes, no :: String -> String -> String -> TestTree
-yes name f t = testProperty name (property (m f t))
-no name f t = testProperty name (property (not (m f t)))
+yes name f t = testProperty name (m f t)
+no name f t = testProperty name (not (m f t))
 
 tests :: TestTree
 tests =

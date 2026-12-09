@@ -15,6 +15,7 @@ import Control.Concurrent.MVar (MVar, isEmptyMVar, modifyMVar_, newEmptyMVar, ne
 import Control.Concurrent.STM (writeTQueue)
 import Control.Exception (AsyncException (..), Exception, IOException, onException, throw, throwIO, try)
 import Control.Monad (forM, forM_, replicateM, unless, void)
+import Control.Monad.STM (check)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import Data.Either (fromRight)
@@ -22,7 +23,7 @@ import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef,
 import Data.Word (Word16, Word8)
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
-import GHC.Conc (STM, atomically, readTVar, readTVarIO, retry)
+import GHC.Conc (STM, atomically, readTVar, readTVarIO)
 import System.Timeout (timeout)
 import Test.QuickCheck (Property, counterexample, ioProperty, once, property, (.&&.))
 import Test.Tasty (TestTree, testGroup)
@@ -1113,7 +1114,7 @@ guardedReconnect old = timeout 5000000 . reconnect old
 
 -- | Wait, for at most five seconds, until the condition holds.
 waitUntil :: STM Bool -> IO Bool
-waitUntil condition = isJust <$> timeout 5000000 (atomically (condition >>= \ok -> unless ok retry))
+waitUntil condition = isJust <$> timeout 5000000 (atomically (condition >>= check))
 
 -- | Wait until this many requests are registered on the client, so their
 -- commands are queued ahead of any later one.

@@ -7,3 +7,65 @@
 - warn: {name: "Use void", lhs: act >> pure (), rhs: void act}
 - warn: {name: "Use null", lhs: length x == 0, rhs: null x}
 - warn: {name: "Use elem", lhs: any (== c) x, rhs: elem c x}
+
+# mtl
+- warn: {name: "Use gets", lhs: fmap f get, rhs: gets f}
+- warn: {name: "Use asks", lhs: fmap f ask, rhs: asks f}
+- warn: {name: "Use modify", lhs: get >>= \s -> put (f s), rhs: modify f}
+- warn: {name: "Use modify'", lhs: modify f, rhs: modify' f}
+- warn: {name: "Use tryError", lhs: catchError (Right <$> x) (pure . Left), rhs: tryError x}
+- warn: {name: "Use tryError", lhs: catchError (fmap Right x) (pure . Left), rhs: tryError x}
+- warn: {name: "Use except", lhs: ExceptT (pure x), rhs: except x}
+- warn: {name: "Use modifyError", lhs: runExceptT x >>= either (throwError . f) pure, rhs: modifyError f x}
+- warn: {name: "Use withError", lhs: catchError x (throwError . f), rhs: withError f x}
+
+# stm
+- warn: {name: "Use check", lhs: unless c retry, rhs: check c}
+- warn: {name: "Use check", lhs: when (not c) retry, rhs: check c}
+- warn: {name: "Use modifyTVar'", lhs: modifyTVar v f, rhs: modifyTVar' v f}
+- warn: {name: "Use modifyTVar'", lhs: readTVar v >>= \x -> writeTVar v (f x), rhs: modifyTVar' v f}
+- warn: {name: "Use newTQueueIO", lhs: atomically newTQueue, rhs: newTQueueIO}
+- warn: {name: "Use newTChanIO", lhs: atomically newTChan, rhs: newTChanIO}
+- warn: {name: "Use newBroadcastTChanIO", lhs: atomically newBroadcastTChan, rhs: newBroadcastTChanIO}
+- warn: {name: "Use newTBQueueIO", lhs: atomically (newTBQueue n), rhs: newTBQueueIO n}
+
+# async
+- warn: {name: "Use concurrently_", lhs: void (concurrently x y), rhs: concurrently_ x y}
+- warn: {name: "Use mapConcurrently_", lhs: void (mapConcurrently f x), rhs: mapConcurrently_ f x}
+- warn: {name: "Use forConcurrently_", lhs: void (forConcurrently x f), rhs: forConcurrently_ x f}
+- warn: {name: "Use replicateConcurrently_", lhs: void (replicateConcurrently n x), rhs: replicateConcurrently_ n x}
+- suggest: {name: "Use mapConcurrently", lhs: mapM (async . f) x >>= mapM wait, rhs: mapConcurrently f x}
+
+# base
+- warn: {name: "Use traverse_", lhs: maybe (pure ()) f x, rhs: traverse_ f x}
+- warn: {name: "Use first", lhs: either (Left . f) Right x, rhs: first f x}
+- warn: {name: "Use modifyIORef'", lhs: modifyIORef r f, rhs: modifyIORef' r f}
+- suggest: {name: "Use foldl'", lhs: foldl f z x, rhs: foldl' f z x}
+- suggest: {name: "Use readMaybe", lhs: read x, rhs: readMaybe x}
+
+# containers
+- warn: {name: "Use Data.Map.Strict.null", lhs: Data.Map.Strict.size x == 0, rhs: Data.Map.Strict.null x}
+- warn: {name: "Use Data.Set.null", lhs: Data.Set.size x == 0, rhs: Data.Set.null x}
+- warn: {name: "Use Data.Sequence.null", lhs: Data.Sequence.length x == 0, rhs: Data.Sequence.null x}
+- warn: {name: "Use Data.Map.Strict.member", lhs: isJust (Data.Map.Strict.lookup k m), rhs: Data.Map.Strict.member k m}
+- warn: {name: "Use Data.Map.Strict.notMember", lhs: isNothing (Data.Map.Strict.lookup k m), rhs: Data.Map.Strict.notMember k m}
+- warn: {name: "Use Data.Map.Strict.findWithDefault", lhs: fromMaybe d (Data.Map.Strict.lookup k m), rhs: Data.Map.Strict.findWithDefault d k m}
+- warn: {name: "Use Data.Map.Strict.singleton", lhs: Data.Map.Strict.insert k v Data.Map.Strict.empty, rhs: Data.Map.Strict.singleton k v}
+- warn: {name: "Use Data.Map.Strict.singleton", lhs: 'Data.Map.Strict.fromList [(k, v)]', rhs: Data.Map.Strict.singleton k v}
+- warn: {name: "Use Data.Set.singleton", lhs: Data.Set.insert x Data.Set.empty, rhs: Data.Set.singleton x}
+- warn: {name: "Use Data.Set.fromList", lhs: foldr Data.Set.insert Data.Set.empty xs, rhs: Data.Set.fromList xs}
+- warn: {name: "Use Data.Sequence.empty", lhs: 'Data.Sequence.fromList []', rhs: Data.Sequence.empty}
+
+# text and bytestring
+- warn: {name: "Use Data.Text.null", lhs: Data.Text.length x == 0, rhs: Data.Text.null x}
+- warn: {name: "Use Data.Text.null", lhs: x == Data.Text.empty, rhs: Data.Text.null x}
+- warn: {name: "Use <>", lhs: Data.Text.append x y, rhs: x <> y}
+- warn: {name: "Use Data.ByteString.null", lhs: Data.ByteString.length x == 0, rhs: Data.ByteString.null x}
+- warn: {name: "Use <>", lhs: Data.ByteString.append x y, rhs: x <> y}
+
+# exceptions, lists, QuickCheck, NonEmpty and Control.Monad
+- warn: {name: "Remove redundant try", lhs: try x >>= either throwIO pure, rhs: x}
+- warn: {name: "Use sortOn", lhs: sortBy (comparing f) xs, rhs: sortOn f xs}
+- warn: {name: "Use testProperty", lhs: testProperty n (property p), rhs: testProperty n p}
+- warn: {name: "Use :|", lhs: 'Data.List.NonEmpty.fromList (x : xs)', rhs: 'x :| xs'}
+- warn: {name: "Use replicateM_", lhs: 'forM_ [1 .. n] (\_ -> x)', rhs: replicateM_ n x}

@@ -25,6 +25,7 @@ import Control.Exception
     try
   )
 import Control.Monad (forM, forM_, unless, when)
+import Control.Monad.STM qualified as STM
 import Data.Attoparsec.ByteString qualified as AP
 import Data.Bits (complement, (.&.))
 import Data.ByteString (ByteString)
@@ -36,7 +37,7 @@ import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word8)
-import GHC.Conc (TVar, atomically, newTVarIO, readTVar, readTVarIO, retry, writeTVar)
+import GHC.Conc (TVar, atomically, newTVarIO, readTVar, readTVarIO, writeTVar)
 import System.IO (hPutStrLn, stderr)
 import System.Timeout (timeout)
 import Test.Tasty (TestName, TestTree, testGroup, withResource)
@@ -912,8 +913,8 @@ receiveMaximum version = do
       result <- newEmptyMVar
       _ <- forkIO (publish client (message topic p AtLeastOnce) >>= putMVar result)
       pure result
-    within "publish requests" (atomically (readTVar (clientPending client) >>= \m -> unless (length m == count) retry))
-    within "first PUBLISHes" (atomically (readTVar sent >>= \ps -> unless (publishCount ps >= brokerInflight) retry))
+    within "publish requests" (atomically (readTVar (clientPending client) >>= \m -> STM.check (length m == count)))
+    within "first PUBLISHes" (atomically (readTVar sent >>= \ps -> STM.check (publishCount ps >= brokerInflight)))
     threadDelay 300000
     whileHeld <- publishCount <$> readTVarIO sent
     expectEq "PUBLISHes sent while no PUBACK has been read" brokerInflight whileHeld

@@ -50,6 +50,7 @@ import Control.Concurrent.STM
   )
 import Control.Exception (Exception, mask, onException, throwIO)
 import Control.Monad (void, when)
+import Data.Bifunctor (first)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
@@ -122,7 +123,7 @@ connect options
       initial <- startingEngine options `onException` closeQuietly (optionsTransport options)
       next <- newTVarIO 0
       result <- connectFrom options next initial
-      pure (either (Left . fst) Right result)
+      pure (first fst result)
 
 connectFrom :: ConnectOptions -> TVar Word64 -> Engine -> IO (Either (ConnectError, Maybe Engine) (Client, ConnAck))
 connectFrom options next initial = mask \restore -> do
