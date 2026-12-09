@@ -1,0 +1,203 @@
+{-# LANGUAGE LambdaCase #-}
+
+-- | Packets that are valid for the protocol version they travel with.
+module Test.Gen.Packet
+  ( -- * Versioned
+    Versioned (..),
+    genVersioned,
+    -- * Packets
+    genPacket,
+    packetName,
+    genMessage,
+    genSubscribeOptions,
+    -- * Builders
+    message,
+    subscription,
+  )
+where
+
+import Data.ByteString (ByteString)
+import Data.Default (Default, def)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Text (Text)
+import Data.Text.Encoding qualified as Text
+import Hedgehog (Gen)
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+
+import Network.MQTT.Core (PacketId, ProtocolVersion (..), QoS (..))
+import Network.MQTT.Message (Message (..), Payload (..))
+import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Packet.Ack (SomeAck (..))
+import Network.MQTT.Packet.Auth (Auth (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..))
+import Network.MQTT.Packet.Connect (Connect (..))
+import Network.MQTT.Packet.Connect qualified as Connect
+import Network.MQTT.Packet.Disconnect (Disconnect (..))
+import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish qualified as Publish
+import Network.MQTT.Packet.Subscribe (Subscribe (..))
+import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
+import Network.MQTT.ReasonCode (ReasonCode (..))
+import Network.MQTT.Subscription
+  ( RetainHandling (..),
+    SubscribeOptions (..),
+    Subscription (..),
+    SubscriptionFilter (..),
+  )
+import Network.MQTT.Topic (TopicName (..))
+import Test.Gen.Core
+  ( genClientId,
+    genPacketId,
+    genQoS,
+    genSmallBytes,
+    genSmallText,
+    genVersion,
+  )
+import Test.Gen.Property
+import Test.Gen.Topic (genSubscriptionFilter, genTopicName)
+
+--------------------------------------------------------------------------------
+
+-- | A packet that is valid for the protocol version it travels with.
+data Versioned = Versioned ProtocolVersion Packet
+  deriving stock (Eq, Show)
+
+genVersioned :: Gen Versioned
+genVersioned = do
+  v <- genVersion
+  Versioned v <$> genPacket v
+
+-- | The packet type's name, for coverage labels.
+packetName :: Packet -> String
+packetName = \case
+  ConnectPacket {} -> "CONNECT"
+  ConnAckPacket {} -> "CONNACK"
+  PublishPacket {} -> "PUBLISH"
+  PubAckPacket {} -> "PUBACK"
+  PubRecPacket {} -> "PUBREC"
+  PubRelPacket {} -> "PUBREL"
+  PubCompPacket {} -> "PUBCOMP"
+  SubscribePacket {} -> "SUBSCRIBE"
+  SubAckPacket {} -> "SUBACK"
+  UnsubscribePacket {} -> "UNSUBSCRIBE"
+  UnsubAckPacket {} -> "UNSUBACK"
+  PingReqPacket -> "PINGREQ"
+  PingRespPacket -> "PINGRESP"
+  DisconnectPacket {} -> "DISCONNECT"
+  AuthPacket {} -> "AUTH"
+
+-- | A packet valid for the version: no properties and no 5.0-only values in
+-- 3.1.1. Shrinks towards PINGREQ.
+genPacket :: ProtocolVersion -> Gen Packet
+genPacket v =
+  Gen.choice $
+    [ pure PingReqPacket,
+      pure PingRespPacket,
+      PubAckPacket <$> genAck,
+      PubRecPacket <$> genAck,
+      PubRelPacket <$> genAck,
+      PubCompPacket <$> genAck,
+      PublishPacket <$> genPublish,
+      SubscribePacket <$> genSubscribe,
+      SubAckPacket <$> genSubAck,
+      UnsubscribePacket <$> genUnsubscribe,
+      UnsubAckPacket <$> genUnsubAck,
+      DisconnectPacket <$> genDisconnect,
+      ConnAckPacket <$> genConnAck,
+      ConnectPacket <$> genConnect
+    ]
+      <> [AuthPacket <$> (Auth <$> genReasonCode <*> genAuthProperties) | v5]
+  where
+    v5 :: Bool
+    v5 = v == MQTT50
+
+    -- Properties exist only in MQTT 5.0.
+    props :: Default p => Gen p -> Gen p
+    props g = if v5 then g else pure def
+
+    reason :: Gen ReasonCode
+    reason = if v5 then genReasonCode else pure (ReasonCode 0)
+
+    reasons :: Gen (NonEmpty ReasonCode)
+    reasons = (:|) <$> genReasonCode <*> Gen.list (Range.linear 0 3) genReasonCode
+
+    genAck = SomeAck <$> genPacketId <*> reason <*> props genAckProperties
+
+    genPublish = publish <$> Gen.bool <*> genPacketId <*> genMessage Publish.propPayloadFormatIndicator (props genPublishProperties)
+
+    genSubscribe =
+      Subscribe
+        <$> genPacketId
+        <*> props genSubscribeProperties
+        <*> nonEmpty (subscription <$> genSubscriptionFilter v <*> genSubscribeOptions v)
+
+    genSubAck = SomeAck <$> genPacketId <*> reasons <*> props genAckProperties
+
+    genUnsubscribe =
+      Unsubscribe
+        <$> genPacketId
+        <*> props genUnsubscribeProperties
+        <*> nonEmpty (genSubscriptionFilter v)
+
+    genUnsubAck =
+      SomeAck
+        <$> genPacketId
+        <*> (if v5 then reasons else pure (ReasonCode 0 :| []))
+        <*> props genAckProperties
+
+    genDisconnect = Disconnect <$> reason <*> props genDisconnectProperties
+
+    genConnAck =
+      ConnAck
+        <$> Gen.bool
+        <*> (if v5 then ConnAckV50 <$> genReasonCode else ConnAckV311 <$> genReturnCode)
+        <*> props genConnAckProperties
+
+    -- In 3.1.1 a password needs a user name (v3 [MQTT-3.1.2-22]).
+    genConnect =
+      connect
+        <$> Gen.bool
+        <*> genKeepAlive
+        <*> genClientId
+        <*> Gen.maybe (genMessage Connect.propPayloadFormatIndicator (props genWillProperties))
+        <*> Gen.maybe genSmallText
+        <*> Gen.maybe genSmallBytes
+        <*> props genConnectProperties
+
+    connect clean keepAlive cid will user pass =
+      Connect v clean keepAlive cid will user (if v5 then pass else user *> pass)
+
+-- | One to four values.
+nonEmpty :: Gen a -> Gen (NonEmpty a)
+nonEmpty g = (:|) <$> g <*> Gen.list (Range.linear 0 3) g
+
+-- | QoS 0 has no packet identifier and no DUP (v5 [MQTT-2.2.1-2],
+-- [MQTT-3.3.1-2]).
+publish :: Bool -> PacketId -> Message Publish.PublishProperties -> Publish
+publish dup pid m = case messageQoS m of
+  AtMostOnce -> Publish False Nothing m
+  _ -> Publish dup (Just pid) m
+
+-- | A message. When its properties set the Payload Format Indicator the
+-- payload is UTF-8, as the encoder requires (v5 §3.3.2.3.2, §3.1.3.2.3).
+genMessage :: (p -> Bool) -> Gen p -> Gen (Message p)
+genMessage utf8 genProps = do
+  m <- Message <$> genTopicName <*> (Payload <$> genSmallBytes) <*> genQoS <*> Gen.bool <*> genProps
+  text <- genSmallText
+  pure if utf8 (messageProperties m) then m {messagePayload = Payload (Text.encodeUtf8 text)} else m
+
+-- | Options valid for the version: 3.1.1 has only the maximum QoS.
+genSubscribeOptions :: ProtocolVersion -> Gen SubscribeOptions
+genSubscribeOptions MQTT311 = (\q -> SubscribeOptions q False False SendRetainedOnSubscribe) <$> genQoS
+genSubscribeOptions MQTT50 = SubscribeOptions <$> genQoS <*> Gen.bool <*> Gen.bool <*> genRetainHandling
+
+-- | A subscription. No Local on a shared subscription cannot be encoded (v5
+-- [MQTT-3.8.3-4]), so it is dropped there.
+subscription :: SubscriptionFilter -> SubscribeOptions -> Subscription
+subscription f@SharedSubscription {} o = Subscription f o {subOptNoLocal = False}
+subscription f o = Subscription f o
+
+-- | A message with the default properties.
+message :: Default p => Text -> ByteString -> QoS -> Bool -> Message p
+message topic payload qos retain = Message (TopicName topic) (Payload payload) qos retain def
