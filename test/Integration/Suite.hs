@@ -192,15 +192,15 @@ baseOptions version clientId transport =
   ConnectOptions
     { optionsVersion = version
     , optionsClientId = ClientId clientId
-    , optionsKeepAlive = 60
+    , optionsKeepAlive = KeepAlive 60
     , optionsSession = CleanSession
     , optionsWill = Nothing
     , optionsUserName = Nothing
     , optionsPassword = Nothing
     , optionsProperties = noConnect
-    , optionsDeliveryCapacity = 64
-    , optionsPingTimeout = 5000000000
-    , optionsConnectTimeout = Just 5000000000
+    , optionsDeliveryCapacity = ReceiveMaximum 64
+    , optionsPingTimeout = Just 5
+    , optionsConnectTimeout = Just 5
     , optionsPayloadFormatCheck = False
     , optionsAuth = Nothing
     , optionsTransport = transport
@@ -588,7 +588,7 @@ keepAlive :: ProtocolVersion -> IO ()
 keepAlive version = do
   (transport, sent) <- openTransport >>= recordSent version
   bracket
-    (open (baseOptions version (scoped version "keepalive") transport) {optionsKeepAlive = 1})
+    (open (baseOptions version (scoped version "keepalive") transport) {optionsKeepAlive = KeepAlive 1})
     (within "disconnect" . disconnect)
     \client -> do
       subscribeAll client (subscription topic AtLeastOnce :| [])

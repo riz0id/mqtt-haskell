@@ -33,6 +33,9 @@ First release, 0.1.0.0.
   §3.14.2.2.2).
 - On reconnect with no ClientId, the server-assigned ClientId of the session
   is used (v5 [MQTT-3.1.3-2]).
+- `withConnection` connects, runs an action with the client, and disconnects
+  when the action returns. If the action throws, the transport is closed
+  instead.
 
 ### Breaking
 
@@ -40,13 +43,24 @@ This is the first release, so these describe the API rather than changes:
 
 - `connect` returns `(Client, ConnAck)`.
 - `ConnectRefused` carries the refusing `ConnAck`.
-- `ConnectError` has the constructors `ConnectAuthFailed` and
-  `ConnectProtocolError`.
+- `ConnectError` has the constructors `ConnectAuthFailed`, `ConnectDisconnected`
+  and `ConnectProtocolError`. `ConnectDisconnected` carries the server's
+  DISCONNECT that closed a connection during `connect`.
 - `ConnectOptions` has the field `optionsSessionStore`. Set it to `Nothing`
   to keep sessions in memory, as before.
+- `optionsKeepAlive` is a `KeepAlive`, not a `Word16`. Use `KeepAliveDisabled`
+  for no Keep Alive, and `KeepAlive n` for n seconds.
+- `optionsPingTimeout` and `optionsConnectTimeout` are `Maybe DiffTime`, not
+  nanoseconds. `Nothing`, or zero or less, is the 30 s default.
 - `CloseReason` has the constructor `ClosedConnectSilence`.
 - `LocalError` has the constructors `InvalidDisconnectReason` and
   `SessionExpiryNotAllowed`.
+- `LocalError` has the constructor `EmptyClientId`. A zero-byte ClientId with
+  `PersistentSession` fails with `ConnectLocalFailure EmptyClientId`, and
+  nothing is sent.
+- `receive` throws `ConnectionClosed`, which carries the `CloseReason`, once the
+  connection has closed and nothing is left to take. It is not an end-of-file
+  `IOError`.
 - `LocalError` has the constructors `WildcardNotSupported`,
   `SharedNotSupported` and `SubscriptionIdentifierNotSupported`. A SUBSCRIBE
   that uses what the CONNACK said the server does not support fails with one
@@ -102,7 +116,7 @@ This is the first release, so these describe the API rather than changes:
   not yet sent fails with `NotConnected` and is never sent.
 - PUBACK and PUBREC go out when a message enters the delivery queue, so the
   server does not send it again. Before exiting, call `receive` until it
-  fails with end of file, or the messages still queued are lost.
+  throws `ConnectionClosed`, or the messages still queued are lost.
 - A QoS 2 message for which no PUBREC had gone out when the connection closed
   is not returned by the closed handle. The server sends it again when the
   session resumes, in the same process or from the store, and that copy is

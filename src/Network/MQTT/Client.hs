@@ -1,11 +1,13 @@
 module Network.MQTT.Client
   (
     Client (..),
+    Phase (..),
     clientTransport,
     clientVersion,
     clientSessionStore,
     clientAuth,
     clientInboxLimit,
+    clientInboxSize,
     clientReceiveLimit,
     connect,
     publish,
@@ -19,6 +21,7 @@ module Network.MQTT.Client
     closeReason,
     serverReference,
     ConnectError (..),
+    ConnectionClosed (..),
     tcpTransport
   )
 where
@@ -28,6 +31,7 @@ import Control.Concurrent.STM
   ( STM,
     TVar,
     atomically,
+    check,
     modifyTVar',
     newEmptyTMVar,
     newEmptyTMVarIO,
@@ -41,22 +45,19 @@ import Control.Concurrent.STM
     readTVarIO,
     retry,
     stateTVar,
-    tryPutTMVar,
-    tryReadTQueue,
-    tryTakeTMVar,
     writeTQueue,
     writeTVar
   )
-import Control.Exception (mask, onException)
+import Control.Exception (Exception, mask, onException, throwIO)
 import Control.Monad (void, when)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time.Clock (DiffTime, diffTimeToPicoseconds)
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.IO.Error (eofErrorType, mkIOError)
 import System.Timeout (timeout)
 
 import Network.MQTT.ClientId (nullClientId)
@@ -67,13 +68,23 @@ import Network.MQTT.Client.ConnectOptions
   )
 import Network.MQTT.Client.Internal
   ( Client (..),
+    Phase (..),
+    awaitClosed,
+    awaitFinished,
     clientAuth,
     clientInboxLimit,
+    clientInboxSize,
     clientReceiveLimit,
     clientSessionStore,
     clientTransport,
     clientVersion,
-    deliveryCapacity
+    deliveryCapacity,
+    newInbox,
+    phaseEnded,
+    phaseReason,
+    returnFinalEngine,
+    takeFinalEngine,
+    tryTakeInbox
   )
 import Network.MQTT.Client.Session (resumedOptions, sameSession, startingEngine)
 import Network.MQTT.Client.Threads (deliveryThread, engineThread, microseconds, readerThread, shutdown, tickInterval, tickerThread, writerThread)
@@ -99,42 +110,31 @@ import Network.MQTT.Packet.Disconnect qualified as Disconnect
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
-import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..))
+import Network.MQTT.Property (ReceiveMaximum (..), SessionExpiryInterval (..))
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.ReasonCode (ReasonCode, reasonNormalDisconnection)
 import Network.MQTT.Subscription (Subscription)
 import Network.MQTT.SubscriptionFilter (SubscriptionFilter)
 
 connect :: ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
-connect options = do
-  next <- newTVarIO 0
-  initial <- startingEngine options next `onException` closeQuietly (optionsTransport options)
-  result <- connectFrom options next initial
-  pure (either (Left . fst) Right result)
+connect options
+  | Just err <- validateConnect options = refuseConnect options (ConnectLocalFailure err)
+  | otherwise = do
+      next <- newTVarIO 0
+      initial <- startingEngine options next `onException` closeQuietly (optionsTransport options)
+      result <- connectFrom options next initial
+      pure (either (Left . fst) Right result)
 
 connectFrom :: ConnectOptions -> TVar Word64 -> Engine -> IO (Either (ConnectError, Maybe Engine) (Client, ConnAck))
-connectFrom options next initial
-  | optionsVersion options == MQTT311
-  , nullClientId (optionsClientId options)
-  , PersistentSession _ <- optionsSession options =
-      refuseConnect options (ConnectEmptyClientId, Nothing)
-  | Just _ <- optionsAuth options
-  , Text.null (propAuthenticationMethod (optionsProperties options)) =
-      refuseConnect options (ConnectLocalFailure AuthMethodMissing, Nothing)
-  | Left err <- encodedLength version (ConnectPacket packet) =
-      refuseConnect options (ConnectLocalFailure (InvalidRequest err), Nothing)
-  | otherwise = mask \restore -> do
-      client <- start `onException` closeQuietly transport
-      result <- restore (awaitConnack client) `onException` shutdown client
-      case result of
-        Left err -> do
-          final <- atomically (tryTakeTMVar (clientFinalEngine client))
-          pure (Left (err, final))
-        Right connected -> pure (Right connected)
+connectFrom options next initial = mask \restore -> do
+  client <- start `onException` closeQuietly transport
+  result <- restore (awaitConnack client) `onException` shutdown client
+  case result of
+    Left err -> do
+      final <- atomically (takeFinalEngine client)
+      pure (Left (err, final))
+    Right connected -> pure (Right connected)
   where
-    version :: ProtocolVersion
-    version = optionsVersion options
-
     transport :: Transport
     transport = optionsTransport options
 
@@ -163,23 +163,30 @@ connectFrom options next initial
           pure (Left ConnectTimeout)
 
     connectTimeout :: Word64
-    connectTimeout =
-      case optionsConnectTimeout options of
-        Just t | t /= 0 -> t
-        _ -> defaultTimeout
+    connectTimeout = timeoutNanos (optionsConnectTimeout options)
 
 refuseConnect :: ConnectOptions -> e -> IO (Either e a)
-refuseConnect options err = do
-  closeQuietly (optionsTransport options)
-  pure (Left err)
+refuseConnect options err = Left err <$ closeQuietly (optionsTransport options)
+
+-- | The refusals that need nothing sent. Checked before 'startingEngine',
+-- which deletes the stored session of a clean connect.
+validateConnect :: ConnectOptions -> Maybe LocalError
+validateConnect options
+  | optionsVersion options == MQTT311
+  , nullClientId (optionsClientId options)
+  , PersistentSession _ <- optionsSession options =
+      Just EmptyClientId
+  | Just _ <- optionsAuth options
+  , Text.null (propAuthenticationMethod (optionsProperties options)) =
+      Just AuthMethodMissing
+  | Left err <- encodedLength (optionsVersion options) (ConnectPacket (connectPacket options)) =
+      Just (InvalidRequest err)
+  | otherwise = Nothing
 
 optionsConfig :: ConnectOptions -> Config
 optionsConfig options =
   Config
-    { configPingTimeout =
-        if optionsPingTimeout options == 0
-          then defaultTimeout
-          else optionsPingTimeout options
+    { configPingTimeout = timeoutNanos (optionsPingTimeout options)
     , configPingLead = pingLead
     , configCheckPayloadFormat = optionsPayloadFormatCheck options
     }
@@ -190,28 +197,45 @@ pingLead = fromIntegral tickInterval * 1000
 defaultTimeout :: Word64
 defaultTimeout = 30000000000
 
+timeoutNanos :: Maybe DiffTime -> Word64
+timeoutNanos (Just t)
+  | t > 0 = fromInteger (min largest (diffTimeToPicoseconds t `div` 1000))
+  where
+    largest :: Integer
+    largest = toInteger (maxBound :: Word64)
+timeoutNanos _ = defaultTimeout
+
 awaitConnect :: Client -> Outcome -> IO (Either ConnectError (Client, ConnAck))
 awaitConnect client outcome =
   case outcome of
     ConnectResult connAck -> do
-      closed <- readTVarIO (clientClosed client)
+      closed <- closeReason client
       case closed of
         Nothing -> pure (Right (client, connAck))
         Just reason -> failed reason
     LocalFailure NotConnected -> do
-      reason <- atomically (readTVar (clientClosed client) >>= maybe retry pure)
+      reason <- atomically (awaitClosed client)
       failed reason
     LocalFailure err -> do
       shutdown client
       pure (Left (ConnectLocalFailure err))
-    _ -> do
-      shutdown client
-      pure (Left (ConnectLocalFailure NotConnected))
+    PublishSent {} -> unexpected
+    PublishAcknowledged {} -> unexpected
+    PublishRejected {} -> unexpected
+    SubscribeResult {} -> unexpected
+    UnsubscribeResult {} -> unexpected
+    DisconnectDone {} -> unexpected
+    Reauthenticated {} -> unexpected
   where
     failed :: CloseReason -> IO (Either ConnectError (Client, ConnAck))
     failed reason = do
-      atomically (readTMVar (clientFinished client))
+      atomically (awaitFinished client)
       pure (Left (closeToConnectError reason))
+
+    unexpected :: IO (Either ConnectError (Client, ConnAck))
+    unexpected = do
+      shutdown client
+      pure (Left (ConnectLocalFailure NotConnected))
 
 closeToConnectError :: CloseReason -> ConnectError
 closeToConnectError reason =
@@ -219,7 +243,7 @@ closeToConnectError reason =
     ClosedRefused connAck -> ConnectRefused connAck
     ClosedTransport err -> ConnectTransportFailed err
     ClosedProtocolError code detail -> ConnectProtocolError code detail
-    ClosedByServer _ -> ConnectLocalFailure NotConnected
+    ClosedByServer packet -> ConnectDisconnected packet
     ClosedAuthFailed detail -> ConnectAuthFailed detail
     ClosedPingTimeout -> ConnectLocalFailure NotConnected
     ClosedConnectSilence -> ConnectTimeout
@@ -230,7 +254,7 @@ connectPacket options =
   Connect
     { connectVersion = optionsVersion options
     , connectCleanStart = cleanStart
-    , connectKeepAlive = KeepAlive (optionsKeepAlive options)
+    , connectKeepAlive = optionsKeepAlive options
     , connectClientId = optionsClientId options
     , connectWill = optionsWill options
     , connectUserName = optionsUserName options
@@ -252,7 +276,7 @@ connectPacket options =
         MQTT50 ->
           (optionsProperties options)
             { propSessionExpiryInterval = expiry
-            , propReceiveMaximum = ReceiveMaximum (fromIntegral (min 65535 (max 1 (optionsDeliveryCapacity options))))
+            , propReceiveMaximum = ReceiveMaximum (fromIntegral (deliveryCapacity options))
             }
 
 newClient :: ConnectOptions -> TVar Word64 -> IO Client
@@ -260,16 +284,12 @@ newClient options next = do
   events <- newTQueueIO
   pending <- newTVarIO Map.empty
   delivery <- newTBQueueIO (fromIntegral (deliveryCapacity options))
-  inbox <- newTQueueIO
-  inboxSize <- newTVarIO 0
+  inbox <- newInbox
   outbox <- newTQueueIO
   writerDone <- newEmptyTMVarIO
-  closed <- newTVarIO Nothing
-  ended <- newEmptyTMVarIO
-  finished <- newEmptyTMVarIO
+  phase <- newTVarIO Open
   workers <- newTVarIO []
   stop <- newEmptyTMVarIO
-  final <- newEmptyTMVarIO
   pure
     Client
       { clientOptions = options
@@ -278,15 +298,11 @@ newClient options next = do
       , clientNextRequest = next
       , clientDelivery = delivery
       , clientInbox = inbox
-      , clientInboxSize = inboxSize
       , clientOutbox = outbox
       , clientWriterDone = writerDone
-      , clientClosed = closed
-      , clientEnded = ended
-      , clientFinished = finished
+      , clientPhase = phase
       , clientWorkers = workers
       , clientStop = stop
-      , clientFinalEngine = final
       }
 
 publish :: Client -> Message PublishProperties -> IO Outcome
@@ -300,27 +316,21 @@ unsubscribe :: Client -> NonEmpty SubscriptionFilter -> UnsubscribeProperties ->
 unsubscribe client filters properties =
   request client (\requestId -> CmdUnsubscribe requestId filters properties)
 
+-- | The next message. Once the connection has closed and nothing is left to
+-- take, throws 'ConnectionClosed'.
 receive :: Client -> IO (Message PublishProperties)
 receive client = do
-  next <-
-    atomically $
-      (Just <$> readTBQueue (clientDelivery client))
-        `orElse` leftover
-  case next of
-    Just message -> pure message
-    Nothing ->
-      ioError (mkIOError eofErrorType "Network.MQTT.Client.receive: connection closed" Nothing Nothing)
+  next <- atomically ((Right <$> readTBQueue (clientDelivery client)) `orElse` leftover)
+  either throwIO pure next
   where
-    leftover :: STM (Maybe (Message PublishProperties))
+    leftover :: STM (Either ConnectionClosed (Message PublishProperties))
     leftover = do
-      closed <- readTVar (clientClosed client)
-      when (isNothing closed) retry
-      stray <- tryReadTQueue (clientInbox client)
+      phase <- readTVar (clientPhase client)
+      reason <- maybe retry pure (phaseReason phase)
+      stray <- tryTakeInbox (clientInbox client)
       case stray of
-        Just (_, message) -> do
-          modifyTVar' (clientInboxSize client) (subtract 1)
-          pure (Just message)
-        Nothing -> Nothing <$ readTMVar (clientEnded client)
+        Just (_, message) -> pure (Right message)
+        Nothing -> Left (ConnectionClosed reason) <$ check (phaseEnded phase)
 
 disconnect :: Client -> IO ()
 disconnect client = void (disconnectWith client (State.disconnectWith reasonNormalDisconnection))
@@ -332,7 +342,7 @@ disconnectWith :: Client -> Disconnect -> IO Outcome
 disconnectWith client packet = do
   outcome <- request client (`CmdDisconnect` packet)
   when (closing outcome) do
-    atomically (readTMVar (clientFinished client))
+    atomically (awaitFinished client)
     closeQuietly (clientTransport client)
   pure outcome
   where
@@ -343,43 +353,45 @@ disconnectWith client packet = do
 
 reconnect :: Client -> ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
 reconnect old options = do
-  closed <- readTVarIO (clientClosed old)
+  closed <- closeReason old
   case closed of
     Nothing -> refuse AlreadyConnected
-    Just _ -> do
-      atomically (readTMVar (clientFinished old))
-      mask \restore -> do
-        saved <- atomically (tryTakeTMVar (clientFinalEngine old))
-        case saved of
-          Nothing -> refuse NotConnected
-          Just engine
-            | optionsVersion options /= clientVersion old -> do
-                putBack engine
-                refuse VersionChanged
-            | not (sameSession options engine) -> do
-                putBack engine
-                refuse ClientIdChanged
-            | otherwise -> do
-                result <-
-                  restore (connectFrom (resumedOptions options engine) (clientNextRequest old) engine)
-                    `onException` putBack engine
-                case result of
-                  Left (err, final) -> do
-                    putBack (fromMaybe engine final)
-                    pure (Left err)
-                  Right connected -> pure (Right connected)
+    Just _
+      | optionsVersion options /= clientVersion old -> refuse VersionChanged
+      | otherwise -> do
+          atomically (awaitFinished old)
+          mask \restore -> do
+            saved <- atomically (takeFinalEngine old)
+            case saved of
+              Nothing -> refuse NotConnected
+              Just engine
+                | not (sameSession options engine) -> do
+                    putBack engine
+                    refuse ClientIdChanged
+                | Just err <- validateConnect (resumedOptions options engine) -> do
+                    putBack engine
+                    refuse err
+                | otherwise -> do
+                    result <-
+                      restore (connectFrom (resumedOptions options engine) (clientNextRequest old) engine)
+                        `onException` putBack engine
+                    case result of
+                      Left (err, final) -> do
+                        putBack (fromMaybe engine final)
+                        pure (Left err)
+                      Right connected -> pure (Right connected)
   where
     refuse :: LocalError -> IO (Either ConnectError (Client, ConnAck))
     refuse = refuseConnect options . ConnectLocalFailure
 
     putBack :: Engine -> IO ()
-    putBack engine = atomically (void (tryPutTMVar (clientFinalEngine old) engine))
+    putBack engine = atomically (returnFinalEngine old engine)
 
 reauthenticate :: Client -> Auth -> IO Outcome
 reauthenticate client auth = request client (`CmdReauthenticate` auth)
 
 closeReason :: Client -> IO (Maybe CloseReason)
-closeReason client = readTVarIO (clientClosed client)
+closeReason client = phaseReason <$> readTVarIO (clientPhase client)
 
 serverReference :: CloseReason -> Maybe Text
 serverReference reason =
@@ -391,8 +403,8 @@ serverReference reason =
 request :: Client -> (RequestId -> Command) -> IO Outcome
 request client command = do
   registered <- atomically $ do
-    closed <- readTVar (clientClosed client)
-    case closed of
+    phase <- readTVar (clientPhase client)
+    case phaseReason phase of
       Just _ -> pure Nothing
       Nothing -> do
         requestId <- RequestId <$> stateTVar (clientNextRequest client) (\n -> (n, n + 1))
@@ -406,10 +418,17 @@ request client command = do
 
 data ConnectError
   = ConnectRefused ConnAck
+  | ConnectDisconnected Disconnect
   | ConnectTransportFailed IOError
   | ConnectProtocolError ReasonCode Text
   | ConnectLocalFailure LocalError
   | ConnectAuthFailed Text
   | ConnectTimeout
-  | ConnectEmptyClientId
   deriving stock (Eq, Show)
+
+-- | What 'receive' throws once the connection has closed and nothing is left.
+newtype ConnectionClosed = ConnectionClosed
+  { getConnectionClosed :: CloseReason }
+  deriving stock (Eq, Show)
+
+instance Exception ConnectionClosed

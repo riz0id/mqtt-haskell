@@ -9,12 +9,14 @@ where
 
 import Data.ByteString (ByteString)
 import Data.Text (Text)
-import Data.Word (Word16, Word32, Word64)
+import Data.Time.Clock (DiffTime)
+import Data.Word (Word32)
 
 import Network.MQTT.ClientId (ClientId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (ConnectProperties, WillProperties)
+import Network.MQTT.Property (KeepAlive, ReceiveMaximum)
 import Network.MQTT.ProtocolVersion (ProtocolVersion)
 import Network.MQTT.Session (SessionStore (..))
 
@@ -34,15 +36,20 @@ data Transport = Transport
 data ConnectOptions = ConnectOptions
   { optionsVersion :: ProtocolVersion
   , optionsClientId :: ClientId
-  , optionsKeepAlive :: Word16
+  , optionsKeepAlive :: KeepAlive
   , optionsSession :: SessionPolicy
   , optionsWill :: Maybe (Message WillProperties)
   , optionsUserName :: Maybe Text
   , optionsPassword :: Maybe ByteString
   , optionsProperties :: ConnectProperties
-  , optionsDeliveryCapacity :: Int
-  , optionsPingTimeout :: Word64
-  , optionsConnectTimeout :: Maybe Word64
+    -- ^ for MQTT 5.0, the Session Expiry Interval and Receive Maximum are set
+    -- from 'optionsSession' and 'optionsDeliveryCapacity', so any value given
+    -- here for them is replaced
+  , optionsDeliveryCapacity :: ReceiveMaximum
+  , optionsPingTimeout :: Maybe DiffTime
+    -- ^ how long to wait for PINGRESP. 'Nothing', or zero or less, is 30 s.
+  , optionsConnectTimeout :: Maybe DiffTime
+    -- ^ how long to wait for CONNACK. 'Nothing', or zero or less, is 30 s.
   , optionsPayloadFormatCheck :: Bool
   , optionsAuth :: Maybe AuthHandler
   , optionsTransport :: Transport

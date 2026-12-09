@@ -65,6 +65,8 @@ data LocalError
   | TopicAliasNotAllowed
     -- ^ the message carries a Topic Alias property; the engine assigns
     -- outbound topic aliases itself (v5 §3.3.2.3.4), so nothing was sent
+  | EmptyClientId
+    -- ^ a zero-byte ClientId needs CleanSession 1 (v3 [MQTT-3.1.3-7])
   | AuthMethodMissing
     -- ^ an authentication handler was given without an Authentication Method
     -- in the CONNECT properties, so the server may never send AUTH (v5

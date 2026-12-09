@@ -2,6 +2,7 @@ module Main (main) where
 
 import Test.Tasty (defaultMain, testGroup)
 
+import qualified Client.Phase
 import qualified Codec.Golden
 import qualified Codec.Malformed
 import qualified Codec.Reject
@@ -54,6 +55,7 @@ main = do
             "Bounded MessageExpiryInterval"
             (<=)
             Test.Gen.genMessageExpiryInterval,
+          Client.Phase.tests,
           Property.Bounds.tests,
           Integration.Runtime.tests,
           integration

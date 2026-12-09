@@ -108,6 +108,7 @@ test-suite mqtt-haskell-test
   hs-source-dirs:   test
   main-is:          Main.hs
   other-modules:
+    Client.Phase
     Codec.Gen
     Codec.Golden
     Codec.Malformed
@@ -137,7 +138,6 @@ test-suite mqtt-haskell-test
     mqtt-haskell,
     process,
     QuickCheck,
-    stm,
     tasty,
     tasty-hedgehog,
     tasty-quickcheck,

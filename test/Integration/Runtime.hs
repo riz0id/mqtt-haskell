@@ -10,25 +10,24 @@ module Integration.Runtime
 where
 
 import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan)
-import Control.Concurrent.STM (readTMVar)
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.MVar (MVar, isEmptyMVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, tryPutMVar)
 import Control.Exception (AsyncException (..), IOException, onException, throw, throwIO, try)
 import Control.Monad (forM, unless, void)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Word (Word16, Word8)
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import GHC.Conc (STM, atomically, readTVar, readTVarIO, retry)
-import System.IO.Error (isEOFError)
 import System.Timeout (timeout)
 import Test.QuickCheck (Property, counterexample, ioProperty, once, property, (.&&.))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck (testProperty)
 
 import Network.MQTT
+import Network.MQTT.Client.Internal (awaitFinished)
 import Network.MQTT.Codec (decodePacket, encodePacket)
 import Network.MQTT.Codec.Property
   ( ackFromEntries,
@@ -150,8 +149,9 @@ tests =
     , testProperty "optionsConnectTimeout = Just 0 uses the 30 s default, so an answering server connects" connectTimeoutZero
     , testProperty "a CONNECT write blocked until the transport closes still fails with ConnectTimeout" blockedSendTimeout
     , testProperty "an interrupted connect closes the transport" interruptedConnect
-    , testProperty "empty ClientId with PersistentSession fails with ConnectEmptyClientId ([MQTT-3.1.3-7])" emptyClientIdRefused
+    , testProperty "empty ClientId with PersistentSession fails with ConnectLocalFailure EmptyClientId ([MQTT-3.1.3-7])" emptyClientIdRefused
     , testProperty "CONNACK 0x02 from the server is ConnectRefused" refused
+    , testProperty "5.0: a DISCONNECT right after CONNACK: connect fails with ConnectDisconnected, or closeReason reads it" disconnectAfterConnack
     , testProperty "Session Present 1 after a clean session closes (plan §8)" sessionPresentAfterClean
     , testProperty "5.0: connect returns the CONNACK's Assigned Client Identifier (v5 §3.2.2.3.7)" assignedClientId
     , testProperty "5.0: Request Response Information from the options is sent in CONNECT (v5 §3.1.2.11.6)" requestResponseInfo
@@ -169,6 +169,7 @@ tests =
     , testProperty "5.0: a challenge with no handler fails connect instead of hanging" authNoHandler
     , testProperty "5.0: a handler still running when the connection closes is killed" authHandlerKilled
     , testProperty "5.0: optionsAuth without a method fails with AuthMethodMissing, nothing sent ([MQTT-4.12.0-6])" authWithoutMethod
+    , testProperty "a CleanSession connect refused locally keeps the stored session" refusedCleanKeepsStore
     , testProperty "5.0: reauthenticate round trip: AUTH 0x19, 0x18, 0x18, 0x00 ([MQTT-4.12.1-1])" reauthRoundTrip
     , testProperty "5.0: a handler that throws during re-authentication: DISCONNECT 0x80, ClosedAuthFailed ([MQTT-4.12.1-2])" reauthHandlerThrows
     , testProperty "Keep Alive 1: an application that does not call receive is not closed for a PINGRESP it could not read" pausedReceiveStaysOpen
@@ -217,14 +218,14 @@ options transport =
   ConnectOptions
     { optionsVersion = MQTT311
     , optionsClientId = ClientId "fake"
-    , optionsKeepAlive = 0
+    , optionsKeepAlive = KeepAliveDisabled
     , optionsSession = CleanSession
     , optionsWill = Nothing
     , optionsUserName = Nothing
     , optionsPassword = Nothing
     , optionsProperties = noConnect
-    , optionsDeliveryCapacity = 8
-    , optionsPingTimeout = 0
+    , optionsDeliveryCapacity = ReceiveMaximum 8
+    , optionsPingTimeout = Nothing
     , optionsConnectTimeout = Nothing
     , optionsPayloadFormatCheck = False
     , optionsAuth = Nothing
@@ -255,7 +256,7 @@ connackTimeout :: Property
 connackTimeout =
   once $ ioProperty $ do
     (transport, fake) <- fakeTransport MQTT311 silent
-    result <- guarded (options transport) {optionsConnectTimeout = Just 200000000}
+    result <- guarded (options transport) {optionsConnectTimeout = Just 0.2}
     expectFailure "connect" (== ConnectTimeout) fake result
 
 -- | 'optionsConnectTimeout' of 0 means the 30 s default, as 'optionsPingTimeout'
@@ -288,7 +289,7 @@ blockedSendTimeout =
             , transportClose = void (tryPutMVar closed ())
             }
     done <- newEmptyMVar
-    _ <- forkIO (connect (options transport) {optionsConnectTimeout = Just 200000000} >>= putMVar done)
+    _ <- forkIO (connect (options transport) {optionsConnectTimeout = Just 0.2} >>= putMVar done)
     result <- timeout 5000000 (readMVar done)
     pure $
       counterexample ("connect: " ++ maybe "no result within 5 s" (either show (const "connected")) result) $
@@ -319,7 +320,7 @@ emptyClientIdRefused =
           , optionsSession = PersistentSession 0xFFFFFFFF
           }
     sent <- readIORef (fakeSent fake)
-    failed <- expectFailure "connect" (== ConnectEmptyClientId) fake result
+    failed <- expectFailure "connect" (== ConnectLocalFailure EmptyClientId) fake result
     pure (failed .&&. counterexample ("bytes sent: " ++ show sent) (null sent))
 
 -- | A CONNACK with return code 0x02 is reported as 'ConnectRefused' (v3
@@ -332,6 +333,34 @@ refused =
     (transport, fake) <- fakeTransport MQTT311 (answering False result)
     outcome <- guarded (options transport)
     expectFailure "connect" (== ConnectRefused connAck) fake outcome
+
+-- | A DISCONNECT right after the CONNACK closes the connection. 'connect'
+-- fails with 'ConnectDisconnected' if it sees the close before it returns;
+-- otherwise it succeeds, and once the connection has finished 'closeReason'
+-- reads the same DISCONNECT.
+disconnectAfterConnack :: Property
+disconnectAfterConnack =
+  once $ ioProperty $ do
+    let moved =
+          Disconnect
+            { disconnectReason = reasonServerMoved
+            , disconnectProperties = noDisconnect {D.propServerReference = "other:1883"}
+            }
+        connAck =
+          ConnAckPacket
+            ConnAck {connAckSessionPresent = False, connAckResult = ConnAckV50 reasonSuccess, connAckProperties = noConnAck}
+        script packet =
+          case packet of
+            ConnectPacket _ -> [connAck, DisconnectPacket moved]
+            _ -> []
+    (transport, fake) <- fakeTransport MQTT50 script
+    result <- guarded (options transport) {optionsVersion = MQTT50}
+    case result of
+      Just (Right (client, _)) -> do
+        finished <- waitFinished client
+        reason <- closeReason client
+        pure (counterexample ("closeReason: " ++ show reason) (property (finished && reason == Just (ClosedByServer moved))))
+      _ -> expectFailure "connect" (== ConnectDisconnected moved) fake result
 
 -- | Session Present 1 after a clean-session CONNECT: 'connect' fails with a
 -- Protocol Error and the transport is closed (plan §8 and §5.1). The client
@@ -510,7 +539,7 @@ redirectedMidSession =
           _ <- publish client message
           -- 'receive' fails once the connection has closed, and no message
           -- arrives before that, so this waits for the close.
-          _ <- timeout 5000000 (try (receive client) :: IO (Either IOException (Message PublishProperties)))
+          _ <- timeout 5000000 (try (receive client) :: IO (Either ConnectionClosed (Message PublishProperties)))
           closeReason client
         _ -> pure Nothing
     sent <- sentPackets MQTT50 fake
@@ -583,7 +612,7 @@ oversizedInbound =
       case result of
         Just (Right (client, _)) -> do
           _ <- publish client (message 1)
-          received <- timeout 5000000 (try (receive client) :: IO (Either IOException (Message PublishProperties)))
+          received <- timeout 5000000 (try (receive client) :: IO (Either ConnectionClosed (Message PublishProperties)))
           -- The close reason is recorded before the step's outputs are
           -- written; 'disconnect' on a closed client waits until the
           -- connection is fully closed, so every packet has been sent.
@@ -674,7 +703,7 @@ inboundAliasCase inbound = do
     case result of
       Just (Right (client, _)) -> do
         _ <- publish client (messageOf AtMostOnce (TopicName "t") "x")
-        _ <- timeout 5000000 (try (receive client) :: IO (Either IOException (Message PublishProperties)))
+        _ <- timeout 5000000 (try (receive client) :: IO (Either ConnectionClosed (Message PublishProperties)))
         -- Waits until the connection is fully closed, so every packet has
         -- been sent.
         disconnect client
@@ -746,7 +775,7 @@ sessionTakenOver =
       case result of
         Just (Right (client, _)) -> do
           _ <- publish client (messageOf AtMostOnce (TopicName "t") "x")
-          _ <- timeout 5000000 (try (receive client) :: IO (Either IOException (Message PublishProperties)))
+          _ <- timeout 5000000 (try (receive client) :: IO (Either ConnectionClosed (Message PublishProperties)))
           disconnect client
           closeReason client
         _ -> pure Nothing
@@ -882,6 +911,28 @@ authWithoutMethod =
     sent <- readIORef (fakeSent fake)
     pure (failed .&&. counterexample ("bytes sent: " ++ show sent) (null sent))
 
+-- | A CleanSession connect that is refused locally sends nothing, so the
+-- stored session it would have discarded is kept: 'connect' fails with
+-- 'AuthMethodMissing' and the store's 'sessionDelete' is never called.
+refusedCleanKeepsStore :: Property
+refusedCleanKeepsStore =
+  once $ ioProperty $ do
+    deleted <- newIORef (0 :: Int)
+    let store :: SessionStore
+        store =
+          SessionStore
+            { sessionLoad = \_ -> pure Nothing,
+              sessionSave = \_ _ -> pure (),
+              sessionDelete = \_ -> modifyIORef' deleted (+ 1)
+            }
+    (transport, fake) <- fakeTransport MQTT50 (authServer True)
+    (handler, _) <- recording "x"
+    result <-
+      guarded (authOptions transport (Just handler)) {optionsProperties = noConnect, optionsSessionStore = Just store}
+    failed <- expectFailure "connect" (== ConnectLocalFailure AuthMethodMissing) fake result
+    count <- readIORef deleted
+    pure (failed .&&. counterexample ("sessionDelete calls: " ++ show count) (count == 0))
+
 -- | Run a connected client against 'authServer' without a connect
 -- challenge, then the action.
 withAuthClient :: AuthHandler -> (Client -> IO a) -> IO (Maybe a, Fake)
@@ -952,7 +1003,7 @@ authHandlerKilled =
     (transport, fake) <- fakeTransport MQTT50 (authServer True)
     killed <- newEmptyMVar
     let handler _ = (threadDelay 60000000 >> pure (authM 0x18 "late")) `onException` tryPutMVar killed ()
-    result <- guarded (authOptions transport (Just handler)) {optionsConnectTimeout = Just 200000000}
+    result <- guarded (authOptions transport (Just handler)) {optionsConnectTimeout = Just 0.2}
     failed <- expectFailure "connect" (== ConnectTimeout) fake result
     stopped <- timeout 5000000 (readMVar killed)
     pure (failed .&&. counterexample "handler thread still running" (stopped == Just ()))
@@ -1179,7 +1230,7 @@ storedOptions version store transport =
 -- | Wait, for at most five seconds, until the client's connection has finished
 -- and its session has been written to the store.
 waitFinished :: Client -> IO Bool
-waitFinished client = isJust <$> timeout 5000000 (atomically (readTMVar (clientFinished client)))
+waitFinished client = isJust <$> timeout 5000000 (atomically (awaitFinished client))
 
 -- | A session written to the store when its connection ends is read back by
 -- the next connect with the same store. With Session Present 1 the
@@ -1245,7 +1296,9 @@ blockedSaveEnds version =
         putMVar gate ()
         finished <- timeout 5000000 (readMVar done)
         let ended :: Bool
-            ended = maybe False (either isEOFError (const False)) received
+            ended = case received of
+              Just (Left (ConnectionClosed _)) -> True
+              _ -> False
         pure $
           counterexample
             ("publish=" ++ show outcome ++ ", receive ended=" ++ show ended ++ ", disconnect returned=" ++ show disconnected ++ ", released=" ++ show (isJust finished))
@@ -1451,7 +1504,7 @@ reconnectAfterGap =
         _ -> pure ()
 
     gapOptions :: Transport -> ConnectOptions
-    gapOptions transport = (authOptions transport Nothing) {optionsKeepAlive = 1}
+    gapOptions transport = (authOptions transport Nothing) {optionsKeepAlive = KeepAlive 1}
 
     -- Each round: disconnect, wait past the Keep Alive, reconnect. It gives
     -- whether the connection was open, or why the reconnect failed, and what
@@ -1650,13 +1703,13 @@ reconnectNoLoss =
             PubRecPacket _ -> void (tryPutMVar pubrec ())
             _ -> pure ()
     (transport, oldFake) <- fakeTransportHooked MQTT311 hook firstScript
-    result <- guarded (persistent MQTT311 transport) {optionsDeliveryCapacity = 1}
+    result <- guarded (persistent MQTT311 transport) {optionsDeliveryCapacity = ReceiveMaximum 1}
     case result of
       Just (Right (old, _)) -> do
         -- PUBREC 1 means the first message is in the application's queue;
         -- then the second is accepted and waits in the internal queue.
         recorded <- timeout 5000000 (readMVar pubrec)
-        waiting <- waitUntil ((== 1) <$> readTVar (clientInboxSize old))
+        waiting <- waitUntil ((== 1) <$> clientInboxSize old)
         disconnect old
         let sentinel = PublishPacket Publish {publishDup = False, publishPacketId = Nothing, publishMessage = messageOf AtMostOnce (TopicName "t") "after"}
             script packet =
@@ -1675,7 +1728,7 @@ reconnectNoLoss =
               disconnect new
               pure [messagePayload m | Just m <- messages]
             _ -> pure []
-        let next = timeout 5000000 (try (receive old) :: IO (Either IOException (Message PublishProperties)))
+        let next = timeout 5000000 (try (receive old) :: IO (Either ConnectionClosed (Message PublishProperties)))
         oldMessages <- sequence [next, next]
         oldSent <- sentPackets MQTT311 oldFake
         sent <- sentPackets MQTT311 fake
@@ -1791,13 +1844,12 @@ reconnectFailedAfterDiscard :: Property
 reconnectFailedAfterDiscard =
   once $ ioProperty (attempt (10 :: Int))
   where
+    closingDisconnect :: Disconnect
+    closingDisconnect = Disconnect {disconnectReason = reasonNormalDisconnection, disconnectProperties = noDisconnect}
+
     closing packet =
       case packet of
-        ConnectPacket _ ->
-          [ accepted MQTT50 False noConnAck
-          , DisconnectPacket
-              Disconnect {disconnectReason = reasonNormalDisconnection, disconnectProperties = noDisconnect}
-          ]
+        ConnectPacket _ -> [accepted MQTT50 False noConnAck, DisconnectPacket closingDisconnect]
         _ -> []
 
     attempt n = do
@@ -1809,7 +1861,7 @@ reconnectFailedAfterDiscard =
           disconnect new
           attempt (n - 1)
         _ -> do
-          failed <- expectFailure "first reconnect" (== ConnectLocalFailure NotConnected) fake result
+          failed <- expectFailure "first reconnect" (== ConnectDisconnected closingDisconnect) fake result
           (second, sent) <- resumeAndPublish old MQTT50
           pure $
             failed
@@ -1874,7 +1926,7 @@ pausedReceiveStaysOpen =
             PingReqPacket -> void (tryPutMVar pinged ())
             _ -> pure ()
     (transport, _) <- fakeTransportHooked MQTT311 hook script
-    result <- guarded (options transport) {optionsKeepAlive = 1, optionsPingTimeout = 100000000, optionsDeliveryCapacity = 1}
+    result <- guarded (options transport) {optionsKeepAlive = KeepAlive 1, optionsPingTimeout = Just 0.1, optionsDeliveryCapacity = ReceiveMaximum 1}
     case result of
       Just (Right (client, _)) -> do
         sawPing <- timeout 5000000 (readMVar pinged)
@@ -1917,7 +1969,7 @@ blockedWriteClosed =
   once $ ioProperty $ do
     (fake, _) <- fakeTransport MQTT311 (resuming MQTT311 False noConnAck)
     (transport, blocked) <- blockingTransport fake
-    result <- guarded (options transport) {optionsKeepAlive = 1, optionsPingTimeout = 100000000}
+    result <- guarded (options transport) {optionsKeepAlive = KeepAlive 1, optionsPingTimeout = Just 0.1}
     case result of
       Just (Right (client, _)) -> do
         writeIORef blocked True
@@ -1938,7 +1990,7 @@ blockedWriteDisconnect =
   once $ ioProperty $ do
     (fake, _) <- fakeTransport MQTT311 (resuming MQTT311 False noConnAck)
     (transport, blocked) <- blockingTransport fake
-    result <- guarded (options transport) {optionsPingTimeout = 200000000}
+    result <- guarded (options transport) {optionsPingTimeout = Just 0.2}
     case result of
       Just (Right (client, _)) -> do
         writeIORef blocked True
@@ -2074,11 +2126,11 @@ storeStrandedQoS2 =
             PubRecPacket _ -> void (tryPutMVar pubrec ())
             _ -> pure ()
     (transport, _) <- fakeTransportHooked MQTT311 hook firstScript
-    result <- guarded (storedOptions MQTT311 store transport) {optionsDeliveryCapacity = 1}
+    result <- guarded (storedOptions MQTT311 store transport) {optionsDeliveryCapacity = ReceiveMaximum 1}
     case result of
       Just (Right (old, _)) -> do
         recorded <- timeout 5000000 (readMVar pubrec)
-        waiting <- waitUntil ((== 1) <$> readTVar (clientInboxSize old))
+        waiting <- waitUntil ((== 1) <$> clientInboxSize old)
         disconnect old
         let script packet =
               case packet of

@@ -11,14 +11,12 @@ module Network.MQTT.Client.Threads
   )
 where
 
-import Control.Applicative ((<|>))
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (Async, asyncWithUnmask, cancel, poll)
 import Control.Concurrent.STM
   ( STM,
     atomically,
     check,
-    flushTQueue,
     modifyTVar',
     newEmptyTMVarIO,
     orElse,
@@ -27,6 +25,7 @@ import Control.Concurrent.STM
     readTQueue,
     readTVar,
     readTVarIO,
+    retry,
     swapTVar,
     tryPutTMVar,
     unGetTQueue,
@@ -48,7 +47,6 @@ import Control.Monad (filterM, forM_, forever, void, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.List (partition)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
@@ -61,12 +59,21 @@ import System.Timeout (timeout)
 import Network.MQTT.Client.ConnectOptions (AuthHandler, Transport (..))
 import Network.MQTT.Client.Internal
   ( Client (..),
+    InboxEntry,
     Write (..),
+    awaitFinished,
     clientAuth,
     clientInboxLimit,
+    clientInboxSize,
     clientReceiveLimit,
     clientTransport,
-    clientVersion
+    clientVersion,
+    closePhase,
+    endPhase,
+    extractInbox,
+    finishPhase,
+    pushInbox,
+    tryTakeInbox
   )
 import Network.MQTT.Client.Session (persistSession)
 import Network.MQTT.Client.Transport (closeQuietly)
@@ -81,8 +88,6 @@ import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Auth (Auth)
-import Network.MQTT.Packet.Publish (PublishProperties)
-import Network.MQTT.PacketId (PacketId)
 import Network.MQTT.QoS (QoS (..))
 
 --------------------------------------------------------------------------------
@@ -91,7 +96,7 @@ shutdown :: Client -> IO ()
 shutdown client = do
   atomically (void (tryPutTMVar (clientStop client) ()))
   closeQuietly (clientTransport client)
-  atomically (readTMVar (clientFinished client))
+  atomically (awaitFinished client)
 
 post :: Client -> Input -> STM ()
 post client = writeTQueue (clientEvents client)
@@ -133,9 +138,7 @@ engineLoop config client = go
           atomically (writeTQueue (clientOutbox client) (WritePacket packet))
           perform True rest
         Deliver packetId message -> do
-          atomically $ do
-            writeTQueue (clientInbox client) (packetId, message)
-            modifyTVar' (clientInboxSize client) (+ 1)
+          atomically (pushInbox (clientInbox client) (packetId, message))
           perform sending rest
         Complete requestId outcome -> do
           atomically
@@ -249,7 +252,7 @@ complete client requestId outcome = do
     writeTVar (clientPending client) (Map.delete requestId pending)
 
 markClosed :: Client -> CloseReason -> STM ()
-markClosed client reason = modifyTVar' (clientClosed client) (<|> Just reason)
+markClosed client reason = modifyTVar' (clientPhase client) (closePhase reason)
 
 finish :: Config -> Client -> CloseReason -> Maybe Engine -> IO ()
 finish config client reason final = do
@@ -261,11 +264,9 @@ finish config client reason final = do
   atomically $ do
     pending <- swapTVar (clientPending client) Map.empty
     forM_ pending \result -> tryPutTMVar result (LocalFailure NotConnected)
-    void (tryPutTMVar (clientEnded client) ())
+    modifyTVar' (clientPhase client) endPhase
   forM_ kept (persistSession client)
-  atomically $ do
-    forM_ kept (tryPutTMVar (clientFinalEngine client))
-    void (tryPutTMVar (clientFinished client) ())
+  atomically (modifyTVar' (clientPhase client) (finishPhase kept))
 
 -- | Take the QoS 2 messages that never reached the delivery queue out of the
 -- inbox and out of the session. No PUBREC went out for them, so the server
@@ -274,14 +275,10 @@ finish config client reason final = do
 -- stays: its session ended with the connection, so nothing is sent again.
 dropStranded :: Client -> Engine -> STM Engine
 dropStranded client engine = do
-  strays <- flushTQueue (clientInbox client)
-  let dropped, kept :: [(Maybe PacketId, Message PublishProperties)]
-      (dropped, kept) = partition stranded strays
-  mapM_ (writeTQueue (clientInbox client)) kept
-  modifyTVar' (clientInboxSize client) (subtract (length dropped))
+  dropped <- extractInbox (clientInbox client) stranded
   pure (forgetInbound [packetId | (Just packetId, _) <- dropped] engine)
   where
-    stranded :: (Maybe PacketId, Message PublishProperties) -> Bool
+    stranded :: InboxEntry -> Bool
     stranded (packetId, message) =
       messageQoS message == ExactlyOnce && any (`Set.member` engineInboundQoS2 engine) packetId
 
@@ -323,7 +320,7 @@ readerThread client = readMore ByteString.empty
         post client ReadResumed
 
     inboxFull :: STM Bool
-    inboxFull = (>= clientInboxLimit client) <$> readTVar (clientInboxSize client)
+    inboxFull = (>= clientInboxLimit client) <$> clientInboxSize client
 
     decodeAll :: ByteString -> IO ()
     decodeAll buffer
@@ -369,7 +366,7 @@ microseconds ns = fromIntegral (min longest (ns `div` 1000 + min 1 (ns `mod` 100
 
 deliveryThread :: Client -> IO ()
 deliveryThread client = forever $ atomically do
-  (packetId, message) <- readTQueue (clientInbox client)
+  taken <- tryTakeInbox (clientInbox client)
+  (packetId, message) <- maybe retry pure taken
   writeTBQueue (clientDelivery client) message
-  modifyTVar' (clientInboxSize client) (subtract 1)
   forM_ packetId (post client . Enqueued)
