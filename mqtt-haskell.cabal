@@ -115,6 +115,7 @@ test-suite mqtt-haskell-test
     Engine.Cases
     Engine.Invariants
     Engine.Scenario
+    Engine.Timed
     Integration.Broker
     Integration.Runtime
     Integration.Suite

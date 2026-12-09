@@ -290,7 +290,7 @@ subscribeWith client properties subscriptions = do
   outcome <- within "subscribe" (subscribe client subscriptions properties)
   expectEq
     "SUBACK"
-    (SubscribeResult [granted (subOptMaxQoS (subscriptionOptions s)) | s <- toList subscriptions])
+    (Right [granted (subOptMaxQoS (subscriptionOptions s)) | s <- toList subscriptions])
     outcome
   where
     toList (x :| xs) = x : xs
@@ -300,8 +300,8 @@ publishOk :: Client -> Message PublishProperties -> IO ()
 publishOk client msg = do
   outcome <- within "publish" (publish client msg)
   case messageQoS msg of
-    AtMostOnce -> expectEq "QoS 0 publish" PublishSent outcome
-    _ -> expectEq "acknowledged publish" (PublishAcknowledged reasonSuccess) outcome
+    AtMostOnce -> expectEq "QoS 0 publish" (Right Sent) outcome
+    _ -> expectEq "acknowledged publish" (Right (Acknowledged reasonSuccess)) outcome
 
 -- | Check a received message's topic and payload.
 expectMessage :: Text -> ByteString -> Message PublishProperties -> IO ()
@@ -323,9 +323,9 @@ publishUnmatched version client msg = do
   expectEq "publish with no matching subscriber" expected outcome
   where
     expected = case (messageQoS msg, version) of
-      (AtMostOnce, _) -> PublishSent
-      (_, MQTT311) -> PublishAcknowledged reasonSuccess
-      (_, MQTT50) -> PublishAcknowledged reasonNoMatchingSubscribers
+      (AtMostOnce, _) -> Right Sent
+      (_, MQTT311) -> Right (Acknowledged reasonSuccess)
+      (_, MQTT50) -> Right (Acknowledged reasonNoMatchingSubscribers)
 
 -- | Run an action with a connected client and the CONNACK 'connect' returned,
 -- and disconnect afterwards.
@@ -379,7 +379,7 @@ connectDisconnect version = do
   client <- openTransport >>= open . baseOptions version (scoped version "connect")
   within "disconnect" (disconnect client)
   outcome <- within "publish after disconnect" (publish client (message (scoped version "connect/t") "x" AtMostOnce))
-  expectEq "publish after disconnect" (LocalFailure NotConnected) outcome
+  expectEq "publish after disconnect" (Left NotConnected) outcome
 
 -- | Subscribe and publish on the same client at one QoS; the message comes back
 -- with the same topic, payload and QoS (v3 §3.3, §4.3; [MQTT-3.8.4-1]: SUBACK
@@ -427,8 +427,8 @@ unsubscribeStops version =
     subscribeAll client (subscription gone AtLeastOnce :| [subscription kept AtLeastOnce])
     outcome <- within "unsubscribe" (unsubscribe client (PlainFilter (TopicFilter gone) :| []) noUnsubscribe)
     case (version, outcome) of
-      (MQTT311, UnsubscribeResult []) -> pure ()
-      (MQTT50, UnsubscribeResult [code]) -> expectEq "UNSUBACK" reasonSuccess code
+      (MQTT311, Right []) -> pure ()
+      (MQTT50, Right [code]) -> expectEq "UNSUBACK" reasonSuccess code
       _ -> failWith ("UNSUBACK: unexpected outcome " ++ show outcome)
     publishUnmatched version client (message gone "no" AtLeastOnce)
     publishOk client (message kept "yes" AtLeastOnce)
@@ -489,7 +489,7 @@ persistentSession version = do
 -- the broker kept (v5 §3.2.2.2 [MQTT-3.2.2-4]; v3 §3.2.2.2). Connect with
 -- 'PersistentSession', subscribe and disconnect; the broker keeps the
 -- session. A fresh 'connect' with the same client identifier then gets
--- Session Present 1 and fails with 'ConnectProtocolError' 0x82. Afterwards a
+-- Session Present 1 and fails with 'ClosedProtocolError' 0x82. Afterwards a
 -- connection with 'CleanSession' removes the session from the broker.
 freshConnectRefusesSession :: ProtocolVersion -> IO ()
 freshConnectRefusesSession version =
@@ -499,7 +499,7 @@ freshConnectRefusesSession version =
       transport <- openTransport
       result <- within "connect" (connect (persistentOptions transport))
       case result of
-        Left (ConnectProtocolError code _) -> expectEq "Protocol Error reason" reasonProtocolError code
+        Left (ConnectClosed (ClosedProtocolError code _)) -> expectEq "Protocol Error reason" reasonProtocolError code
         Left err -> failWith ("unexpected connect error: " ++ show err)
         Right (client, _) -> do
           within "disconnect" (disconnect client)
@@ -513,7 +513,7 @@ freshConnectRefusesSession version =
 
 -- | On 3.1.1, a zero-byte client identifier with CleanSession 0 is refused by
 -- the broker with return code 0x02, Identifier rejected (v3 [MQTT-3.1.3-8]);
--- 'connect' returns 'ConnectRefused'.
+-- 'connect' returns 'ClosedRefused'.
 --
 -- 'connect' itself refuses to send that CONNECT (v3 [MQTT-3.1.3-7]), so the
 -- client connects with an empty identifier and CleanSession 1, and the
@@ -538,7 +538,7 @@ refusedConnection version = do
             { optionsProperties = noConnect {C.propAuthenticationMethod = "mqtt-haskell-unsupported"}
             }
   case result of
-    Left (ConnectRefused connAck) -> expectEq "connect refusal" expected (connAckResult connAck)
+    Left (ConnectClosed (ClosedRefused connAck)) -> expectEq "connect refusal" expected (connAckResult connAck)
     Left err -> failWith ("unexpected connect error: " ++ show err)
     Right (client, _) -> do
       within "disconnect" (disconnect client)
@@ -746,9 +746,9 @@ noLocal version =
 
 -- | Whether a QoS 1 or 2 publish was accepted: 0x00, or 0x10 when no
 -- subscriber matched (v5 §3.4.2.1).
-acknowledged :: Outcome -> Bool
+acknowledged :: Either LocalError PublishResult -> Bool
 acknowledged outcome =
-  outcome `elem` [PublishAcknowledged reasonSuccess, PublishAcknowledged reasonNoMatchingSubscribers]
+  outcome `elem` [Right (Acknowledged reasonSuccess), Right (Acknowledged reasonNoMatchingSubscribers)]
 
 -- | Retain As Published (v5 §3.8.3.1, [MQTT-3.3.1-12], [MQTT-3.3.1-13]): a
 -- retained PUBLISH forwarded live keeps RETAIN 1 for a subscription with the

@@ -45,6 +45,7 @@ import Data.Word (Word32, Word64, Word8)
 import Nanotime (MonoTime (..))
 import Test.QuickCheck
 
+import Engine.Timed (Input (..), step)
 import Network.MQTT.Codec (DecodeError (..), ErrorClass (..))
 import Network.MQTT.Codec.Property
   ( ackFromEntries,
@@ -73,11 +74,10 @@ import Network.MQTT.Engine
     PendingAck (..),
     SessionState (sessionCleanStart, sessionExists),
     Stage (..),
-    defaultEngine,
-    step
+    defaultEngine
   )
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine.Input (Command (..), Input (..))
+import Network.MQTT.Engine.Input (Command (..))
 import Network.MQTT.Engine.Output (Output)
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..), Payload (..))

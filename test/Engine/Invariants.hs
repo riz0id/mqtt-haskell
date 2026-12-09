@@ -49,7 +49,7 @@ where
 import qualified Data.ByteString as ByteString
 import Data.List (mapAccumL, nub)
 import Data.Foldable (toList)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word16, Word32, Word64)
@@ -63,6 +63,7 @@ import Test.QuickCheck
 import Test.Tasty (TestTree, localOption, testGroup)
 import Test.Tasty.QuickCheck (QuickCheckTests (..), testProperty)
 
+import Engine.Timed (Input (..))
 import Engine.Scenario
   ( Trace (..),
     genScenario,
@@ -76,7 +77,7 @@ import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine (Engine (..), FlightTotals, InFlight (..), Negotiated (..), flightTotals)
 import Network.MQTT.Engine qualified as Engine (Stage (..))
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine.Input (Command (..), Input (..))
+import Network.MQTT.Engine.Input (Command (..))
 import Network.MQTT.Codec (encodePacket)
 import Network.MQTT.Engine.Outcome (Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
@@ -334,20 +335,19 @@ initialModel =
     , modelSessionOutlives = False
     , modelConnectExpiryZero = False
     , modelHasSession = False
-    , modelSilence = Silence Nothing Nothing True
+    , modelSilence = Silence 0 Nothing True
     }
 
 -- Silence ---------------------------------------------------------------------
 
 -- | Time as the 'KeepAliveGap' rule sees it, in nanoseconds of 'Tick' time.
--- A packet sent between two ticks is stamped with the earlier one, as the
--- engine stamps it.
+-- A packet sent between two ticks is stamped with the earlier one, the time
+-- its step is run at.
 data Silence = Silence
-  { silenceClock :: Maybe Word64
-    -- ^ the time of the latest 'Tick', if any
+  { silenceClock :: Word64
+    -- ^ the time of the latest 'Tick', or 0 before the first
   , silenceSince :: Maybe Word64
-    -- ^ the time of the last packet sent, the CONNECT included; Nothing
-    -- when it was sent before the first 'Tick', until the next one
+    -- ^ the time of the last packet sent, the CONNECT included, if any
   , silenceDense :: Bool
     -- ^ every 'Tick' since 'silenceSince' came at most 'configPingLead'
     -- after the one before (see 'keepAliveGap')
@@ -1036,14 +1036,13 @@ keepAliveGap :: Model -> Trace -> (Silence, [(Invariant, String)])
 keepAliveGap model trace =
   case traceInput trace of
     Tick (MonoTime now) ->
-      let dense =
-            case (silenceSince before, silenceClock before) of
-              (Nothing, _) -> True
-              (_, Nothing) -> True
-              (_, Just previous) ->
-                silenceDense before
-                  && now >= previous
-                  && now - previous <= configPingLead testConfig
+      let previous = silenceClock before
+          dense =
+            isNothing (silenceSince before)
+              || ( silenceDense before
+                     && now >= previous
+                     && now - previous <= configPingLead testConfig
+                 )
           since = fromMaybe now (silenceSince before)
           gap = if now >= since then now - since else 0
           violations =
@@ -1055,9 +1054,9 @@ keepAliveGap model trace =
             , dense
             , gap > keepAlive * 1000000000
             ]
-       in (sends before {silenceClock = Just now, silenceSince = Just since, silenceDense = dense}, violations)
+       in (sends before {silenceClock = now, silenceSince = Just since, silenceDense = dense}, violations)
     -- The CONNECT is sent by a command and restarts the gap at the latest
-    -- 'Tick', or Nothing before the first, as 'startConnect' stamps it.
+    -- 'Tick', as 'startConnect' stamps it.
     Command _
       | any isConnectSend (traceOutputs trace) -> (restart before, [])
     -- An accepting CONNACK does not restart the gap: it is received, not
@@ -1075,7 +1074,7 @@ keepAliveGap model trace =
       | any isSendOutput (traceOutputs trace) = restart silence
       | otherwise = silence
 
-    restart silence = silence {silenceSince = silenceClock silence, silenceDense = True}
+    restart silence = silence {silenceSince = Just (silenceClock silence), silenceDense = True}
 
     -- Whether the connection is open or awaiting CONNACK. Before CONNACK, with
     -- an Authentication Method, the engine closes at the point a PINGREQ would

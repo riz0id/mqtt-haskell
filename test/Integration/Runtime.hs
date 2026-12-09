@@ -150,13 +150,13 @@ tests =
     , testProperty "a CONNECT write blocked until the transport closes still fails with ConnectTimeout" blockedSendTimeout
     , testProperty "an interrupted connect closes the transport" interruptedConnect
     , testProperty "empty ClientId with PersistentSession fails with ConnectLocalFailure EmptyClientId ([MQTT-3.1.3-7])" emptyClientIdRefused
-    , testProperty "CONNACK 0x02 from the server is ConnectRefused" refused
-    , testProperty "5.0: a DISCONNECT right after CONNACK: connect fails with ConnectDisconnected, or closeReason reads it" disconnectAfterConnack
+    , testProperty "CONNACK 0x02 from the server is ClosedRefused" refused
+    , testProperty "5.0: a DISCONNECT right after CONNACK: connect fails with ClosedByServer, or closeReason reads it" disconnectAfterConnack
     , testProperty "Session Present 1 after a clean session closes (plan §8)" sessionPresentAfterClean
     , testProperty "5.0: connect returns the CONNACK's Assigned Client Identifier (v5 §3.2.2.3.7)" assignedClientId
     , testProperty "5.0: Request Response Information from the options is sent in CONNECT (v5 §3.1.2.11.6)" requestResponseInfo
     , testProperty "5.0: a refusal carries the CONNACK's Server Reference (v5 §3.2.2.3.16)" refusedServerMoved
-    , testProperty "5.0: CONNACK 0x9C returns ConnectRefused; serverReference reads it (v5 §4.11)" refusedUseAnotherServer
+    , testProperty "5.0: CONNACK 0x9C returns ClosedRefused; serverReference reads it (v5 §4.11)" refusedUseAnotherServer
     , testProperty "5.0: DISCONNECT 0x9D mid-session: closeReason is ClosedByServer with its properties (v5 §4.11)" redirectedMidSession
     , testProperty "5.0: an inbound packet above our Maximum Packet Size is not read; DISCONNECT 0x95 (v5 §3.1.2.11.4)" oversizedInbound
     , testProperty "a frame spanning several reads, with the next packet starting in its last read, is received whole and in order" frameAcrossReads
@@ -207,8 +207,8 @@ tests =
         , testProperty "request identifiers keep increasing across the two handles" reconnectRequestIds
         , testProperty "5.0: a reconnect that fails after Session Present 0 keeps the discard; nothing resent later ([MQTT-3.2.2-5])" reconnectFailedAfterDiscard
         , testProperty "a reconnect refused by CONNACK keeps the session; a later Session Present 1 resends ([MQTT-4.4.0-1])" reconnectFailedAfterRefusal
-        , testProperty "3.1.1: a fresh connect with Session Present 1 fails with ConnectProtocolError, nothing more sent (v3 §3.2.2.2)" (connectNoSession MQTT311)
-        , testProperty "5.0: a fresh connect with Session Present 1 sends DISCONNECT 0x82, ConnectProtocolError ([MQTT-3.2.2-4])" (connectNoSession MQTT50)
+        , testProperty "3.1.1: a fresh connect with Session Present 1 fails with ClosedProtocolError, nothing more sent (v3 §3.2.2.2)" (connectNoSession MQTT311)
+        , testProperty "5.0: a fresh connect with Session Present 1 sends DISCONNECT 0x82, ClosedProtocolError ([MQTT-3.2.2-4])" (connectNoSession MQTT50)
         , testProperty "3.1.1: reconnect with Session Present 1 resumes the session (v3 §3.2.2.2)" (reconnectSessionPresent MQTT311)
         , testProperty "5.0: reconnect with Session Present 1 resumes the session ([MQTT-3.2.2-4])" (reconnectSessionPresent MQTT50)
         , testProperty "5.0, Keep Alive 1, Authentication Method: three reconnects after a gap longer than the Keep Alive each connect, and only the CONNECT goes out before the CONNACK ([MQTT-3.1.2-30], [MQTT-3.1.2-20])" reconnectAfterGap
@@ -326,7 +326,7 @@ emptyClientIdRefused =
     failed <- expectFailure "connect" (== ConnectLocalFailure EmptyClientId) fake result
     pure (failed .&&. counterexample ("bytes sent: " ++ show sent) (null sent))
 
--- | A CONNACK with return code 0x02 is reported as 'ConnectRefused' (v3
+-- | A CONNACK with return code 0x02 is reported as 'ClosedRefused' (v3
 -- §3.2.2.3).
 refused :: Property
 refused =
@@ -335,10 +335,10 @@ refused =
         connAck = ConnAck {connAckSessionPresent = False, connAckResult = result, connAckProperties = noConnAck}
     (transport, fake) <- fakeTransport MQTT311 (answering False result)
     outcome <- guarded (options transport)
-    expectFailure "connect" (== ConnectRefused connAck) fake outcome
+    expectFailure "connect" (== ConnectClosed (ClosedRefused connAck)) fake outcome
 
 -- | A DISCONNECT right after the CONNACK closes the connection. 'connect'
--- fails with 'ConnectDisconnected' if it sees the close before it returns;
+-- fails with 'ClosedByServer' if it sees the close before it returns;
 -- otherwise it succeeds, and once the connection has finished 'closeReason'
 -- reads the same DISCONNECT.
 disconnectAfterConnack :: Property
@@ -363,7 +363,7 @@ disconnectAfterConnack =
         finished <- waitFinished client
         reason <- closeReason client
         pure (counterexample ("closeReason: " ++ show reason) (property (finished && reason == Just (ClosedByServer moved))))
-      _ -> expectFailure "connect" (== ConnectDisconnected moved) fake result
+      _ -> expectFailure "connect" (== ConnectClosed (ClosedByServer moved)) fake result
 
 -- | Session Present 1 after a clean-session CONNECT: 'connect' fails with a
 -- Protocol Error and the transport is closed (plan §8 and §5.1). The client
@@ -376,7 +376,7 @@ sessionPresentAfterClean =
     outcome <- guarded (options transport)
     expectFailure "connect" isProtocolError fake outcome
   where
-    isProtocolError (ConnectProtocolError code _) = code == reasonProtocolError
+    isProtocolError (ConnectClosed (ClosedProtocolError code _)) = code == reasonProtocolError
     isProtocolError _ = False
 
 -- | The client packets the fake server decoded, oldest first.
@@ -458,7 +458,7 @@ requestResponseInfo =
         property (connected && requested == [True])
 
 -- | A 5.0 refusal with reason 0x9D, Server moved, is reported as
--- 'ConnectRefused' with the whole CONNACK, so the Server Reference reaches the
+-- 'ClosedRefused' with the whole CONNACK, so the Server Reference reaches the
 -- caller (v5 §3.2.2.3.16, §4.11).
 refusedServerMoved :: Property
 refusedServerMoved =
@@ -475,10 +475,10 @@ refusedServerMoved =
             _ -> []
     (transport, fake) <- fakeTransport MQTT50 script
     outcome <- guarded (options transport) {optionsVersion = MQTT50}
-    expectFailure "connect" (== ConnectRefused connAck) fake outcome
+    expectFailure "connect" (== ConnectClosed (ClosedRefused connAck)) fake outcome
 
 -- | A 5.0 CONNACK 0x9C, Use another server, with a Server Reference: 'connect'
--- returns 'ConnectRefused' with the whole CONNACK, 'serverReference' reads the
+-- returns 'ClosedRefused' with the whole CONNACK, 'serverReference' reads the
 -- reference from the close, the transport is closed, and only the one CONNECT
 -- was sent, so the reference is not followed (v5 §4.11, §3.2.2.3.16).
 refusedUseAnotherServer :: Property
@@ -496,7 +496,7 @@ refusedUseAnotherServer =
             _ -> []
     (transport, fake) <- fakeTransport MQTT50 script
     outcome <- guarded (options transport) {optionsVersion = MQTT50}
-    refusal <- expectFailure "connect" (== ConnectRefused connAck) fake outcome
+    refusal <- expectFailure "connect" (== ConnectClosed (ClosedRefused connAck)) fake outcome
     sent <- sentPackets MQTT50 fake
     let reference = serverReference (ClosedRefused connAck)
     pure $
@@ -675,7 +675,7 @@ receiveMaximumOnWire =
                   && three
                   && map payloadOf held == [Payload "one", Payload "two"]
                   && map payloadOf sent == [Payload "one", Payload "two", Payload "three"]
-                  && results == replicate 3 (Just (PublishAcknowledged reasonSuccess))
+                  && results == replicate 3 (Just (Right (Acknowledged reasonSuccess)))
               )
       _ -> pure (counterexample "connect failed" False)
   where
@@ -874,7 +874,7 @@ authExchange =
           )
 
 -- | A handler that throws: the connection closes with 'ClosedAuthFailed',
--- which 'connect' reports as 'ConnectAuthFailed'. Only the
+-- which 'connect' reports as 'ClosedAuthFailed'. Only the
 -- CONNECT was sent, and the transport is closed. An asynchronous exception
 -- counts like any other.
 authHandlerThrows :: Exception e => e -> Property
@@ -886,9 +886,9 @@ authHandlerThrows err =
     sent <- sentPackets MQTT50 fake
     pure (failed .&&. counterexample ("sent: " ++ show sent) (length sent == 1))
 
--- | The 'ConnectAuthFailed' error of an authentication failure in 'connect'.
+-- | The 'ClosedAuthFailed' error of an authentication failure in 'connect'.
 isAuthFailed :: ConnectError -> Bool
-isAuthFailed (ConnectAuthFailed _) = True
+isAuthFailed (ConnectClosed (ClosedAuthFailed _)) = True
 isAuthFailed _ = False
 
 -- | A method in the CONNECT and no handler: the server's challenge fails the
@@ -951,8 +951,8 @@ withAuthClient handler action = do
 
 -- | 'reauthenticate' sends AUTH 0x19 with method "M" and the caller's data,
 -- whatever method the caller gave ([MQTT-4.12.1-1]); the server's 0x18 goes
--- to the handler, whose answer goes out as 0x18; the server's 0x00 returns
--- 'Reauthenticated'. The connection stays open.
+-- to the handler, whose answer goes out as 0x18; the server's 0x00 is the
+-- result. The connection stays open.
 reauthRoundTrip :: Property
 reauthRoundTrip =
   once $ ioProperty $ do
@@ -969,7 +969,7 @@ reauthRoundTrip =
     pure $
       counterexample ("outcome: " ++ show outcome ++ ", challenges: " ++ show challenges ++ ", sent: " ++ show sent) $
         property
-          ( outcome == Just (Just (Reauthenticated (authM 0x00 "reauth-done")), True)
+          ( outcome == Just (Just (Right (authM 0x00 "reauth-done")), True)
               && challenges == [authM 0x18 "reauth-challenge"]
               && [a | AuthPacket a <- sent] == [authM 0x19 "first", authM 0x18 "reauth-answer"]
           )
@@ -994,7 +994,7 @@ reauthHandlerThrows err =
     pure $
       counterexample ("outcome: " ++ show outcome ++ ", sent: " ++ show sent) $
         property
-          ( fmap fst outcome == Just (Just (LocalFailure NotConnected))
+          ( fmap fst outcome == Just (Just (Left NotConnected))
               && isJust failedText
               && [getReasonCode (disconnectReason d) | DisconnectPacket d <- sent] == [0x80]
           )
@@ -1066,7 +1066,7 @@ waitPending :: Client -> Int -> IO Bool
 waitPending client n = waitUntil ((== n) . length <$> readTVar (clientPending client))
 
 -- | Publish in another thread; the outcome lands in the MVar.
-forkPublish :: Client -> Message PublishProperties -> IO (MVar Outcome)
+forkPublish :: Client -> Message PublishProperties -> IO (MVar (Either LocalError PublishResult))
 forkPublish client message = do
   result <- newEmptyMVar
   _ <- forkIO (publish client message >>= putMVar result)
@@ -1138,7 +1138,7 @@ reconnectAfterDeath =
         refusal <- refusedReconnect old MQTT311 (ConnectLocalFailure NotConnected)
         pure $
           counterexample ("outcome=" ++ show outcome ++ ", finished=" ++ show finished) $
-            property (outcome == Just (LocalFailure NotConnected) && finished) .&&. refusal
+            property (outcome == Just (Left NotConnected) && finished) .&&. refusal
       _ -> pure (counterexample "connect failed" False)
 
 -- | A 3.1.1 session cannot continue on 5.0: 'VersionChanged', nothing sent,
@@ -1265,7 +1265,7 @@ storeResumes version =
           ( counterexample ("sent: " ++ show sent) $
               finished
                 && isJust stored
-                && outcome == Just (LocalFailure NotConnected)
+                && outcome == Just (Left NotConnected)
                 && publishes sent == [(pidOf 1, True, AtLeastOnce, Payload "one")]
                 && ok
           )
@@ -1307,7 +1307,7 @@ blockedSaveEnds version =
           counterexample
             ("publish=" ++ show outcome ++ ", receive ended=" ++ show ended ++ ", disconnect returned=" ++ show disconnected ++ ", released=" ++ show (isJust finished))
             ( property
-                ( outcome == Just (LocalFailure NotConnected)
+                ( outcome == Just (Left NotConnected)
                     && ended
                     && not disconnected
                     && isJust finished
@@ -1360,7 +1360,7 @@ storeKeptOnRefusal =
         refusedConnect <- guarded ((storedOptions MQTT50 store refusing) {optionsSession = PersistentSession 0})
         after <- readIORef ref
         let refusedOnce = case refusedConnect of
-              Just (Left (ConnectRefused _)) -> True
+              Just (Left (ConnectClosed (ClosedRefused _))) -> True
               _ -> False
         pure
           ( counterexample ("refused: " ++ show (fmap (either show (const "connected")) refusedConnect)) $
@@ -1438,7 +1438,7 @@ storeThrows policy =
 
 -- | A fresh client has no session state, so 'connect' with
 -- 'PersistentSession' to a server that answers Session Present 1 fails with
--- 'ConnectProtocolError' 0x82 (v5 §3.2.2.2 [MQTT-3.2.2-4]; v3 §3.2.2.2) and
+-- 'ClosedProtocolError' 0x82 (v5 §3.2.2.2 [MQTT-3.2.2-4]; v3 §3.2.2.2) and
 -- closes the transport. On 5.0 the client sends DISCONNECT 0x82 after the
 -- CONNECT (v5 §4.13.1); on 3.1.1 it sends nothing after the CONNECT.
 connectNoSession :: ProtocolVersion -> Property
@@ -1455,7 +1455,7 @@ connectNoSession version =
           _ -> False
     pure (failed .&&. counterexample ("sent: " ++ show sent) (shape && disconnects == expected))
   where
-    isProtocolError (ConnectProtocolError code _) = code == reasonProtocolError
+    isProtocolError (ConnectClosed (ClosedProtocolError code _)) = code == reasonProtocolError
     isProtocolError _ = False
 
 -- | The session is resumed by 'reconnect' in the same process: a client
@@ -1577,7 +1577,7 @@ reconnectResend version =
     pure $
       counterexample ("outcomes: " ++ show outcomes ++ ", third: " ++ show third ++ ", old sent: " ++ show oldSent ++ ", new sent: " ++ show sent) $
         property
-          ( outcomes == [Just (LocalFailure NotConnected), Just (LocalFailure NotConnected)]
+          ( outcomes == [Just (Left NotConnected), Just (Left NotConnected)]
               && publishes oldSent
                 == [(pidOf 1, False, AtLeastOnce, Payload "one"), (pidOf 2, False, ExactlyOnce, Payload "two")]
               && resumed == [False]
@@ -1592,7 +1592,7 @@ reconnectResend version =
               && fmap isAcknowledged third == Just True
           )
   where
-    isAcknowledged (PublishAcknowledged _) = True
+    isAcknowledged (Right (Acknowledged _)) = True
     isAcknowledged _ = False
 
 -- | As 'reconnectResend', but the server answers Session Present 0: the
@@ -1626,10 +1626,10 @@ reconnectDiscarded version =
     pure $
       counterexample ("outcomes: " ++ show outcomes ++ ", third: " ++ show third ++ ", new sent: " ++ show sent) $
         property
-          ( outcomes == [Just (LocalFailure NotConnected), Just (LocalFailure NotConnected)]
+          ( outcomes == [Just (Left NotConnected), Just (Left NotConnected)]
               && publishes sent == [(pidOf 1, False, AtLeastOnce, Payload "three")]
               && null [() | PubRelPacket _ <- sent]
-              && third == Just (PublishAcknowledged reasonSuccess)
+              && third == Just (Right (Acknowledged reasonSuccess))
           )
 
 -- | 5.0. The first connection has Receive Maximum 1 and Topic Alias Maximum
@@ -1668,7 +1668,7 @@ reconnectQuotaAliases =
     pure $
       counterexample ("outcomes: " ++ show outcomes ++ ", old: " ++ show (aliased oldSent) ++ ", new: " ++ show (aliased sent)) $
         property
-          ( outcomes == [Just (LocalFailure NotConnected), Just (LocalFailure NotConnected)]
+          ( outcomes == [Just (Left NotConnected), Just (Left NotConnected)]
               && aliased oldSent == [(pidOf 1, False, TopicName "a", TopicAlias 1)]
               && aliased sent
                 == [ (pidOf 1, True, TopicName "a", TopicAlias 1)
@@ -1790,7 +1790,7 @@ reconnectRequestIds =
 -- acknowledged, and close the connection: the message stays in flight with
 -- identifier 1. Returns the client and the publish's outcome, which is
 -- 'NotConnected'.
-inFlightThenClosed :: ProtocolVersion -> IO (Client, Maybe Outcome)
+inFlightThenClosed :: ProtocolVersion -> IO (Client, Maybe (Either LocalError PublishResult))
 inFlightThenClosed version = do
   (old, _) <- connectPersistent version (resuming version False noConnAck)
   first <- forkPublish old (messageOf AtLeastOnce (TopicName "t") "one")
@@ -1818,7 +1818,7 @@ resumingAcking version packet =
 -- | Reconnect with Session Present 1, publish a new QoS 1 message and
 -- disconnect. Returns the new publish's outcome and the PUBLISHes sent on the
 -- new transport.
-resumeAndPublish :: Client -> ProtocolVersion -> IO (Maybe Outcome, [(Maybe PacketId, Bool, QoS, Payload)])
+resumeAndPublish :: Client -> ProtocolVersion -> IO (Maybe (Either LocalError PublishResult), [(Maybe PacketId, Bool, QoS, Payload)])
 resumeAndPublish old version = do
   (transport, fake) <- fakeTransport version (resumingAcking version)
   result <- guardedReconnect old (persistent version transport)
@@ -1865,14 +1865,14 @@ reconnectFailedAfterDiscard =
           disconnect new
           attempt (n - 1)
         _ -> do
-          failed <- expectFailure "first reconnect" (== ConnectDisconnected closingDisconnect) fake result
+          failed <- expectFailure "first reconnect" (== ConnectClosed (ClosedByServer closingDisconnect)) fake result
           (second, sent) <- resumeAndPublish old MQTT50
           pure $
             failed
               .&&. counterexample
                 ("outcome: " ++ show outcome ++ ", second: " ++ show second ++ ", sent: " ++ show sent)
-                ( outcome == Just (LocalFailure NotConnected)
-                    && second == Just (PublishAcknowledged reasonSuccess)
+                ( outcome == Just (Left NotConnected)
+                    && second == Just (Right (Acknowledged reasonSuccess))
                     && sent == [(pidOf 1, False, AtLeastOnce, Payload "two")]
                 )
 
@@ -1889,14 +1889,14 @@ reconnectFailedAfterRefusal =
         connAck = ConnAck {connAckSessionPresent = False, connAckResult = refusal, connAckProperties = noConnAck}
     (transport, fake) <- fakeTransport MQTT311 (answering False refusal)
     result <- guardedReconnect old (persistent MQTT311 transport)
-    failed <- expectFailure "first reconnect" (== ConnectRefused connAck) fake result
+    failed <- expectFailure "first reconnect" (== ConnectClosed (ClosedRefused connAck)) fake result
     (second, sent) <- resumeAndPublish old MQTT311
     pure $
       failed
         .&&. counterexample
           ("outcome: " ++ show outcome ++ ", second: " ++ show second ++ ", sent: " ++ show sent)
-          ( outcome == Just (LocalFailure NotConnected)
-              && second == Just (PublishAcknowledged reasonSuccess)
+          ( outcome == Just (Left NotConnected)
+              && second == Just (Right (Acknowledged reasonSuccess))
               && sent
                 == [ (pidOf 1, True, AtLeastOnce, Payload "one")
                    , (pidOf 2, False, AtLeastOnce, Payload "two")
@@ -1983,7 +1983,7 @@ blockedWriteClosed =
         failed <- timeout 5000000 (readMVar outcome)
         pure $
           counterexample ("finished=" ++ show finished ++ ", reason=" ++ show reason ++ ", publish=" ++ show failed) $
-            property (finished && reason == Just ClosedPingTimeout && failed == Just (LocalFailure NotConnected))
+            property (finished && reason == Just ClosedPingTimeout && failed == Just (Left NotConnected))
       _ -> pure (counterexample "connect failed" False)
 
 -- | With Keep Alive 0 nothing notices the blocked write, but the client
@@ -2005,7 +2005,7 @@ blockedWriteDisconnect =
         failed <- timeout 5000000 (readMVar outcome)
         pure $
           counterexample ("disconnect returned=" ++ show (isJust returned) ++ ", reason=" ++ show reason ++ ", publish=" ++ show failed) $
-            property (isJust returned && reason == Just ClosedByUser && failed == Just (LocalFailure NotConnected))
+            property (isJust returned && reason == Just ClosedByUser && failed == Just (Left NotConnected))
       _ -> pure (counterexample "connect failed" False)
 
 -- | Every write takes 50 ms. 'disconnect' still puts the DISCONNECT on the
@@ -2058,11 +2058,11 @@ disconnectWithReason =
         pure $
           counterexample (show (refusal, afterRefusal, extended, afterExtended, done, afterDone, disconnects)) $
             property
-              ( refusal == Just (LocalFailure (InvalidDisconnectReason (ReasonCode 0x87)))
+              ( refusal == Just (Left (InvalidDisconnectReason (ReasonCode 0x87)))
                   && isNothing afterRefusal
-                  && extended == Just (LocalFailure SessionExpiryNotAllowed)
+                  && extended == Just (Left SessionExpiryNotAllowed)
                   && isNothing afterExtended
-                  && done == Just DisconnectDone
+                  && done == Just (Right ())
                   && afterDone == Just ClosedByUser
                   && disconnects == [disconnectPacket reasonDisconnectWithWill expiring]
               )
@@ -2099,7 +2099,7 @@ writeFailureCloses =
               _ -> False
         pure $
           counterexample ("publish=" ++ show outcome ++ ", reason=" ++ show reason) $
-            property (outcome == Just (LocalFailure NotConnected) && finished && transportFailed)
+            property (outcome == Just (Left NotConnected) && finished && transportFailed)
       _ -> pure (counterexample "connect failed" False)
 
 -- | After the CONNACK, a read returns a chunk that throws when it is

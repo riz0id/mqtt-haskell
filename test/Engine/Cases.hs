@@ -22,6 +22,7 @@ import Test.QuickCheck (Property, counterexample, once, property, (.&&.), (===))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.QuickCheck (testProperty)
 
+import Engine.Timed (Input (..), step, stepAt)
 import Engine.Scenario
   ( noAckProperties,
     noAuthProperties,
@@ -41,9 +42,9 @@ import Network.MQTT.Core
     QoS (..)
   )
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), PublishWait (..), SavedFlow (..), SessionState (..), Stage (..), defaultEngine, quotaLeft, savedFlows, step)
-import Network.MQTT.Session (Snapshot (..), loadSession, restoreSession, snapshotFlowCount, snapshotSession)
-import Network.MQTT.Engine.Input (Command (..), Input (..))
+import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..), InFlight (..), Negotiated (..), PublishWait (..), SavedFlow (..), SessionState (..), Snapshot (..), Stage (..), defaultEngine, quotaLeft, restoredEngine, savedFlows, snapshot)
+import Network.MQTT.Session (decodeSnapshot, encodeSnapshot)
+import Network.MQTT.Engine.Input (Command (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
@@ -156,7 +157,7 @@ tests =
     , testGroup
         "keep-alive"
         [ testProperty "Keep Alive 1: PINGREQ goes out within the interval, one lead early ([MQTT-3.1.2-23])" pingWithinKeepAlive
-        , testProperty "Keep Alive 1: the clock starts at a Tick before CONNACK, PINGREQ within 1 s of CONNECT ([MQTT-3.1.2-23])" pingFromConnect
+        , testProperty "Keep Alive 1: the clock starts at the CONNECT, PINGREQ within 1 s of it ([MQTT-3.1.2-23])" pingFromConnect
         , testProperty "Keep Alive 1: a late CONNACK has a PINGREQ before it; with an Authentication Method the silence closes the CONNECT at the Keep Alive ([MQTT-3.1.2-23], [MQTT-3.1.2-30])" pingBeforeConnAck
         , testProperty "Keep Alive 1: an AUTH reply before CONNACK restarts the silence, so the close comes later ([MQTT-3.1.2-20], [MQTT-3.1.2-30])" authReplyRestartsSilence
         , testProperty "Keep Alive 1: a resumed session's clock runs from the CONNECT, not the CONNACK ([MQTT-3.1.2-20])" pingFromConnectResumed
@@ -225,7 +226,8 @@ tests =
         , testProperty "an expired resend is dropped with MessageExpired; its identifier stays reserved ([MQTT-2.2.1-3])" expiryResendExpired
         , testProperty "the identifier of a dropped QoS 1 resend is freed by its PUBACK, not by a PUBCOMP ([MQTT-2.2.1-3])" droppedFreedByPubAck
         , testProperty "a QoS 2 resend after its PUBLISH was sent never expires ([MQTT-4.3.3-7])" expiryQoS2Resend
-        , testProperty "with no clock the elapsed time is 0 (plan Step 5)" expiryNoClock
+        , testProperty "a request is timed from its own step, with no Tick before it (plan Step 5)" expiryFromRequest
+        , testProperty "a request between two Ticks is timed from its own step, not from the Tick before it" expiryBetweenTicks
         , testProperty "a message with no interval has none on the wire (v5 §3.3.2.3.3)" expiryAbsent
         , testProperty "QoS 0 goes out with its interval at once; an interval of 0 expires (v5 §3.3.2.3.3)" expiryQoS0
         , testProperty "a publish blocked by the quota expires at the Tick that passes its lifetime (v5 §3.3.2.3.3)" expiryTickBlocked
@@ -282,6 +284,11 @@ tests =
     ]
 
 -- Helpers ---------------------------------------------------------------------
+
+-- | The engine's session as the bytes stored at this time, in seconds, when
+-- it holds one that outlives its connection.
+storedSession :: Word64 -> Engine -> Maybe ByteString.ByteString
+storedSession now engine = snapshot engine >>= encodeSnapshot now (engineVersion engine)
 
 -- | Run inputs through a fresh MQTT 3.1.1 engine. Returns the outputs of each
 -- step and the final engine.
@@ -951,7 +958,7 @@ pingTimes inputs steps =
 
 -- | A 5.0 connection with Keep Alive 1 and no other traffic, ticked as
 -- 'ticksTo' does for 1.1 seconds. The connection's last packet is stamped
--- at the first 'Tick' (time 0), so the one PINGREQ goes out at a tick where
+-- with the time of its step (time 0), so the one PINGREQ goes out at a tick where
 -- the silence is at most the Keep Alive and at least the Keep Alive less
 -- 'configPingLead': at 850 ms. Without the lead it would go out at 1100 ms,
 -- after the interval ended (v3 [MQTT-3.1.2-23]; v5 §3.1.2.10).
@@ -967,10 +974,9 @@ pingWithinKeepAlive =
             times -> counterexample ("PINGREQ at " ++ show times) False
 
 -- | The keep-alive clock runs from the CONNECT, not from the CONNACK. A 5.0
--- connection with Keep Alive 1 sends its CONNECT before the first 'Tick', so
--- the CONNECT has no time stamp; the first 'Tick' (time 0, taken as the
--- CONNECT's send time) comes while 'Connecting' and must start the clock.
--- CONNACK follows, then silence, ticked every 240 ms. The first PINGREQ must
+-- connection with Keep Alive 1 sends its CONNECT at time 0, and a 'Tick'
+-- comes while 'Connecting'. CONNACK follows, then silence, ticked every
+-- 240 ms. The first PINGREQ must
 -- go out no later than 1 s after the CONNECT (v3 [MQTT-3.1.2-23]; v5
 -- §3.1.2.10): at 960 ms. A clock started at the first 'Tick' after CONNACK
 -- (240 ms) would send it only at 1200 ms.
@@ -1769,13 +1775,12 @@ snapshotRoundTrip version =
   once $
     let (_, final) = runVersion version (busySession version)
         now = 1000
-     in case snapshotSession now final of
+     in case storedSession now final of
           Nothing -> counterexample "no snapshot" False
-          Just bytes -> case loadSession now version bytes of
+          Just bytes -> case decodeSnapshot now version bytes of
             Nothing -> counterexample "not read back" False
             Just snap ->
-              let requests = [RequestId r | r <- [100 .. 99 + fromIntegral (snapshotFlowCount snap)]]
-                  restored = restoreSession version requests (MonoTime 0) snap
+              let restored = restoredEngine version (MonoTime 0) snap
                in counterexample (show (savedFlows final)) $
                     property
                       ( savedFlows restored == savedFlows final
@@ -1805,10 +1810,10 @@ restoredAgesInProcess =
                   }
             )
         (_, source) = runVersion MQTT50 (openSession MQTT50 ++ [expiringPublish])
-     in case snapshotSession 1000 source >>= loadSession 1000 MQTT50 of
+     in case storedSession 1000 source >>= decodeSnapshot 1000 MQTT50 of
           Nothing -> counterexample "no snapshot" False
           Just snap ->
-            let restored = restoreSession MQTT50 [RequestId 100] (MonoTime 0) snap
+            let restored = restoredEngine MQTT50 (MonoTime 0) snap
                 inputs =
                   [ Tick (MonoTime 10000000000)
                   , connectClean50 200 False persistent
@@ -1843,8 +1848,8 @@ snapshotAges =
         expiryAt at bytes =
           fmap
             (map flowExpiry . snapshotFlows)
-            (loadSession at MQTT50 bytes)
-     in case snapshotSession 1000 final of
+            (decodeSnapshot at MQTT50 bytes)
+     in case storedSession 1000 final of
           Nothing -> counterexample "no snapshot" False
           Just bytes ->
             counterexample (show (expiryAt 1004 bytes, expiryAt 1010 bytes)) $
@@ -1861,10 +1866,10 @@ snapshotExpires =
             [ connectClean50 0 False (noConnectProperties {C.propSessionExpiryInterval = SessionExpiryInterval 60})
             , connAckPresent50 False noConnAckProperties
             ]
-     in case snapshotSession 1000 final of
+     in case storedSession 1000 final of
           Nothing -> counterexample "no snapshot" False
           Just bytes ->
-            property (isJust (loadSession 1059 MQTT50 bytes) && isNothing (loadSession 1060 MQTT50 bytes))
+            property (isJust (decodeSnapshot 1059 MQTT50 bytes) && isNothing (decodeSnapshot 1060 MQTT50 bytes))
 
 -- | A snapshot is read only at the version it was written at, in full, and in
 -- the format it was written in. Another version, any truncation and another
@@ -1873,14 +1878,14 @@ snapshotRejects :: Property
 snapshotRejects =
   once $
     let (_, final) = runVersion MQTT50 (busySession MQTT50)
-     in case snapshotSession 1000 final of
+     in case storedSession 1000 final of
           Nothing -> counterexample "no snapshot" False
           Just bytes ->
             property
-              ( isNothing (loadSession 1000 MQTT311 bytes)
-                  && and [isNothing (loadSession 1000 MQTT50 (ByteString.take n bytes)) | n <- [0 .. ByteString.length bytes - 1]]
-                  && isNothing (loadSession 1000 MQTT50 (ByteString.cons 9 (ByteString.drop 1 bytes)))
-                  && isJust (loadSession 1000 MQTT50 bytes)
+              ( isNothing (decodeSnapshot 1000 MQTT311 bytes)
+                  && and [isNothing (decodeSnapshot 1000 MQTT50 (ByteString.take n bytes)) | n <- [0 .. ByteString.length bytes - 1]]
+                  && isNothing (decodeSnapshot 1000 MQTT50 (ByteString.cons 9 (ByteString.drop 1 bytes)))
+                  && isJust (decodeSnapshot 1000 MQTT50 bytes)
               )
 
 -- | The session that 'snapshotFormat' and 'snapshotFormatLoads' write and
@@ -1918,7 +1923,7 @@ formatBytes =
 snapshotFormat :: Property
 snapshotFormat =
   once $
-    let actual = fmap ByteString.unpack (snapshotSession 1000 formatEngine)
+    let actual = fmap ByteString.unpack (storedSession 1000 formatEngine)
      in counterexample (show actual) $ property (actual == Just formatBytes)
 
 -- | The format 2 bytes of 'formatEngine' load back to the same snapshot: the
@@ -1933,7 +1938,7 @@ snapshotFormatLoads =
             , snapshotFlows = savedFlows formatEngine
             , snapshotInbound = [PacketId 7]
             }
-        loaded = loadSession 1000 MQTT50 (ByteString.pack formatBytes)
+        loaded = decodeSnapshot 1000 MQTT50 (ByteString.pack formatBytes)
      in counterexample (show loaded) $ property (loaded == Just expected)
 
 -- | The deadline stored with a message decides what it has left when read,
@@ -1950,7 +1955,7 @@ snapshotDeadline =
         firstExpiry deadline =
           fmap
             (\snap -> [expiryOf (publishMessage p) | SavedPublish AwaitingAck _ p <- snapshotFlows snap])
-            (loadSession 1000 MQTT50 (withDeadline deadline))
+            (decodeSnapshot 1000 MQTT50 (withDeadline deadline))
         results =
           ( firstExpiry [0, 0, 0, 0, 0, 0, 3, 236]
           , firstExpiry [0, 0, 0, 0, 0, 0, 7, 208]
@@ -1968,7 +1973,7 @@ snapshotContent :: Property
 snapshotContent =
   once $
     let loads :: [Word8] -> Bool
-        loads = isJust . loadSession 1000 MQTT50 . ByteString.pack
+        loads = isJust . decodeSnapshot 1000 MQTT50 . ByteString.pack
         set :: Int -> Word8 -> [Word8]
         set index byte = take index formatBytes ++ [byte] ++ drop (index + 1) formatBytes
         lastFlow :: [Word8] -> [Word8]
@@ -2848,21 +2853,36 @@ expiryQoS2Resend =
                 && keptExpiries final == [Just 3, Just 10]
             )
 
--- | Before the first 'Tick' the engine has no clock, so the elapsed time is
--- 0: a publish with an interval of 1 that waited goes out with 1 (plan Step
--- 5). A request made before the first 'Tick' has no time stamp, so a 'Tick'
--- after it does not age it either.
-expiryNoClock :: Property
-expiryNoClock =
+-- | Every step has a time, so a request is timed from its own step, with or
+-- without a 'Tick' before it (plan Step 5). A publish with an interval of 1
+-- that waited no time goes out with 1. One still waiting at a 'Tick' 10
+-- seconds later expires there, and is not sent.
+expiryFromRequest :: Property
+expiryFromRequest =
   once $
     let base = connected50 (receiveMax 1) ++ [expiring 5 AtLeastOnce Nothing, expiring 6 AtLeastOnce (Just 1)]
         noTick = lastOutputs50 (base ++ [Received (PubAckPacket (ack 1))])
-        lateTick = lastOutputs50 (base ++ [tickMs 10000, Received (PubAckPacket (ack 1))])
-     in counterexample (show (noTick, lateTick)) $
+        (lateSteps, _) = runVersion MQTT50 (base ++ [tickMs 10000, Received (PubAckPacket (ack 1))])
+        expired = [r | Complete r (LocalFailure MessageExpired) <- lateSteps !! length base]
+     in counterexample (show (noTick, drop (length base) lateSteps)) $
           property
             ( sentExpiries noTick == [(pid 1, False, Just 1)]
-                && sentExpiries lateTick == [(pid 1, False, Just 1)]
+                && expired == [RequestId 6]
+                && null (sentExpiries (last lateSteps))
             )
+
+-- | A request stepped between two ticks is timed from its own step. A
+-- publish with an interval of 2, requested at 1.5 seconds and blocked by the
+-- quota, is still waiting at the 'Tick' at 3 seconds and expires at the one
+-- at 3.5 seconds. Timed from a tick at 0 it would expire at 3 seconds.
+expiryBetweenTicks :: Property
+expiryBetweenTicks =
+  once $
+    let (_, blocked) = runVersion MQTT50 (connected50 (receiveMax 1) ++ [tickMs 0, expiring 5 AtLeastOnce Nothing])
+        (requested, _) = stepAt testConfig (MonoTime 1500000000) (expiring 6 AtLeastOnce (Just 2)) blocked
+        (_, steps) = mapAccumL (flip (step testConfig)) requested [tickMs 3000, tickMs 3500]
+        expired = [[r | Complete r (LocalFailure MessageExpired) <- outputs] | outputs <- steps]
+     in expired === [[], [RequestId 6]]
 
 -- | A message with no Message Expiry Interval never expires and is sent
 -- with none, however long it waited (v5 §3.3.2.3.3, "If absent, the
