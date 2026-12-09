@@ -194,16 +194,14 @@ flushWrites config client = do
 -- queued. After a ping timeout, connect silence or a transport failure the
 -- peer is taken to be gone.
 flushable :: CloseReason -> Bool
-flushable reason =
-  case reason of
-    ClosedByUser -> True
-    ClosedByServer _ -> True
-    ClosedRefused _ -> True
-    ClosedProtocolError _ _ -> True
-    ClosedAuthFailed _ -> True
-    ClosedPingTimeout -> False
-    ClosedConnectSilence -> False
-    ClosedTransport _ -> False
+flushable ClosedByUser = True
+flushable ClosedByServer {} = True
+flushable ClosedRefused {} = True
+flushable ClosedProtocolError {} = True
+flushable ClosedAuthFailed {} = True
+flushable ClosedPingTimeout = False
+flushable ClosedConnectSilence = False
+flushable ClosedTransport {} = False
 
 startAuthHandler :: Client -> Auth -> IO ()
 startAuthHandler client auth =

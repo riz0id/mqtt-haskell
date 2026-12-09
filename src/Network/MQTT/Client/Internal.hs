@@ -1,14 +1,16 @@
 module Network.MQTT.Client.Internal
-  (
+  ( -- * Client
     Client (..),
-    Write (..),
+    -- ** Basic Operations
     clientTransport,
     clientVersion,
     clientSessionStore,
     clientAuth,
     clientInboxLimit,
     clientReceiveLimit,
-    deliveryCapacity
+    deliveryCapacity,
+    -- * Write
+    Write (..),
   )
 where
 
@@ -32,6 +34,7 @@ import Network.MQTT.Property (packetSizeToWord32)
 import Network.MQTT.ProtocolVersion (ProtocolVersion (..))
 import Network.MQTT.Session (SessionStore)
 
+-- Client ----------------------------------------------------------------------
 data Client = Client
   { clientOptions :: ConnectOptions
   , clientEvents :: TQueue Input
@@ -49,6 +52,8 @@ data Client = Client
   , clientStop :: TMVar ()
   , clientFinalEngine :: TMVar Engine
   }
+
+-- Client - Basic Operations ---------------------------------------------------
 
 clientTransport :: Client -> Transport
 clientTransport = optionsTransport . clientOptions
@@ -76,6 +81,8 @@ clientReceiveLimit client =
 
 deliveryCapacity :: ConnectOptions -> Int
 deliveryCapacity options = max 1 (optionsDeliveryCapacity options)
+
+-- Write -----------------------------------------------------------------------
 
 -- | What the writer thread does next, in order.
 data Write
