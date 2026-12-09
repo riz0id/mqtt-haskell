@@ -45,8 +45,7 @@ import Control.Concurrent.STM
     readTVarIO,
     retry,
     stateTVar,
-    writeTQueue,
-    writeTVar
+    writeTQueue
   )
 import Control.Exception (Exception, mask, onException, throwIO)
 import Control.Monad (void, when)
@@ -87,7 +86,7 @@ import Network.MQTT.Client.Internal
     tryTakeInbox
   )
 import Network.MQTT.Client.Session (resumedOptions, sameSession, startingEngine)
-import Network.MQTT.Client.Threads (deliveryThread, engineThread, microseconds, readerThread, shutdown, tickInterval, tickerThread, writerThread)
+import Network.MQTT.Client.Threads (engineThread, microseconds, shutdown, tickInterval)
 import Network.MQTT.Client.Transport (closeQuietly, tcpTransport)
 import Network.MQTT.Codec (encodedLength)
 import Network.MQTT.Engine (Engine)
@@ -148,8 +147,6 @@ connectFrom options next initial = mask \restore -> do
       -- is the old connection's: tick before it.
       now <- getMonotonicTimeNSec
       atomically (writeTQueue (clientEvents client) (Tick (MonoTime now)))
-      workers <- mapM (\worker -> asyncWithUnmask (\unmask -> unmask (worker client))) [readerThread, writerThread, tickerThread, deliveryThread]
-      atomically (writeTVar (clientWorkers client) workers)
       void (asyncWithUnmask (\unmask -> unmask (engineThread (optionsConfig options) client initial)))
       pure client
 
@@ -238,16 +235,14 @@ awaitConnect client outcome =
       pure (Left (ConnectLocalFailure NotConnected))
 
 closeToConnectError :: CloseReason -> ConnectError
-closeToConnectError reason =
-  case reason of
-    ClosedRefused connAck -> ConnectRefused connAck
-    ClosedTransport err -> ConnectTransportFailed err
-    ClosedProtocolError code detail -> ConnectProtocolError code detail
-    ClosedByServer packet -> ConnectDisconnected packet
-    ClosedAuthFailed detail -> ConnectAuthFailed detail
-    ClosedPingTimeout -> ConnectLocalFailure NotConnected
-    ClosedConnectSilence -> ConnectTimeout
-    ClosedByUser -> ConnectLocalFailure NotConnected
+closeToConnectError (ClosedRefused connAck) = ConnectRefused connAck
+closeToConnectError (ClosedTransport err) = ConnectTransportFailed err
+closeToConnectError (ClosedProtocolError code detail) = ConnectProtocolError code detail
+closeToConnectError (ClosedByServer packet) = ConnectDisconnected packet
+closeToConnectError (ClosedAuthFailed detail) = ConnectAuthFailed detail
+closeToConnectError ClosedPingTimeout = ConnectLocalFailure NotConnected
+closeToConnectError ClosedConnectSilence = ConnectTimeout
+closeToConnectError ClosedByUser = ConnectLocalFailure NotConnected
 
 connectPacket :: ConnectOptions -> Connect
 connectPacket options =
@@ -286,9 +281,8 @@ newClient options next = do
   delivery <- newTBQueueIO (fromIntegral (deliveryCapacity options))
   inbox <- newInbox
   outbox <- newTQueueIO
-  writerDone <- newEmptyTMVarIO
+  challenges <- newTQueueIO
   phase <- newTVarIO Open
-  workers <- newTVarIO []
   stop <- newEmptyTMVarIO
   pure
     Client
@@ -299,9 +293,8 @@ newClient options next = do
       , clientDelivery = delivery
       , clientInbox = inbox
       , clientOutbox = outbox
-      , clientWriterDone = writerDone
+      , clientChallenges = challenges
       , clientPhase = phase
-      , clientWorkers = workers
       , clientStop = stop
       }
 

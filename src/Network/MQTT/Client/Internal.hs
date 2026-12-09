@@ -34,7 +34,6 @@ module Network.MQTT.Client.Internal
   )
 where
 
-import Control.Concurrent.Async (Async)
 import Control.Concurrent.STM (STM, TBQueue, TMVar, TQueue, TVar, modifyTVar', newTVarIO, readTVar, retry, writeTVar)
 import Data.Foldable (toList)
 import Data.Map.Strict (Map)
@@ -50,6 +49,7 @@ import Network.MQTT.Engine.Output (CloseReason)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet (Packet)
+import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (ConnectProperties (..))
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.PacketId (PacketId)
@@ -67,9 +67,8 @@ data Client = Client
   , clientDelivery :: TBQueue (Message PublishProperties)
   , clientInbox :: Inbox
   , clientOutbox :: TQueue Write
-  , clientWriterDone :: TMVar ()
+  , clientChallenges :: TQueue Auth
   , clientPhase :: TVar Phase
-  , clientWorkers :: TVar [Async ()]
   , clientStop :: TMVar ()
   }
 

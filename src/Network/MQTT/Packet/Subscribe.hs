@@ -2,10 +2,13 @@ module Network.MQTT.Packet.Subscribe
   ( -- * Subscribe
     Subscribe (..),
     -- * SubscribeProperties
-    SubscribeProperties (..)
+    SubscribeProperties (..),
+    -- ** Basic Operations
+    defaultSubscribeProperties,
   )
 where
 
+import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 
@@ -42,3 +45,18 @@ data SubscribeProperties = SubscribeProperties
     -- Default: the empty list, @[]@.
   }
   deriving stock (Eq, Ord, Show)
+
+-- | Implemented via 'defaultSubscribeProperties'
+--
+-- @since 1.0.0
+instance Default SubscribeProperties where
+  def = defaultSubscribeProperties
+
+-- SubscribeProperties - Basic Operations --------------------------------------
+
+defaultSubscribeProperties :: SubscribeProperties
+defaultSubscribeProperties =
+  SubscribeProperties
+    { propSubscriptionIdentifier = def
+    , propUserProperties = def
+    }

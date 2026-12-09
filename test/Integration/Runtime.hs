@@ -178,6 +178,7 @@ tests =
     , testProperty "the DISCONNECT is written before the transport is closed, however slow the write" disconnectFlushed
     , testProperty "5.0: disconnectWith sends its reason and properties; a reason only a server may send is refused and the connection stays open ([MQTT-3.14.2-1])" disconnectWithReason
     , testProperty "a write that fails closes with ClosedTransport, and the QoS 0 publish fails" writeFailureCloses
+    , testProperty "a reader thread that dies closes with ClosedTransport ([MQTT-4.8.0-2])" readerDeathCloses
     , testGroup
         "reconnect"
         [ testProperty "refused while the old connection is open: AlreadyConnected, nothing sent" reconnectWhileOpen
@@ -2097,6 +2098,45 @@ writeFailureCloses =
           counterexample ("publish=" ++ show outcome ++ ", reason=" ++ show reason) $
             property (outcome == Just (LocalFailure NotConnected) && finished && transportFailed)
       _ -> pure (counterexample "connect failed" False)
+
+-- | After the CONNACK, a read returns a chunk that throws when it is
+-- evaluated, which ends the reader thread with a non-IO exception. The
+-- connection closes with 'ClosedTransport' instead of staying open with
+-- nothing reading it (v3 [MQTT-4.8.0-2]).
+readerDeathCloses :: Property
+readerDeathCloses =
+  once $ ioProperty $ do
+    unread <- newIORef (either (const ByteString.empty) id (encodePacket MQTT311 connAck))
+    started <- newEmptyMVar
+    failing <- newEmptyMVar
+    let recv _ = do
+          readMVar started
+          chunk <- atomicModifyIORef' unread (ByteString.empty,)
+          if ByteString.null chunk then error "read failed" <$ readMVar failing else pure chunk
+        transport =
+          Transport
+            { transportSend = \_ -> void (tryPutMVar started ())
+            , transportRecv = recv
+            , transportClose = void (tryPutMVar failing ())
+            }
+    result <- guarded (options transport)
+    case result of
+      Just (Right (client, _)) -> do
+        _ <- tryPutMVar failing ()
+        finished <- waitFinished client
+        reason <- closeReason client
+        disconnect client
+        let transportFailed = case reason of
+              Just (ClosedTransport _) -> True
+              _ -> False
+        pure $
+          counterexample ("finished=" ++ show finished ++ ", reason=" ++ show reason) $
+            property (finished && transportFailed)
+      _ -> pure (counterexample "connect failed" False)
+  where
+    connAck :: Packet
+    connAck =
+      ConnAckPacket ConnAck {connAckSessionPresent = False, connAckResult = ConnAckV311 ReturnAccepted, connAckProperties = noConnAck}
 
 -- | The first connection of 'reconnectNoLoss', with a session store, and
 -- then a new 'connect' from the store, as a restarted process makes. The

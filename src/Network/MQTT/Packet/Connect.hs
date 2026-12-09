@@ -6,11 +6,14 @@ module Network.MQTT.Packet.Connect
     -- * ConnectProperties
     ConnectProperties (..),
     -- * WillProperties
-    WillProperties (..)
+    WillProperties (..),
+    -- ** Basic Operations
+    defaultWillProperties
   )
 where
 
 import Data.ByteString (ByteString)
+import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Word (Word16, Word32)
 
@@ -113,3 +116,23 @@ data WillProperties = WillProperties
     -- Default: the empty list, @[]@.
   }
   deriving stock (Eq, Ord, Show)
+
+-- | Implemented via 'defaultWillProperties'
+--
+-- @since 1.0.0
+instance Default WillProperties where
+  def = defaultWillProperties
+
+-- WillProperties - Basic Operations -------------------------------------------
+
+defaultWillProperties :: WillProperties
+defaultWillProperties =
+  WillProperties
+    { propPayloadFormatIndicator = def
+    , propMessageExpiryInterval = def
+    , propContentType = def
+    , propResponseTopic = def
+    , propCorrelationData = def
+    , propWillDelayInterval = 0
+    , propUserProperties = def
+    }

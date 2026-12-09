@@ -2,10 +2,13 @@ module Network.MQTT.Packet.Unsubscribe
   ( -- * Unsubscribe
     Unsubscribe (..),
     -- * UnsubscribeProperties
-    UnsubscribeProperties (..)
+    UnsubscribeProperties (..),
+    -- ** Basic Operations
+    defaultUnsubscribeProperties,
   )
 where
 
+import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 
@@ -31,4 +34,15 @@ data Unsubscribe = Unsubscribe
 -- MQTT 3.1.1 has no UNSUBSCRIBE properties (v3 §3.10.2).
 newtype UnsubscribeProperties = UnsubscribeProperties
   { propUserProperties :: [(Text, Text)] }
-  deriving stock (Eq, Ord, Show)
+  deriving newtype (Eq, Monoid, Ord, Semigroup, Show)
+
+-- | Implemented via 'defaultUnsubscribeProperties'
+--
+-- @since 1.0.0
+instance Default UnsubscribeProperties where
+  def = defaultUnsubscribeProperties
+
+-- UnsubscribeProperties - Basic Operations ------------------------------------
+
+defaultUnsubscribeProperties :: UnsubscribeProperties
+defaultUnsubscribeProperties = UnsubscribeProperties []

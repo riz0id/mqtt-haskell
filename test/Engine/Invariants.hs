@@ -57,11 +57,10 @@ import Test.QuickCheck
   ( Property,
     counterexample,
     forAllShrinkShow,
-    property,
-    withNumTests
+    property
   )
-import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.QuickCheck (testProperty)
+import Test.Tasty (TestTree, localOption, testGroup)
+import Test.Tasty.QuickCheck (QuickCheckTests (..), testProperty)
 
 import Engine.Scenario
   ( Trace (..),
@@ -121,30 +120,31 @@ import Network.MQTT.TopicName (TopicName (..))
 -- is the keep-alive gap (v3 [MQTT-3.1.2-23]).
 tests :: TestTree
 tests =
-  testGroup
-    "Model"
-    [ testProperty "packet identifiers are unique among in-flight messages" (holds UniquePacketIds)
-    , testProperty "no PUBLISH is resent after PUBREL" (holds NoPublishAfterPubrel)
-    , testProperty "acknowledgements go out in receive order" (holds AckOrder)
-    , testProperty "DUP is 1 exactly on redelivery" (holds DupRules)
-    , testProperty "nothing but CONNECT, and AUTH and DISCONNECT with a method, is sent before CONNACK" (holds NothingBeforeConnAck)
-    , testProperty "5.0: a protocol error close is preceded by DISCONNECT with its code" (holds DisconnectOnError)
-    , testProperty "5.0: no DISCONNECT sets a non-zero Session Expiry Interval after a CONNECT with 0" (holds DisconnectExpiry)
-    , testProperty "unacknowledged QoS > 0 PUBLISHes never exceed the server's Receive Maximum" (holds ReceiveMaximum)
-    , testProperty "no packet exceeds the server's Maximum Packet Size" (holds MaximumPacketSize)
-    , testProperty "outbound topic aliases are in range and defined before use" (holds TopicAliases)
-    , testProperty "SUBACK and UNSUBACK answer with one reason per filter, or close" (holds ReasonCounts)
-    , testProperty "5.0: a PUBLISH's Message Expiry Interval is above 0 and at most the requested one" (holds MessageExpiry)
-    , testProperty "AUTH is sent only on 5.0, with the CONNECT's method and reason 0x18 or 0x19" (holds AuthRules)
-    , testProperty "with ticks at most the ping lead apart, the gap between packets sent never exceeds the Keep Alive ([MQTT-3.1.2-23])" (holds KeepAliveGap)
-    , testProperty "5.0: no SUBSCRIBE uses what the CONNACK said the server does not support" (holds SubscribeAvailability)
-    , testProperty "the engine's totals over its in-flight messages are those of the messages" (holds FlightTotalsAgree)
-    ]
+  localOption (QuickCheckTests 500) $
+    testGroup
+      "Model"
+      [ testProperty "packet identifiers are unique among in-flight messages" (holds UniquePacketIds)
+      , testProperty "no PUBLISH is resent after PUBREL" (holds NoPublishAfterPubrel)
+      , testProperty "acknowledgements go out in receive order" (holds AckOrder)
+      , testProperty "DUP is 1 exactly on redelivery" (holds DupRules)
+      , testProperty "nothing but CONNECT, and AUTH and DISCONNECT with a method, is sent before CONNACK" (holds NothingBeforeConnAck)
+      , testProperty "5.0: a protocol error close is preceded by DISCONNECT with its code" (holds DisconnectOnError)
+      , testProperty "5.0: no DISCONNECT sets a non-zero Session Expiry Interval after a CONNECT with 0" (holds DisconnectExpiry)
+      , testProperty "unacknowledged QoS > 0 PUBLISHes never exceed the server's Receive Maximum" (holds ReceiveMaximum)
+      , testProperty "no packet exceeds the server's Maximum Packet Size" (holds MaximumPacketSize)
+      , testProperty "outbound topic aliases are in range and defined before use" (holds TopicAliases)
+      , testProperty "SUBACK and UNSUBACK answer with one reason per filter, or close" (holds ReasonCounts)
+      , testProperty "5.0: a PUBLISH's Message Expiry Interval is above 0 and at most the requested one" (holds MessageExpiry)
+      , testProperty "AUTH is sent only on 5.0, with the CONNECT's method and reason 0x18 or 0x19" (holds AuthRules)
+      , testProperty "with ticks at most the ping lead apart, the gap between packets sent never exceeds the Keep Alive ([MQTT-3.1.2-23])" (holds KeepAliveGap)
+      , testProperty "5.0: no SUBSCRIBE uses what the CONNACK said the server does not support" (holds SubscribeAvailability)
+      , testProperty "the engine's totals over its in-flight messages are those of the messages" (holds FlightTotalsAgree)
+      ]
 
 -- | The property for one invariant: no step of any scenario violates it.
 holds :: Invariant -> Property
 holds invariant =
-  withNumTests 500 (forAllShrinkShow genScenario shrinkScenario showScenario check)
+  forAllShrinkShow genScenario shrinkScenario showScenario check
   where
     check scenario =
       case firstViolation invariant (runScenario scenario) of

@@ -5,6 +5,7 @@ module Network.MQTT.Client.Threads
     writerThread,
     tickerThread,
     deliveryThread,
+    authThread,
     shutdown,
     tickInterval,
     microseconds
@@ -12,7 +13,7 @@ module Network.MQTT.Client.Threads
 where
 
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.Async (Async, asyncWithUnmask, cancel, poll)
+import Control.Concurrent.Async (Async, waitCatchSTM, withAsync)
 import Control.Concurrent.STM
   ( STM,
     atomically,
@@ -24,7 +25,6 @@ import Control.Concurrent.STM
     readTMVar,
     readTQueue,
     readTVar,
-    readTVarIO,
     retry,
     swapTVar,
     tryPutTMVar,
@@ -34,21 +34,19 @@ import Control.Concurrent.STM
     writeTVar
   )
 import Control.Exception
-  ( SomeAsyncException,
-    SomeException,
+  ( SomeException,
     displayException,
     evaluate,
     fromException,
-    throwIO,
     try
   )
-import Control.Exception.Safe (finally, tryAny, withException)
-import Control.Monad (filterM, forM_, forever, void, when)
+import Control.Exception.Safe (catchAny, tryAny, withException)
+import Control.Monad (forM_, forever, void, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Word (Word64)
@@ -101,13 +99,47 @@ shutdown client = do
 post :: Client -> Input -> STM ()
 post client = writeTQueue (clientEvents client)
 
+-- | Run the engine, with the other threads running for as long as it does. An
+-- exception that ends one of them is reported to the engine as a transport
+-- failure.
 engineThread :: Config -> Client -> Engine -> IO ()
 engineThread config client engine = do
-  result <- try (engineLoop config client engine)
-  case result of
-    Right (reason, final) -> finish config client reason final
-    Left (err :: SomeException) ->
-      finish config client (ClosedTransport (fromMaybe (userError (displayException err)) (fromException err))) Nothing
+  final <-
+    child readerThread \_ ->
+      child writerThread \writer ->
+        child tickerThread \_ ->
+          child deliveryThread \_ ->
+            withAuth do
+              (reason, final) <- either died id <$> try (engineLoop config client engine)
+              atomically (markClosed client reason)
+              when (isJust final && flushable reason) (flushWrites config client writer)
+              closeQuietly (clientTransport client)
+              pure final
+  kept <- traverse (atomically . dropStranded client) final
+  atomically $ do
+    pending <- swapTVar (clientPending client) Map.empty
+    forM_ pending \result -> tryPutTMVar result (LocalFailure NotConnected)
+    modifyTVar' (clientPhase client) endPhase
+  forM_ kept (persistSession client)
+  atomically (modifyTVar' (clientPhase client) (finishPhase kept))
+  where
+    child :: (Client -> IO ()) -> (Async () -> IO a) -> IO a
+    child body = withAsync (body client `withException` failed)
+
+    withAuth :: IO a -> IO a
+    withAuth body =
+      case clientAuth client of
+        Nothing -> body
+        Just handler -> withAsync (authThread client handler) (const body)
+
+    failed :: SomeException -> IO ()
+    failed err = atomically (unGetTQueue (clientEvents client) (TransportFailed (transportError err)))
+
+    died :: SomeException -> (CloseReason, Maybe Engine)
+    died err = (ClosedTransport (transportError err), Nothing)
+
+    transportError :: SomeException -> IOError
+    transportError err = fromMaybe (userError (displayException err)) (fromException err)
 
 engineLoop :: Config -> Client -> Engine -> IO (CloseReason, Maybe Engine)
 engineLoop config client = go
@@ -147,26 +179,20 @@ engineLoop config client = go
               else complete client requestId outcome
           perform sending rest
         AuthChallenge auth -> do
-          startAuthHandler client auth
+          atomically
+            case clientAuth client of
+              Nothing -> post client (AuthFailed (Text.pack "no authentication handler: optionsAuth is Nothing"))
+              Just _ -> writeTQueue (clientChallenges client) auth
           perform sending rest
         Close reason -> do
           _ <- perform sending rest
           pure (Just reason)
 
 -- | Write the queued packets, in order. After a failed write nothing more is
--- written. An exception that ends the thread is reported to the engine as a
--- transport failure.
+-- written.
 writerThread :: Client -> IO ()
-writerThread client =
-  (go True `withException` failed)
-    `finally` atomically (void (tryPutTMVar (clientWriterDone client) ()))
+writerThread client = go True
   where
-    failed :: SomeException -> IO ()
-    failed err =
-      atomically $
-        unGetTQueue (clientEvents client) $
-          TransportFailed (fromMaybe (userError (displayException err)) (fromException err))
-
     go :: Bool -> IO ()
     go healthy = do
       write <- atomically (readTQueue (clientOutbox client))
@@ -186,12 +212,12 @@ writerThread client =
 
 -- | Wait for the writer to deal with everything queued or to end, for at
 -- most the ping timeout.
-flushWrites :: Config -> Client -> IO ()
-flushWrites config client = do
+flushWrites :: Config -> Client -> Async () -> IO ()
+flushWrites config client writer = do
   flushed <- newEmptyTMVarIO
   atomically (writeTQueue (clientOutbox client) (WriteDone (\_ -> putTMVar flushed ())))
   void . timeout (microseconds (configPingTimeout config)) . atomically $
-    readTMVar flushed `orElse` readTMVar (clientWriterDone client)
+    readTMVar flushed `orElse` void (waitCatchSTM writer)
 
 -- | Whether a connection closed for this reason may still take what is
 -- queued. After a ping timeout, connect silence or a transport failure the
@@ -206,35 +232,18 @@ flushable ClosedPingTimeout = False
 flushable ClosedConnectSilence = False
 flushable ClosedTransport {} = False
 
-startAuthHandler :: Client -> Auth -> IO ()
-startAuthHandler client auth =
-  case clientAuth client of
-    Nothing ->
-      atomically (post client (AuthFailed (Text.pack "no authentication handler: optionsAuth is Nothing")))
-    Just handler -> do
-      worker <- asyncWithUnmask \unmask -> do
-        result <- try (unmask (answer handler))
-        case result of
-          Left err | Just (_ :: SomeAsyncException) <- fromException err -> throwIO err
-          _ -> pure ()
-        atomically $
-          post client $
-            case result of
-              Right reply -> AuthAnswer reply
-              Left (err :: SomeException) -> AuthFailed (Text.pack (displayException err))
-      addWorker client worker
+-- | Answer the server's challenges with the handler, one at a time.
+authThread :: Client -> AuthHandler -> IO ()
+authThread client handler = forever do
+  auth <- atomically (readTQueue (clientChallenges client))
+  input <- (AuthAnswer <$> answer auth) `catchAny` (pure . AuthFailed . Text.pack . displayException)
+  atomically (post client input)
   where
-    answer :: AuthHandler -> IO Auth
-    answer handler = do
+    answer :: Auth -> IO Auth
+    answer auth = do
       reply <- handler auth
       _ <- evaluate (encodedLength (clientVersion client) (AuthPacket reply))
       pure reply
-
-addWorker :: Client -> Async () -> IO ()
-addWorker client worker = do
-  current <- readTVarIO (clientWorkers client)
-  running <- filterM (fmap isNothing . poll) current
-  atomically (writeTVar (clientWorkers client) (worker : running))
 
 sendPacket :: Client -> Packet -> IO (Either IOError ())
 sendPacket client packet =
@@ -253,20 +262,6 @@ complete client requestId outcome = do
 
 markClosed :: Client -> CloseReason -> STM ()
 markClosed client reason = modifyTVar' (clientPhase client) (closePhase reason)
-
-finish :: Config -> Client -> CloseReason -> Maybe Engine -> IO ()
-finish config client reason final = do
-  atomically (markClosed client reason)
-  when (isJust final && flushable reason) (flushWrites config client)
-  closeQuietly (clientTransport client)
-  readTVarIO (clientWorkers client) >>= mapM_ cancel
-  kept <- traverse (atomically . dropStranded client) final
-  atomically $ do
-    pending <- swapTVar (clientPending client) Map.empty
-    forM_ pending \result -> tryPutTMVar result (LocalFailure NotConnected)
-    modifyTVar' (clientPhase client) endPhase
-  forM_ kept (persistSession client)
-  atomically (modifyTVar' (clientPhase client) (finishPhase kept))
 
 -- | Take the QoS 2 messages that never reached the delivery queue out of the
 -- inbox and out of the session. No PUBREC went out for them, so the server
