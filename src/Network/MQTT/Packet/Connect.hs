@@ -19,11 +19,10 @@ import Data.ByteString qualified as ByteString
 import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Word (Word16, Word32)
 
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
-import Network.MQTT.Property (KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval)
+import Network.MQTT.Property (KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval, TopicAliasMaximum (NoTopicAliasMaximum), WillDelayInterval)
 
 -- Connect ---------------------------------------------------------------------
 
@@ -76,10 +75,10 @@ data ConnectProperties = ConnectProperties
     -- ^ 0x21, Two Byte Integer
     --
     -- Default: @65_535@.
-  , propTopicAliasMaximum :: Word16
+  , propTopicAliasMaximum :: TopicAliasMaximum
     -- ^ 0x22, Two Byte Integer
     --
-    -- Default: @(0 :: 'Word16')@, so no Topic Aliases.
+    -- Default: 'NoTopicAliasMaximum', so no Topic Aliases.
   , propUserProperties :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable
     --
@@ -108,7 +107,7 @@ defaultConnectProperties =
     , propRequestProblemInformation = True
     , propRequestResponseInformation = False
     , propReceiveMaximum = def
-    , propTopicAliasMaximum = 0
+    , propTopicAliasMaximum = NoTopicAliasMaximum
     , propUserProperties = def
     , propMaximumPacketSize = def
     }
@@ -131,7 +130,7 @@ data WillProperties = WillProperties
     -- ^ 0x08, UTF-8 string
   , propCorrelationData :: Maybe ByteString
     -- ^ 0x09, Binary Data
-  , propWillDelayInterval :: Word32
+  , propWillDelayInterval :: WillDelayInterval
     -- ^ 0x18, Four Byte Integer
     --
     -- Default: 0.
@@ -158,6 +157,6 @@ defaultWillProperties =
     , propContentType = def
     , propResponseTopic = def
     , propCorrelationData = def
-    , propWillDelayInterval = 0
+    , propWillDelayInterval = def
     , propUserProperties = def
     }

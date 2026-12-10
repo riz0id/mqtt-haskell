@@ -101,6 +101,7 @@ import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property
   ( MessageExpiryInterval (..),
     getMessageExpiryInterval,
+    TopicAliasMaximum (..),
     SessionExpiryInterval (..),
     TopicAlias (..),
     packetSizeToWord32
@@ -442,7 +443,7 @@ input (Received packet) model =
                   , modelSharedAvailable = CA.propSharedSubscriptionAvailable props
                   , modelSubIdAvailable = CA.propSubscriptionIdentifierAvailable props
                   , modelQuotaHeld = []
-                  , modelAliasMax = fromIntegral (CA.propTopicAliasMaximum props)
+                  , modelAliasMax = fromIntegral (getTopicAliasMaximum (CA.propTopicAliasMaximum props))
                   , modelAliases = []
                   , modelHasSession = True
                   , modelSessionOutlives =

@@ -35,6 +35,8 @@ import Network.MQTT.Property
     PacketSize (..),
     ReceiveMaximum (..),
     SessionExpiryInterval (..),
+    TopicAliasMaximum (..),
+    WillDelayInterval (..),
     integralToSubscriptionIdentifier,
   )
 import Network.MQTT.ReasonCode (ReasonCode (..))
@@ -118,14 +120,14 @@ connectTests =
         { Connect.propSessionExpiryInterval = SessionExpiryInterval 60,
           Connect.propRequestResponseInformation = True,
           Connect.propReceiveMaximum = ReceiveMaximum 20,
-          Connect.propTopicAliasMaximum = 5,
+          Connect.propTopicAliasMaximum = TopicAliasMaximum 5,
           Connect.propMaximumPacketSize = PacketSize 1024
         }
     willProps =
       (noProps :: Connect.WillProperties)
         { Connect.propPayloadFormatIndicator = True,
           Connect.propMessageExpiryInterval = MessageExpiryInterval 30,
-          Connect.propWillDelayInterval = 5
+          Connect.propWillDelayInterval = WillDelayInterval 5
         }
 
 connackTests :: [TestTree]
@@ -185,7 +187,7 @@ connackTests =
         { ConnAck.propAssignedClientIdentifier = "id",
           ConnAck.propServerKeepAlive = Just (KeepAlive 30),
           ConnAck.propReceiveMaximum = ReceiveMaximum 10,
-          ConnAck.propTopicAliasMaximum = 8,
+          ConnAck.propTopicAliasMaximum = TopicAliasMaximum 8,
           ConnAck.propMaximumQoS = AtLeastOnce,
           ConnAck.propRetainAvailable = False,
           ConnAck.propMaximumPacketSize = PacketSize 65536,

@@ -97,6 +97,7 @@ import Network.MQTT.Property
     ReceiveMaximum (..),
     SessionExpiryInterval (..),
     TopicAlias (..),
+    TopicAliasMaximum (..),
     integralToSubscriptionIdentifier
   )
 import Network.MQTT.ReasonCode (ReasonCode (..))
@@ -521,7 +522,7 @@ genConnect version requestId = do
           noConnectProperties
             { C.propReceiveMaximum = receiveMaximum
             , C.propMaximumPacketSize = maximumPacketSize
-            , C.propTopicAliasMaximum = topicAliasMaximum
+            , C.propTopicAliasMaximum = TopicAliasMaximum topicAliasMaximum
             , C.propAuthenticationMethod = method
             , C.propSessionExpiryInterval = sessionExpiry
             }
@@ -700,7 +701,7 @@ genServerLimits = do
       , CA.propRetainAvailable = retainAvailable
       , CA.propServerKeepAlive = keepAlive
       , CA.propSessionExpiryInterval = sessionExpiry
-      , CA.propTopicAliasMaximum = topicAliasMaximum
+      , CA.propTopicAliasMaximum = TopicAliasMaximum topicAliasMaximum
       , CA.propMaximumPacketSize = maximumPacketSize
       , CA.propWildcardSubscriptionAvailable = wildcardAvailable
       , CA.propSubscriptionIdentifierAvailable = subIdAvailable

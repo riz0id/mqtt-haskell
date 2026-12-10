@@ -756,7 +756,7 @@ inboundAliasCase inbound = do
     guarded
       (options transport)
         { optionsVersion = MQTT50
-        , optionsProperties = C.defaultConnectProperties {C.propTopicAliasMaximum = 2}
+        , optionsProperties = C.defaultConnectProperties {C.propTopicAliasMaximum = TopicAliasMaximum 2}
         }
   reason <-
     case result of
@@ -1714,7 +1714,7 @@ reconnectDiscarded version =
 reconnectQuotaAliases :: Property
 reconnectQuotaAliases =
   once $ ioProperty $ do
-    let limits n = CA.defaultConnAckProperties {CA.propReceiveMaximum = ReceiveMaximum n, CA.propTopicAliasMaximum = 5}
+    let limits n = CA.defaultConnAckProperties {CA.propReceiveMaximum = ReceiveMaximum n, CA.propTopicAliasMaximum = TopicAliasMaximum 5}
     (old, oldFake) <- connectPersistent MQTT50 (resuming MQTT50 False (limits 1))
     first <- forkPublish old (messageOf AtLeastOnce (TopicName "a") "one")
     _ <- waitPending old 1

@@ -11,6 +11,8 @@ module Network.MQTT.Property
     SessionExpiryInterval (SessionEndsOnClose, SessionNeverExpires, ..),
     -- ** Basic Operations
     defaultSessionExpiryInterval,
+    -- * WillDelayInterval
+    WillDelayInterval (..),
     -- * KeepAlive
     KeepAlive (KeepAliveDisabled, ..),
     -- * MessageExpiryInterval
@@ -20,6 +22,8 @@ module Network.MQTT.Property
     integralToMessageExpiryInterval,
     -- * TopicAlias
     TopicAlias (NoTopicAlias, ..),
+    -- * TopicAliasMaximum
+    TopicAliasMaximum (NoTopicAliasMaximum, ..),
     -- * ReceiveMaximum
     ReceiveMaximum (..),
     -- ** Basic Operations
@@ -37,9 +41,12 @@ import Control.Applicative (Alternative (..))
 
 import Data.Bits (Bits, finiteBitSize, toIntegralSized)
 import Data.Coerce (coerce)
+import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Maybe (fromMaybe)
 import Data.Word (Word16, Word32)
+import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 
 -- Enum helpers ----------------------------------------------------------------
 
@@ -62,6 +69,7 @@ word32Limit
 newtype PacketSize = PacketSize
   { getPacketSize :: Word32 }
   deriving newtype (Eq)
+  deriving stock (Data, Generic, Lift)
 
 -- | @since 1.0.0
 instance Bounded PacketSize where
@@ -132,6 +140,7 @@ word32ToPacketSize = mkPacketSize
 newtype SessionExpiryInterval = SessionExpiryInterval
   { getSessionExpiryInterval :: Word32 }
   deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving stock (Data, Generic, Lift)
 
 -- | Implemented via 'SessionEndsOnClose'.
 --
@@ -159,11 +168,33 @@ pattern SessionNeverExpires = SessionExpiryInterval { getSessionExpiryInterval =
 defaultSessionExpiryInterval :: SessionExpiryInterval
 defaultSessionExpiryInterval = SessionEndsOnClose
 
+-- WillDelayInterval -----------------------------------------------------------
+
+-- | The Will Delay Interval property (v5 §3.1.3.2): how many seconds the server
+-- waits after the connection closes before publishing the Will Message.
+--
+-- @since 1.0.0
+newtype WillDelayInterval = WillDelayInterval
+  { getWillDelayInterval :: Word32 }
+  deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving stock (Data, Generic, Lift)
+
+-- | Implemented via @'WillDelayInterval' 0@, which publishes at once.
+--
+-- @since 1.0.0
+instance Default WillDelayInterval where
+  def = WillDelayInterval 0
+
+-- | @since 1.0.0
+instance Show WillDelayInterval where
+  showsPrec p (WillDelayInterval n) = showsConstructor "WillDelayInterval" p n
+
 -- KeepAlive -------------------------------------------------------------------
 
 newtype KeepAlive = KeepAlive
   { getKeepAlive :: Word16 }
   deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving stock (Data, Generic, Lift)
 
 -- | Implemented via 'KeepAliveDisabled'.
 --
@@ -195,6 +226,7 @@ pattern KeepAliveDisabled = KeepAlive { getKeepAlive = 0 }
 newtype MessageExpiryInterval = MkMessageExpiryInterval
   { getMessageExpiryInterval :: Maybe Word32 }
   deriving newtype (Eq)
+  deriving stock (Data, Generic, Lift)
 
 -- | The message never expires; the property is absent on the wire.
 pattern NoMessageExpiryInterval :: MessageExpiryInterval
@@ -238,11 +270,6 @@ instance Enum MessageExpiryInterval where
 
   enumFromThen = enumFromThenBounded
 
--- | @since 1.0.0
-instance Show MessageExpiryInterval where
-  showsPrec _ NoMessageExpiryInterval = showString "NoMessageExpiryInterval"
-  showsPrec p (MessageExpiryInterval n) = showsConstructor "MessageExpiryInterval" p n
-
 -- | Ordered by the interval, with 'NoMessageExpiryInterval' last.
 --
 -- @since 1.0.0
@@ -251,6 +278,11 @@ instance Ord MessageExpiryInterval where
   compare (MkMessageExpiryInterval Nothing) (MkMessageExpiryInterval (Just _)) = GT
   compare (MkMessageExpiryInterval (Just _)) (MkMessageExpiryInterval Nothing) = LT
   compare (MkMessageExpiryInterval (Just a)) (MkMessageExpiryInterval (Just b)) = compare a b
+
+-- | @since 1.0.0
+instance Show MessageExpiryInterval where
+  showsPrec _ NoMessageExpiryInterval = showString "NoMessageExpiryInterval"
+  showsPrec p (MessageExpiryInterval n) = showsConstructor "MessageExpiryInterval" p n
 
 -- MessageExpiryInterval - Basic Operations ------------------------------------
 
@@ -273,6 +305,7 @@ integralToMessageExpiryInterval = maybe empty (pure . mkMessageExpiryInterval) .
 newtype TopicAlias = TopicAlias
   { getTopicAlias :: Word16 }
   deriving newtype (Enum, Eq, Ord)
+  deriving stock (Data, Generic, Lift)
 
 -- | @since 1.0.0
 instance Bounded TopicAlias where
@@ -296,11 +329,45 @@ pattern NoTopicAlias = TopicAlias { getTopicAlias = 0 }
 
 {-# COMPLETE NoTopicAlias, TopicAlias #-}
 
+-- TopicAliasMaximum -----------------------------------------------------------
+
+-- | The Topic Alias Maximum property (v5 §3.1.2.11.5): the highest Topic Alias
+-- value the sender will accept. Zero means no Topic Aliases.
+--
+-- Unlike 'TopicAlias', zero is a valid value here, so it is not a
+-- protocol error.
+--
+-- @since 1.0.0
+newtype TopicAliasMaximum = TopicAliasMaximum
+  { getTopicAliasMaximum :: Word16 }
+  deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving stock (Data, Generic, Lift)
+
+-- | No Topic Aliases.
+--
+-- @since 1.0.0
+pattern NoTopicAliasMaximum :: TopicAliasMaximum
+pattern NoTopicAliasMaximum = TopicAliasMaximum { getTopicAliasMaximum = 0 }
+
+{-# COMPLETE NoTopicAliasMaximum, TopicAliasMaximum #-}
+
+-- | Implemented via 'NoTopicAliasMaximum'.
+--
+-- @since 1.0.0
+instance Default TopicAliasMaximum where
+  def = NoTopicAliasMaximum
+
+-- | @since 1.0.0
+instance Show TopicAliasMaximum where
+  showsPrec _ NoTopicAliasMaximum = showString "NoTopicAliasMaximum"
+  showsPrec p (TopicAliasMaximum n) = showsConstructor "TopicAliasMaximum" p n
+
 -- ReceiveMaximum --------------------------------------------------------------
 
 newtype ReceiveMaximum = ReceiveMaximum
   { getReceiveMaximum :: Word16 }
   deriving newtype (Eq, Ord)
+  deriving stock (Data, Generic, Lift)
 
 -- | @since 1.0.0
 instance Bounded ReceiveMaximum where
@@ -344,6 +411,7 @@ mkReceiveMaximum n = pure ReceiveMaximum { getReceiveMaximum = n }
 newtype SubscriptionIdentifier = SubscriptionIdentifier
   { getSubscriptionIdentifier :: Word32 }
   deriving newtype (Eq, Ord)
+  deriving stock (Data, Generic, Lift)
 
 -- | @since 1.0.0
 instance Bounded SubscriptionIdentifier where

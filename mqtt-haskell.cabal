@@ -51,6 +51,7 @@ library
     network >=3.2 && <3.3,
     safe-exceptions >=0.1.7 && <0.2,
     stm >=2.5 && <2.6,
+    template-haskell >=2.21 && <2.24,
     text >=2.0 && <2.2,
     time >=1.14 && <1.15,
     transformers >=0.6 && <0.7

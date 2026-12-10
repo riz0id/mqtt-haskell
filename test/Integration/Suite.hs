@@ -594,7 +594,7 @@ assignedIdentifier version =
 expectAssigned :: ConnAck -> IO ()
 expectAssigned connAck =
   case CA.propAssignedClientIdentifier (connAckProperties connAck) of
-    assigned | not (Text.null assigned) -> pure ()
+    assigned | not (nullClientId assigned) -> pure ()
     other -> failWith ("Assigned Client Identifier: " ++ show other)
 
 -- | Unlike 3.1.1 ('refusedConnection'), 5.0 lets a client send an empty
@@ -623,7 +623,7 @@ connAckProperties50 version =
     let properties = connAckProperties connAck
     expectEq "CONNACK result" (ConnAckV50 ReasonSuccess) (connAckResult connAck)
     expectEq "Receive Maximum" (ReceiveMaximum (fromIntegral brokerInflight)) (CA.propReceiveMaximum properties)
-    expectEq "Topic Alias Maximum" (fromIntegral brokerTopicAliasMaximum) (CA.propTopicAliasMaximum properties)
+    expectEq "Topic Alias Maximum" (fromIntegral brokerTopicAliasMaximum) (getTopicAliasMaximum (CA.propTopicAliasMaximum properties))
 
 -- | 'PersistentSession' 2 sends Session Expiry Interval 2 (v5
 -- §3.1.2.11.2). The session survives an immediate 'reconnect' of the same
@@ -678,7 +678,7 @@ willDelay version =
   where
     dyingId = scoped version "willdelay-pub"
     topic = scoped version "willdelay/t"
-    will = (message topic "gone" AtLeastOnce) {messageProperties = C.defaultWillProperties {C.propWillDelayInterval = 3}}
+    will = (message topic "gone" AtLeastOnce) {messageProperties = C.defaultWillProperties {C.propWillDelayInterval = WillDelayInterval 3}}
 
 -- | Two members of @$share/g/...@ and six QoS 1 messages: each message is
 -- delivered to exactly one member, so the two together receive each one once
@@ -852,7 +852,7 @@ topicAliasRoundTrip version =
     topic = scoped version "alias/a-long-topic-name-worth-aliasing"
     subscriberOptions transport =
       (baseOptions version (scoped version "alias-sub") transport)
-        { optionsProperties = C.defaultConnectProperties {C.propTopicAliasMaximum = 4}
+        { optionsProperties = C.defaultConnectProperties {C.propTopicAliasMaximum = TopicAliasMaximum 4}
         }
     aliasForm p = (messageTopic (publishMessage p), P.propTopicAlias (messageProperties (publishMessage p)))
 

@@ -60,6 +60,8 @@ import Network.MQTT.Packet.Unsubscribe qualified as Unsubscribe
 import Network.MQTT.Property
   ( KeepAlive (..),
     MessageExpiryInterval (..),
+    TopicAliasMaximum (..),
+    WillDelayInterval (..),
     PacketSize (..),
     ReceiveMaximum (..),
     SessionExpiryInterval (..),
@@ -114,7 +116,7 @@ instance Props ConnectProperties where
       <*> arbitrary
       <*> arbitrary
       <*> (ReceiveMaximum <$> choose (1, maxBound))
-      <*> arbitrary
+      <*> (TopicAliasMaximum <$> arbitrary)
       <*> genUsers
       <*> (PacketSize <$> arbitrary)
 
@@ -127,7 +129,7 @@ instance Props WillProperties where
       <*> maybeG smallText
       <*> maybeG genResponseTopic
       <*> maybeG smallBytes
-      <*> arbitrary
+      <*> (WillDelayInterval <$> arbitrary)
       <*> genUsers
 
 instance Props ConnAckProperties where
@@ -135,7 +137,7 @@ instance Props ConnAckProperties where
   genProps =
     ConnAck.ConnAckProperties
       <$> maybeG (SessionExpiryInterval <$> orZero)
-      <*> smallText
+      <*> (ClientId <$> smallText)
       <*> maybeG (KeepAlive <$> orZero)
       <*> smallText
       <*> smallBytes
@@ -143,7 +145,7 @@ instance Props ConnAckProperties where
       <*> smallText
       <*> smallText
       <*> (ReceiveMaximum <$> choose (1, maxBound))
-      <*> arbitrary
+      <*> (TopicAliasMaximum <$> arbitrary)
       <*> elements [AtMostOnce, AtLeastOnce, ExactlyOnce]
       <*> arbitrary
       <*> genUsers

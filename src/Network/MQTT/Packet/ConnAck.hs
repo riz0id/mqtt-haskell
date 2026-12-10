@@ -27,10 +27,10 @@ import Data.ByteString qualified as ByteString
 import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Word (Word8, Word16)
+import Data.Word (Word8)
 
-import Network.MQTT.Core (QoS (..))
-import Network.MQTT.Property (PacketSize (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive)
+import Network.MQTT.Core (ClientId, QoS (..))
+import Network.MQTT.Property (PacketSize (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive, TopicAliasMaximum)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- ConnAck ---------------------------------------------------------------------
@@ -114,12 +114,11 @@ data ConnAckProperties = ConnAckProperties
     -- the Session Expiry Interval sent in CONNECT stands.
     --
     -- Default: 'Nothing'.
-  , propAssignedClientIdentifier :: Text
-    -- ^ 0x12, UTF-8 string. 'Text.empty' is the same as sending an empty
-    -- 'propAssignedClientIdentifier', or 'propAssignedClientIdentifier' is
+  , propAssignedClientIdentifier :: ClientId
+    -- ^ 0x12, UTF-8 string. 'emptyClientId' is the same as the property being
     -- absent.
     --
-    -- Default: @Text.empty@.
+    -- Default: 'emptyClientId'.
   , propServerKeepAlive :: Maybe KeepAlive
     -- ^ 0x13, Two Byte Integer. 'Nothing' is the absence of the property:
     -- the Keep Alive the client sent in CONNECT stands.
@@ -158,10 +157,10 @@ data ConnAckProperties = ConnAckProperties
     -- ^ 0x21, Two Byte Integer
     --
     -- Default: @65_535@.
-  , propTopicAliasMaximum :: Word16
+  , propTopicAliasMaximum :: TopicAliasMaximum
     -- ^ 0x22, Two Byte Integer
     --
-    -- Default: @(0 :: 'Word16')@, so no Topic Aliases.
+    -- Default: 'NoTopicAliasMaximum', so no Topic Aliases.
   , propMaximumQoS :: QoS
     -- ^ 0x24, Byte; the QoS levels the server accepts
     --
@@ -205,7 +204,7 @@ defaultConnAckProperties :: ConnAckProperties
 defaultConnAckProperties =
   ConnAckProperties
     { propSessionExpiryInterval = def
-    , propAssignedClientIdentifier = Text.empty
+    , propAssignedClientIdentifier = def
     , propServerKeepAlive = def
     , propAuthenticationMethod = Text.empty
     , propAuthenticationData = ByteString.empty
@@ -213,11 +212,11 @@ defaultConnAckProperties =
     , propServerReference = Text.empty
     , propReasonString = Text.empty
     , propReceiveMaximum = def
-    , propTopicAliasMaximum = 0
+    , propTopicAliasMaximum = def
     , propMaximumQoS = ExactlyOnce
     , propRetainAvailable = True
     , propUserProperties = []
-    , propMaximumPacketSize = PacketSizeUnspecified
+    , propMaximumPacketSize = def
     , propWildcardSubscriptionAvailable = True
     , propSubscriptionIdentifierAvailable = True
     , propSharedSubscriptionAvailable = True

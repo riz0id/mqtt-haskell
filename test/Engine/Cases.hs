@@ -69,6 +69,7 @@ import Network.MQTT.Property
     MessageExpiryInterval (..),
     getMessageExpiryInterval,
     PacketSize (..),
+    TopicAliasMaximum (..),
     ReceiveMaximum (..),
     SessionExpiryInterval (..),
     SubscriptionIdentifier (..),
@@ -621,7 +622,7 @@ ownLimits =
     let properties =
           noConnectProperties
             { C.propMaximumPacketSize = PacketSize 1000
-            , C.propTopicAliasMaximum = 5
+            , C.propTopicAliasMaximum = TopicAliasMaximum 5
             , C.propReceiveMaximum = ReceiveMaximum 7
             , C.propAuthenticationMethod = "m"
             }
@@ -672,7 +673,7 @@ serverLimits =
           noConnAckProperties
             { CA.propReceiveMaximum = ReceiveMaximum 10
             , CA.propMaximumPacketSize = PacketSize 2048
-            , CA.propTopicAliasMaximum = 8
+            , CA.propTopicAliasMaximum = TopicAliasMaximum 8
             , CA.propMaximumQoS = AtLeastOnce
             , CA.propRetainAvailable = False
             , CA.propWildcardSubscriptionAvailable = False
@@ -2079,11 +2080,11 @@ persisting properties = properties {C.propSessionExpiryInterval = SessionExpiryI
 
 -- | CONNECT properties with only a Topic Alias Maximum.
 ownAliasMax :: Word16 -> ConnectProperties
-ownAliasMax n = noConnectProperties {C.propTopicAliasMaximum = n}
+ownAliasMax n = noConnectProperties {C.propTopicAliasMaximum = TopicAliasMaximum n}
 
 -- | CONNACK properties with only a Topic Alias Maximum.
 aliasMax :: Word16 -> ConnAckProperties
-aliasMax n = noConnAckProperties {CA.propTopicAliasMaximum = n}
+aliasMax n = noConnAckProperties {CA.propTopicAliasMaximum = TopicAliasMaximum n}
 
 -- | An inbound QoS 0 PUBLISH with this topic and Topic Alias.
 aliasedPublish :: TopicName -> Word16 -> Input
@@ -2283,7 +2284,7 @@ outboundAliasReconnect =
 reconnectResets :: Property
 reconnectResets =
   once $
-    let limits = (receiveMax 1) {CA.propTopicAliasMaximum = 3}
+    let limits = (receiveMax 1) {CA.propTopicAliasMaximum = TopicAliasMaximum 3}
         before =
           [ connectClean50 0 False (persisting (ownAliasMax 3))
           , connAckPresent50 False limits

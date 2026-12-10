@@ -66,7 +66,7 @@ import Network.MQTT.Codec.Primitive
     parseWord32,
     parseWord8
   )
-import Network.MQTT.Core (QoS (..), qosToWord8)
+import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId, qosToWord8)
 import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth qualified as Auth
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
@@ -84,6 +84,8 @@ import Network.MQTT.Property
     SessionExpiryInterval (..),
     SubscriptionIdentifier (..),
     TopicAlias (..),
+    TopicAliasMaximum (..),
+    WillDelayInterval (..),
     integralToSubscriptionIdentifier
   )
 
@@ -159,7 +161,7 @@ connectFields c@Connect.ConnectProperties {Connect.propUserProperties = users} =
       whenNot True PropRequestProblemInformation flag (Connect.propRequestProblemInformation c),
       whenNot False PropRequestResponseInformation flag (Connect.propRequestResponseInformation c),
       whenNot def PropReceiveMaximum receiveMaximum (Connect.propReceiveMaximum c),
-      whenNot 0 PropTopicAliasMaximum word16 (Connect.propTopicAliasMaximum c),
+      whenNot def PropTopicAliasMaximum topicAliasMaximum (Connect.propTopicAliasMaximum c),
       each PropUserProperty encodeStringPair users,
       whenNot def PropMaximumPacketSize packetSize (Connect.propMaximumPacketSize c)
     ]
@@ -172,7 +174,7 @@ willFields w@Connect.WillProperties {Connect.propUserProperties = users} =
       whenJust PropContentType encodeString (Connect.propContentType w),
       whenJust PropResponseTopic encodeString (Connect.propResponseTopic w),
       whenJust PropCorrelationData encodeBinary (Connect.propCorrelationData w),
-      whenNot 0 PropWillDelayInterval word32 (Connect.propWillDelayInterval w),
+      whenNot def PropWillDelayInterval willDelayInterval (Connect.propWillDelayInterval w),
       each PropUserProperty encodeStringPair users
     ]
 
@@ -180,7 +182,7 @@ connAckFields :: ConnAck.ConnAckProperties -> [Field]
 connAckFields a =
   concat
     [ whenJust PropSessionExpiryInterval sessionExpiry (ConnAck.propSessionExpiryInterval a),
-      whenNot Text.empty PropAssignedClientIdentifier encodeString (ConnAck.propAssignedClientIdentifier a),
+      whenNot def PropAssignedClientIdentifier clientIdString (ConnAck.propAssignedClientIdentifier a),
       whenJust PropServerKeepAlive keepAlive (ConnAck.propServerKeepAlive a),
       whenNot Text.empty PropAuthenticationMethod encodeString (ConnAck.propAuthenticationMethod a),
       whenNot ByteString.empty PropAuthenticationData encodeBinary (ConnAck.propAuthenticationData a),
@@ -188,7 +190,7 @@ connAckFields a =
       whenNot Text.empty PropServerReference encodeString (ConnAck.propServerReference a),
       whenNot Text.empty PropReasonString encodeString (ConnAck.propReasonString a),
       whenNot def PropReceiveMaximum receiveMaximum (ConnAck.propReceiveMaximum a),
-      whenNot 0 PropTopicAliasMaximum word16 (ConnAck.propTopicAliasMaximum a),
+      whenNot def PropTopicAliasMaximum topicAliasMaximum (ConnAck.propTopicAliasMaximum a),
       whenNot ExactlyOnce PropMaximumQoS qosByte (ConnAck.propMaximumQoS a),
       whenNot True PropRetainAvailable flag (ConnAck.propRetainAvailable a),
       each PropUserProperty encodeStringPair (ConnAck.propUserProperties a),
@@ -275,6 +277,15 @@ messageExpiry = word32 . fromMaybe 0 . getMessageExpiryInterval
 
 subscriptionIdentifier :: SubscriptionIdentifier -> Maybe ByteString
 subscriptionIdentifier = encodeVarInt . fromIntegral . getSubscriptionIdentifier
+
+topicAliasMaximum :: TopicAliasMaximum -> Maybe ByteString
+topicAliasMaximum = word16 . getTopicAliasMaximum
+
+willDelayInterval :: WillDelayInterval -> Maybe ByteString
+willDelayInterval = word32 . getWillDelayInterval
+
+clientIdString :: ClientId -> Maybe ByteString
+clientIdString = encodeString . getClientId
 
 data PropertyValue
   = PByte Word8
@@ -405,6 +416,19 @@ keepAliveValue = fmap KeepAlive . asWord16
 messageExpiryValue :: PropertyValue -> Either DecodeError MessageExpiryInterval
 messageExpiryValue = fmap MessageExpiryInterval . asWord32
 
+topicAliasMaximumValue :: PropertyValue -> Either DecodeError TopicAliasMaximum
+topicAliasMaximumValue = fmap TopicAliasMaximum . asWord16
+
+willDelayIntervalValue :: PropertyValue -> Either DecodeError WillDelayInterval
+willDelayIntervalValue = fmap WillDelayInterval . asWord32
+
+assignedClientIdValue :: PropertyValue -> Either DecodeError ClientId
+assignedClientIdValue v = do
+  txt <- asText v
+  case mkClientId txt :: Either ClientIdError ClientId of
+    Left _ -> Left (invalid malformed PropAssignedClientIdentifier)
+    Right cid -> pure cid
+
 receiveMaximumValue :: PropertyValue -> Either DecodeError ReceiveMaximum
 receiveMaximumValue v = ReceiveMaximum <$> (asWord16 v >>= require PropReceiveMaximum (/= 0))
 
@@ -427,7 +451,7 @@ connectFromEntries es = do
   problemInfo <- once PropRequestProblemInformation (flagValue protocolError PropRequestProblemInformation) es
   responseInfo <- once PropRequestResponseInformation (flagValue protocolError PropRequestResponseInformation) es
   receiveMax <- once PropReceiveMaximum receiveMaximumValue es
-  aliasMax <- once PropTopicAliasMaximum asWord16 es
+  aliasMax <- once PropTopicAliasMaximum topicAliasMaximumValue es
   users <- repeated PropUserProperty asStringPair es
   maxPacket <- once PropMaximumPacketSize packetSizeValue es
   pure
@@ -438,7 +462,7 @@ connectFromEntries es = do
         Connect.propRequestProblemInformation = fromMaybe True problemInfo,
         Connect.propRequestResponseInformation = fromMaybe False responseInfo,
         Connect.propReceiveMaximum = fromMaybe def receiveMax,
-        Connect.propTopicAliasMaximum = fromMaybe 0 aliasMax,
+        Connect.propTopicAliasMaximum = fromMaybe def aliasMax,
         Connect.propUserProperties = users,
         Connect.propMaximumPacketSize = fromMaybe def maxPacket
       }
@@ -450,7 +474,7 @@ willFromEntries es = do
   contentType <- once PropContentType asText es
   responseTopic <- once PropResponseTopic asText es
   correlation <- once PropCorrelationData asBinary es
-  willDelay <- once PropWillDelayInterval asWord32 es
+  willDelay <- once PropWillDelayInterval willDelayIntervalValue es
   users <- repeated PropUserProperty asStringPair es
   pure
     Connect.WillProperties
@@ -459,14 +483,14 @@ willFromEntries es = do
         Connect.propContentType = contentType,
         Connect.propResponseTopic = responseTopic,
         Connect.propCorrelationData = correlation,
-        Connect.propWillDelayInterval = fromMaybe 0 willDelay,
+        Connect.propWillDelayInterval = fromMaybe def willDelay,
         Connect.propUserProperties = users
       }
 
 connAckFromEntries :: [Entry] -> Either DecodeError ConnAck.ConnAckProperties
 connAckFromEntries es = do
   sessionExpiryV <- once PropSessionExpiryInterval sessionExpiryValue es
-  clientId <- once PropAssignedClientIdentifier asText es
+  clientId <- once PropAssignedClientIdentifier assignedClientIdValue es
   serverKeepAlive <- once PropServerKeepAlive keepAliveValue es
   authMethod <- once PropAuthenticationMethod asText es
   authData <- once PropAuthenticationData asBinary es
@@ -474,7 +498,7 @@ connAckFromEntries es = do
   serverRef <- once PropServerReference asText es
   reasonString <- once PropReasonString asText es
   receiveMax <- once PropReceiveMaximum receiveMaximumValue es
-  aliasMax <- once PropTopicAliasMaximum asWord16 es
+  aliasMax <- once PropTopicAliasMaximum topicAliasMaximumValue es
   maxQoS <- once PropMaximumQoS maximumQoSValue es
   retain <- once PropRetainAvailable (flagValue protocolError PropRetainAvailable) es
   users <- repeated PropUserProperty asStringPair es
@@ -485,7 +509,7 @@ connAckFromEntries es = do
   pure
     ConnAck.ConnAckProperties
       { ConnAck.propSessionExpiryInterval = sessionExpiryV,
-        ConnAck.propAssignedClientIdentifier = fromMaybe Text.empty clientId,
+        ConnAck.propAssignedClientIdentifier = fromMaybe def clientId,
         ConnAck.propServerKeepAlive = serverKeepAlive,
         ConnAck.propAuthenticationMethod = fromMaybe Text.empty authMethod,
         ConnAck.propAuthenticationData = fromMaybe ByteString.empty authData,
@@ -493,7 +517,7 @@ connAckFromEntries es = do
         ConnAck.propServerReference = fromMaybe Text.empty serverRef,
         ConnAck.propReasonString = fromMaybe Text.empty reasonString,
         ConnAck.propReceiveMaximum = fromMaybe def receiveMax,
-        ConnAck.propTopicAliasMaximum = fromMaybe 0 aliasMax,
+        ConnAck.propTopicAliasMaximum = fromMaybe def aliasMax,
         ConnAck.propMaximumQoS = fromMaybe ExactlyOnce maxQoS,
         ConnAck.propRetainAvailable = fromMaybe True retain,
         ConnAck.propUserProperties = users,

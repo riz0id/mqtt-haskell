@@ -14,7 +14,7 @@ import Data.Foldable (toList)
 import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
 
-import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), nullClientId)
+import Network.MQTT.Core (ProtocolVersion (..), nullClientId)
 import Network.MQTT.Engine.Close (closeConnAckError, closeWith)
 import Network.MQTT.Engine.Outbound (resumeSession)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
@@ -26,7 +26,7 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Connect (Connect (..), ConnectProperties (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as CA
-import Network.MQTT.Property (SessionExpiryInterval (..))
+import Network.MQTT.Property (SessionExpiryInterval (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..), reasonIsFailure)
 
 startConnect :: RequestId -> Connect -> Transition ()
@@ -46,7 +46,7 @@ connectingState requestId connect engine =
           def
             { negotiatedKeepAlive = connectKeepAlive connect
             , negotiatedReceiveMaxPacket = propMaximumPacketSize properties
-            , negotiatedReceiveAliasMax = propTopicAliasMaximum properties
+            , negotiatedReceiveAliasMax = getTopicAliasMaximum (propTopicAliasMaximum properties)
             , negotiatedReceiveQuota = propReceiveMaximum properties
             , negotiatedAuthMethod = propAuthenticationMethod properties
             , negotiatedProblemInfoOff = not (propRequestProblemInformation properties)
@@ -138,16 +138,15 @@ connectedState connAck engine =
           , sessionAccepted = True
           , sessionExpiry = fromMaybe (sessionExpiry session) (CA.propSessionExpiryInterval properties)
           , sessionClientId =
-              maybe
-                (sessionClientId session)
-                (Just . ClientId)
-                (textToMaybe (CA.propAssignedClientIdentifier properties))
+              if nullClientId (CA.propAssignedClientIdentifier properties)
+                then sessionClientId session
+                else Just (CA.propAssignedClientIdentifier properties)
           }
     , engineNegotiated =
         negotiated
           { negotiatedKeepAlive = fromMaybe (negotiatedKeepAlive negotiated) (CA.propServerKeepAlive properties)
           , negotiatedSendMaxPacket = CA.propMaximumPacketSize properties
-          , negotiatedSendAliasMax = CA.propTopicAliasMaximum properties
+          , negotiatedSendAliasMax = getTopicAliasMaximum (CA.propTopicAliasMaximum properties)
           , negotiatedMaxQoS = CA.propMaximumQoS properties
           , negotiatedRetainAvailable = CA.propRetainAvailable properties
           , negotiatedWildcardAvailable = CA.propWildcardSubscriptionAvailable properties
