@@ -2,11 +2,11 @@ module Main (main) where
 
 import Test.Tasty (defaultMain, testGroup)
 
-import Integration.Suite qualified
 import MQTT.Client qualified
 import MQTT.Codec qualified
 import MQTT.Core qualified
 import MQTT.Engine qualified
+import MQTT.Mosquitto qualified
 import MQTT.Property qualified
 import MQTT.ReasonCode qualified
 import MQTT.Session qualified
@@ -15,7 +15,7 @@ import MQTT.Topic qualified
 
 main :: IO ()
 main = do
-  integration <- Integration.Suite.tests
+  mosquitto <- MQTT.Mosquitto.tests
   defaultMain
     ( testGroup
         "MQTT"
@@ -28,6 +28,6 @@ main = do
           MQTT.Session.tests,
           MQTT.Engine.tests,
           MQTT.Client.tests,
-          integration
+          mosquitto
         ]
     )

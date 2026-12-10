@@ -116,14 +116,14 @@ genMatchPair :: Gen MatchPair
 genMatchPair = do
   topic <- Gen.list (Range.linear 1 4) genSmallLevel
   edits <- traverse (const genEdit) topic
-  hashAt <- Gen.maybe (Gen.int (Range.constant 0 (length topic)))
-  extra <- Gen.list (Range.linear 0 1) genSmallLevel
+  hashAt <- Gen.choice [pure Nothing, Just <$> Gen.int (Range.constant 0 (length topic))]
+  extra <- Gen.list (Range.constant 0 1) genSmallLevel
   let levels = zipWith apply edits topic
       filt = maybe (levels <> extra) (\k -> take k levels <> ["#"]) hashAt
   pure MatchPair {pairFilter = Text.intercalate "/" filt, pairTopic = Text.intercalate "/" topic}
   where
     genEdit :: Gen Edit
-    genEdit = Gen.frequency [(4, pure Keep), (2, pure Plus), (1, Change <$> genSmallLevel)]
+    genEdit = Gen.frequency [(3, pure Keep), (2, pure Plus), (2, Change <$> genSmallLevel)]
 
     apply :: Edit -> Text -> Text
     apply Keep level = level

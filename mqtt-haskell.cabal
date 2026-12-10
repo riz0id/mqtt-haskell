@@ -106,8 +106,6 @@ test-suite mqtt-haskell-test
   hs-source-dirs:   test
   main-is:          Main.hs
   other-modules:
-    Integration.Broker
-    Integration.Suite
     MQTT.Client
     MQTT.Client.Internal
     MQTT.Client.Session
@@ -125,6 +123,7 @@ test-suite mqtt-haskell-test
     MQTT.Engine.Keepalive
     MQTT.Engine.Outbound
     MQTT.Engine.Session
+    MQTT.Mosquitto
     MQTT.Property
     MQTT.ReasonCode
     MQTT.Session
@@ -139,6 +138,7 @@ test-suite mqtt-haskell-test
     Test.Gen.Property
     Test.Gen.Topic
     Test.Laws
+    Test.Mosquitto
     Test.Tree
     Test.Vectors
     Test.Vectors.Golden
@@ -146,7 +146,6 @@ test-suite mqtt-haskell-test
     Test.Vectors.Rejected
 
   build-depends:
-    attoparsec >=0.14.4 && <0.15,
     bytestring >=0.11.2 && <0.13,
     containers >=0.7 && <0.8,
     data-default >=0.8 && <0.9,

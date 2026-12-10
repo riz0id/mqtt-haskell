@@ -12,6 +12,7 @@ module Test.Client
     fakeTransportHooked,
     streamTransport,
     blockable,
+    recordingTransport,
     packetsIn,
     sentPackets,
     transportClosed,
@@ -63,7 +64,7 @@ where
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.Chan (newChan, readChan, writeChan)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, tryPutMVar)
-import Control.Concurrent.STM (STM, atomically, check, readTVar)
+import Control.Concurrent.STM (STM, atomically, check, modifyTVar', newTVarIO, readTVar)
 import Control.Exception (finally, throwIO, try)
 import Control.Monad (forM_, unless, void, when)
 import Data.Bifunctor (first)
@@ -207,6 +208,15 @@ blockable transport = do
           then readMVar closed >> throwIO (userError "closed")
           else transportSend transport bytes
   pure (transport {transportSend = send, transportClose = void (tryPutMVar closed ()) >> transportClose transport}, blocked)
+
+-- | The transport, recording every packet the client writes on it, oldest
+-- first. For a real transport, where no fake sees the writes.
+recordingTransport :: ProtocolVersion -> Transport -> IO (Transport, STM [Packet])
+recordingTransport version transport = do
+  written <- newTVarIO []
+  let send :: ByteString -> IO ()
+      send bytes = atomically (modifyTVar' written (<> packetsIn version bytes)) >> transportSend transport bytes
+  pure (transport {transportSend = send}, readTVar written)
 
 -- | The packets in a chunk the client wrote. The client writes whole packets,
 -- and several in one chunk when they were queued together.
