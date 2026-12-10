@@ -92,7 +92,6 @@ import Network.MQTT.Property
     ReceiveMaximum (..),
     SessionExpiryInterval (..),
     TopicAlias (..),
-    integralToSubscriptionIdentifier,
   )
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
@@ -102,7 +101,7 @@ import Network.MQTT.Subscription
     Subscription (..),
     SubscriptionFilter (..),
   )
-import Network.MQTT.Topic (TopicName, TopicLevel (..), TopicName (..), mkTopicFilter, mkTopicName)
+import Network.MQTT.Topic (TopicName, TopicName (..), mkTopicFilter, mkTopicName)
 import Test.Engine (Trace (..), acceptFor, fresh, renderTraces, testConfig)
 import Test.Gen.Core (enumerated, genSmallText, genVersion)
 import Test.Gen.Packet qualified as Packet

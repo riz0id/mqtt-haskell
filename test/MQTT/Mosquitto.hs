@@ -81,7 +81,6 @@ import Network.MQTT
     Transport (..),
     clientTransport,
     disconnect,
-    integralToSubscriptionIdentifier,
     publish,
     receive,
     subscribe,
@@ -104,7 +103,7 @@ import Network.MQTT.Subscription
     TopicFilter (..),
   )
 import Network.MQTT.Property (SubscriptionIdentifier (..), TopicAliasMaximum (..), WillDelayInterval (..))
-import Network.MQTT.Topic (TopicName, TopicLevel (..), matches, mkTopicFilter, mkTopicName, renderTopicFilter, renderTopicName)
+import Network.MQTT.Topic (matches, mkTopicFilter, mkTopicName, renderTopicFilter, renderTopicName)
 import Test.Client
   ( Reason (..),
     Result (..),

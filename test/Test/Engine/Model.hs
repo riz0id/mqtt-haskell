@@ -594,7 +594,6 @@ resolveAliases model packet =
   case packet of
     PublishPacket p ->
       let msg = publishMessage p
-          resolve topic' = PublishPacket p {publishMessage = msg {messageTopic = Named topic'}}
        in case messageTopic msg of
             Named topic ->
               (model, [(TopicAliases, "empty Topic Name with no Topic Alias (v5 §3.3.2.1)") | Text.null (renderTopicName topic)], packet)
@@ -603,7 +602,7 @@ resolveAliases model packet =
     _ -> (model, [], packet)
   where
     useAlias :: Publish -> TopicAlias -> Maybe TopicName -> (Model, [(Invariant, String)], Packet)
-    useAlias p alias sent =
+    useAlias p alias sentTopic =
       let number = getTopicAlias alias
           resolve topic' = PublishPacket p {publishMessage = (publishMessage p) {messageTopic = Named topic'}}
           range =
@@ -613,7 +612,7 @@ resolveAliases model packet =
               )
             | number == 0 || fromIntegral number > modelAliasMax model
             ]
-       in case (lookup number (modelAliases model), sent) of
+       in case (lookup number (modelAliases model), sentTopic) of
             (Nothing, Nothing) ->
               (model, range ++ [(TopicAliases, "Topic Alias " ++ show number ++ " used before it was defined")], PublishPacket p)
             (Nothing, Just topic) ->
