@@ -15,6 +15,7 @@ import Data.Text (Text)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (MessageExpiryInterval, SubscriptionIdentifier, TopicAlias)
+import Network.MQTT.Topic (TopicName)
 
 -- Publish ---------------------------------------------------------------------
 
@@ -46,7 +47,7 @@ data PublishProperties = PublishProperties
     -- send it: the publish fails with @MessageExpired@, and nothing is sent.
   , propContentType :: Maybe Text
     -- ^ 0x03, UTF-8 string
-  , propResponseTopic :: Maybe Text
+  , propResponseTopic :: Maybe TopicName
     -- ^ 0x08, UTF-8 string
   , propCorrelationData :: Maybe ByteString
     -- ^ 0x09, Binary Data

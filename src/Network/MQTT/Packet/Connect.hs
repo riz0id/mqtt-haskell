@@ -23,6 +23,7 @@ import Data.Text qualified as Text
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval, TopicAliasMaximum (NoTopicAliasMaximum), WillDelayInterval)
+import Network.MQTT.Topic (TopicName)
 
 -- Connect ---------------------------------------------------------------------
 
@@ -126,7 +127,7 @@ data WillProperties = WillProperties
     -- publishes the Will Message.
   , propContentType :: Maybe Text
     -- ^ 0x03, UTF-8 string
-  , propResponseTopic :: Maybe Text
+  , propResponseTopic :: Maybe TopicName
     -- ^ 0x08, UTF-8 string
   , propCorrelationData :: Maybe ByteString
     -- ^ 0x09, Binary Data

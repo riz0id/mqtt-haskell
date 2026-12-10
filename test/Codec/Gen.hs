@@ -240,8 +240,8 @@ genExpiry :: Gen MessageExpiryInterval
 genExpiry = maybe NoMessageExpiryInterval MessageExpiryInterval <$> maybeG arbitrary
 
 -- | A Response Topic has no wildcards (v5 [MQTT-3.3.2-14]).
-genResponseTopic :: Gen Text
-genResponseTopic = Text.filter (`notElem` ("+#" :: String)) <$> smallText
+genResponseTopic :: Gen TopicName
+genResponseTopic = (TopicName . ("r" <>) . Text.filter (`notElem` ("+#" :: String))) <$> smallText
 
 genTopic :: Gen TopicName
 genTopic = do

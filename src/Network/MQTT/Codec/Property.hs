@@ -67,6 +67,7 @@ import Network.MQTT.Codec.Primitive
     parseWord8
   )
 import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId, qosToWord8)
+import Network.MQTT.Topic (TopicName (..), TopicNameError, mkTopicName)
 import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth qualified as Auth
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
@@ -172,7 +173,7 @@ willFields w@Connect.WillProperties {Connect.propUserProperties = users} =
     [ whenNot False PropPayloadFormatIndicator flag (Connect.propPayloadFormatIndicator w),
       whenNot def PropMessageExpiryInterval messageExpiry (Connect.propMessageExpiryInterval w),
       whenJust PropContentType encodeString (Connect.propContentType w),
-      whenJust PropResponseTopic encodeString (Connect.propResponseTopic w),
+      whenJust PropResponseTopic topicNameString (Connect.propResponseTopic w),
       whenJust PropCorrelationData encodeBinary (Connect.propCorrelationData w),
       whenNot def PropWillDelayInterval willDelayInterval (Connect.propWillDelayInterval w),
       each PropUserProperty encodeStringPair users
@@ -206,7 +207,7 @@ publishFields p =
     [ whenNot False PropPayloadFormatIndicator flag (Publish.propPayloadFormatIndicator p),
       whenNot def PropMessageExpiryInterval messageExpiry (Publish.propMessageExpiryInterval p),
       whenJust PropContentType encodeString (Publish.propContentType p),
-      whenJust PropResponseTopic encodeString (Publish.propResponseTopic p),
+      whenJust PropResponseTopic topicNameString (Publish.propResponseTopic p),
       whenJust PropCorrelationData encodeBinary (Publish.propCorrelationData p),
       each PropSubscriptionIdentifier subscriptionIdentifier (Publish.propSubscriptionIdentifiers p),
       whenNot def PropTopicAlias topicAlias (Publish.propTopicAlias p),
@@ -286,6 +287,9 @@ willDelayInterval = word32 . getWillDelayInterval
 
 clientIdString :: ClientId -> Maybe ByteString
 clientIdString = encodeString . getClientId
+
+topicNameString :: TopicName -> Maybe ByteString
+topicNameString = encodeString . getTopicName
 
 data PropertyValue
   = PByte Word8
@@ -422,6 +426,15 @@ topicAliasMaximumValue = fmap TopicAliasMaximum . asWord16
 willDelayIntervalValue :: PropertyValue -> Either DecodeError WillDelayInterval
 willDelayIntervalValue = fmap WillDelayInterval . asWord32
 
+-- | A Response Topic must be a valid topic name, so one with a wildcard is a
+-- Protocol Error (v5 §3.3.2.3.5).
+responseTopicValue :: PropertyValue -> Either DecodeError TopicName
+responseTopicValue v = do
+  txt <- asText v
+  case mkTopicName txt :: Either TopicNameError TopicName of
+    Left _ -> Left (invalid protocolError PropResponseTopic)
+    Right topic -> pure topic
+
 assignedClientIdValue :: PropertyValue -> Either DecodeError ClientId
 assignedClientIdValue v = do
   txt <- asText v
@@ -472,7 +485,7 @@ willFromEntries es = do
   payloadFormat <- once PropPayloadFormatIndicator (flagValue malformed PropPayloadFormatIndicator) es
   expiry <- once PropMessageExpiryInterval messageExpiryValue es
   contentType <- once PropContentType asText es
-  responseTopic <- once PropResponseTopic asText es
+  responseTopic <- once PropResponseTopic responseTopicValue es
   correlation <- once PropCorrelationData asBinary es
   willDelay <- once PropWillDelayInterval willDelayIntervalValue es
   users <- repeated PropUserProperty asStringPair es
@@ -532,7 +545,7 @@ publishFromEntries es = do
   payloadFormat <- once PropPayloadFormatIndicator (flagValue malformed PropPayloadFormatIndicator) es
   expiry <- once PropMessageExpiryInterval messageExpiryValue es
   contentType <- once PropContentType asText es
-  responseTopic <- once PropResponseTopic asText es
+  responseTopic <- once PropResponseTopic responseTopicValue es
   correlation <- once PropCorrelationData asBinary es
   subIds <- repeated PropSubscriptionIdentifier subscriptionIdentifierValue es
   alias <- once PropTopicAlias topicAliasValue es

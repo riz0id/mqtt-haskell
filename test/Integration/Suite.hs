@@ -35,7 +35,6 @@ import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (maybeToList)
 import Data.Text (Text)
-import qualified Data.Text as Text
 import Data.Word (Word8)
 import GHC.Conc (TVar, atomically, newTVarIO, readTVar, readTVarIO, writeTVar)
 import System.IO (hPutStrLn, stderr)
@@ -868,7 +867,7 @@ propertiesRoundTrip version =
     received <- messageProperties <$> receiveNext client
     expectEq "Payload Format Indicator" True (P.propPayloadFormatIndicator received)
     expectEq "Content Type" (Just "application/json") (P.propContentType received)
-    expectEq "Response Topic" (Just (scoped version "props/reply")) (P.propResponseTopic received)
+    expectEq "Response Topic" (Just (TopicName (scoped version "props/reply"))) (P.propResponseTopic received)
     expectEq "Correlation Data" (Just "\0\1\2corr") (P.propCorrelationData received)
     expectEq "User Properties" users (P.propUserProperties received)
   where
@@ -878,7 +877,7 @@ propertiesRoundTrip version =
       P.defaultPublishProperties
         { P.propPayloadFormatIndicator = True
         , P.propContentType = Just "application/json"
-        , P.propResponseTopic = Just (scoped version "props/reply")
+        , P.propResponseTopic = Just (TopicName (scoped version "props/reply"))
         , P.propCorrelationData = Just "\0\1\2corr"
         , P.propUserProperties = users
         }

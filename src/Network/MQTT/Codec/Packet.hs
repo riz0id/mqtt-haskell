@@ -397,9 +397,9 @@ putProperties MQTT50 name fields =
 
 checkMessageProperties ::
   MonadError EncodeError m =>
-  Text -> Text -> ByteString -> Maybe Text -> Bool -> m ()
+  Text -> Text -> ByteString -> Maybe TopicName -> Bool -> m ()
 checkMessageProperties propsName payloadName payload responseTopic payloadFormat = do
-  when (any (Text.any (`elem` ("+#" :: String))) responseTopic) $
+  when (any (Text.any (`elem` ("+#" :: String)) . getTopicName) responseTopic) $
     throwError (WildcardInResponseTopic propsName)
   when (payloadFormat && not (ByteString.isValidUtf8 payload)) (throwError (PayloadNotUtf8 payloadName))
 
