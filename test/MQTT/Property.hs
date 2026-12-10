@@ -38,7 +38,7 @@ import Test.Gen.Property
     genSubscriptionIdentifier,
     genTopicAlias,
   )
-import Test.Laws (laws, lawsWithoutEnum)
+import Test.Laws (laws)
 import Test.Tree (prop)
 
 --------------------------------------------------------------------------------
@@ -50,7 +50,7 @@ tests =
     [ laws "PacketSize" genPacketSize,
       laws "SessionExpiryInterval" genSessionExpiry,
       laws "KeepAlive" genKeepAlive,
-      lawsWithoutEnum "MessageExpiryInterval" genMessageExpiry,
+      laws "MessageExpiryInterval" genMessageExpiry,
       laws "TopicAlias" genTopicAlias,
       laws "ReceiveMaximum" genReceiveMaximum,
       laws "SubscriptionIdentifier" genSubscriptionIdentifier,
@@ -73,7 +73,7 @@ prop_messageExpiryRange = withTests 1000 $ property do
   n <- forAll (genAround [0, 4294967295, 4294967296])
   integralToMessageExpiryInterval n
     === if 0 <= n && n <= toInteger (maxBound :: Word32)
-      then Just (MessageExpiryInterval (Just (fromInteger n)))
+      then Just (MessageExpiryInterval (fromInteger n))
       else Nothing
 
 -- | Receive Maximum is 1 to 65,535; 0 is a Protocol Error (v5 §3.1.2.11.3).

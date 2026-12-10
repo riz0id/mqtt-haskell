@@ -825,7 +825,7 @@ prop_retainedExpiry = property do
 
     expiring :: Text -> Word32 -> Message PublishProperties
     expiring topic seconds =
-      messageWith def {Publish.propMessageExpiryInterval = MessageExpiryInterval (Just seconds)} topic (fromString (show seconds)) AtLeastOnce True
+      messageWith def {Publish.propMessageExpiryInterval = MessageExpiryInterval seconds} topic (fromString (show seconds)) AtLeastOnce True
 
     expiryOf :: Message PublishProperties -> Maybe Word32
     expiryOf = getMessageExpiryInterval . Publish.propMessageExpiryInterval . messageProperties

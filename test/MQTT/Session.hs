@@ -112,7 +112,9 @@ prop_snapshotAging = withTests 1000 $ property do
   interval <- forAll (Gen.maybe (Gen.word32 (Range.linear 1 30)))
   saved <- forAll (Gen.word64 (Range.linear 0 4000000000))
   waited <- forAll (Gen.word64 (Range.linear 0 40))
-  let m = (outbound qos) {messageProperties = def {Publish.propMessageExpiryInterval = MessageExpiryInterval interval}}
+  let requested :: MessageExpiryInterval
+      requested = maybe NoMessageExpiryInterval MessageExpiryInterval interval
+      m = (outbound qos) {messageProperties = def {Publish.propMessageExpiryInterval = requested}}
       traces =
         run
           MQTT50
@@ -125,21 +127,21 @@ prop_snapshotAging = withTests 1000 $ property do
           )
       wait = if qos == ExactlyOnce then AwaitingRec else AwaitingAck
       gone = expiry /= SessionNeverExpires && waited >= fromIntegral (getSessionExpiryInterval expiry)
-      left :: Maybe (Maybe Word32)
+      left :: Maybe MessageExpiryInterval
       left = case interval of
-        Nothing -> Just Nothing
+        Nothing -> Just NoMessageExpiryInterval
         Just i
-          | fromIntegral waited < i -> Just (Just (i - fromIntegral waited))
-          | qos == ExactlyOnce -> Just (Just 1)
+          | fromIntegral waited < i -> Just (MessageExpiryInterval (i - fromIntegral waited))
+          | qos == ExactlyOnce -> Just (MessageExpiryInterval 1)
           | otherwise -> Nothing
       expected =
         Snapshot
           (ClientId "c")
           expiry
-          [SavedPublish wait (PacketId 1) m {messageProperties = def {Publish.propMessageExpiryInterval = MessageExpiryInterval e}} | Just e <- [left]]
+          [SavedPublish wait (PacketId 1) m {messageProperties = def {Publish.propMessageExpiryInterval = e}} | Just e <- [left]]
           []
   cover 10 "session gone" gone
-  cover 10 "message aged" (not gone && isJust interval && isJust left && left /= Just interval)
+  cover 10 "message aged" (not gone && isJust interval && isJust left && left /= Just requested)
   cover 5 "message dropped" (not gone && isNothing left)
   cover 3 "QoS 2 message kept" (not gone && qos == ExactlyOnce && any (<= fromIntegral waited) interval)
   annotate (renderTraces traces)
@@ -301,7 +303,7 @@ prop_restoredAgesInProcess = property do
 
 -- | 'outbound' with this Message Expiry Interval.
 expiring :: QoS -> Word32 -> Message PublishProperties
-expiring qos n = (outbound qos) {messageProperties = def {Publish.propMessageExpiryInterval = MessageExpiryInterval (Just n)}}
+expiring qos n = (outbound qos) {messageProperties = def {Publish.propMessageExpiryInterval = MessageExpiryInterval n}}
 
 expiryOf :: Message PublishProperties -> Maybe Word32
 expiryOf = getMessageExpiryInterval . Publish.propMessageExpiryInterval . messageProperties

@@ -604,7 +604,7 @@ receiveMaximum n = def {ConnAck.propReceiveMaximum = ReceiveMaximum n}
 
 -- | 'outbound' with this Message Expiry Interval.
 expiring :: QoS -> Word32 -> Message PublishProperties
-expiring qos n = (outbound qos) {messageProperties = def {Publish.propMessageExpiryInterval = MessageExpiryInterval (Just n)}}
+expiring qos n = (outbound qos) {messageProperties = def {Publish.propMessageExpiryInterval = MessageExpiryInterval n}}
 
 -- | The outbound packet identifiers in use.
 inUse :: Engine -> [PacketId]

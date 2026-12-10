@@ -18,6 +18,7 @@ module Network.MQTT.Engine.Outbound
   )
 where
 
+import Control.Applicative (Alternative (..))
 import Control.Monad (forM_, when)
 import Control.Monad.Trans.RWS.Strict (get)
 import Data.Foldable (find, toList)
@@ -330,10 +331,10 @@ subscribeRefusal engine subscriptions properties
     filters = fmap subscriptionFilter subscriptions
 
 -- | Where the first publish not yet sent again is.
-pendingResend :: Engine -> Maybe Int
+pendingResend :: Alternative m => Engine -> m Int
 pendingResend engine
-  | totalsUnsent (engineFlightTotals engine) == 0 = Nothing
-  | otherwise = Seq.findIndexL unsent (engineInFlight engine)
+  | totalsUnsent (engineFlightTotals engine) == 0 = empty
+  | otherwise = maybe empty pure (Seq.findIndexL unsent (engineInFlight engine))
 
 -- | On a resumed session, resend the releases of the publishes awaiting
 -- PUBCOMP, in flight order. 'drainWaiting' resends the publishes.

@@ -113,7 +113,7 @@ connectTests =
     willProps =
       (def :: Connect.WillProperties)
         { Connect.propPayloadFormatIndicator = True,
-          Connect.propMessageExpiryInterval = MessageExpiryInterval (Just 30),
+          Connect.propMessageExpiryInterval = MessageExpiryInterval 30,
           Connect.propWillDelayInterval = 5
         }
 

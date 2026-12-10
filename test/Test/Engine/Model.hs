@@ -906,7 +906,7 @@ countdown t model packet =
               Just m {messageProperties = (messageProperties m) {P.propMessageExpiryInterval = left}}
           | otherwise -> Nothing
           where
-            left = MessageExpiryInterval (Just (interval - fromIntegral (waited requestedAt)))
+            left = MessageExpiryInterval (interval - fromIntegral (waited requestedAt))
 
 -- | The request a PUBLISH sent in this step answers: a QoS 0 one is sent in
 -- the step of its own request; a QoS 1 or 2 one belongs to the in-flight

@@ -46,7 +46,7 @@ import Network.MQTT.Property
     ReceiveMaximum,
     SessionExpiryInterval,
     SubscriptionIdentifier,
-    TopicAlias,
+    TopicAlias (..),
   )
 import Network.MQTT.ReasonCode (ReasonCode)
 import Network.MQTT.Subscription (RetainHandling)
@@ -67,7 +67,7 @@ genKeepAlive = boundedWord
 -- | Absent, or any number of seconds.
 genMessageExpiry :: Gen MessageExpiryInterval
 genMessageExpiry =
-  MessageExpiryInterval
+  maybe NoMessageExpiryInterval MessageExpiryInterval
     <$> Gen.maybe (Gen.word32 (Range.exponential 0 maxBound))
 
 genTopicAlias :: Gen TopicAlias
@@ -149,7 +149,7 @@ genPublishProperties =
     <*> Gen.maybe genResponseTopic
     <*> Gen.maybe genSmallBytes
     <*> pure []
-    <*> genTopicAlias
+    <*> Gen.choice [pure NoTopicAlias, genTopicAlias]
     <*> genUserProperties
 
 genSubscribeProperties :: Gen SubscribeProperties

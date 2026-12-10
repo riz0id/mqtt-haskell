@@ -771,7 +771,7 @@ genPublish = do
   m <- genMessage
   expiry <- Gen.frequency [(2, pure Nothing), (1, Just <$> Gen.word32 (Range.constant 0 5))]
   callerAlias <- Gen.frequency [(15, pure NoTopicAlias), (1, pure (TopicAlias 1))]
-  pure m {messageProperties = def {P.propMessageExpiryInterval = MessageExpiryInterval expiry, P.propTopicAlias = callerAlias}}
+  pure m {messageProperties = def {P.propMessageExpiryInterval = maybe NoMessageExpiryInterval MessageExpiryInterval expiry, P.propTopicAlias = callerAlias}}
 
 -- | One to three filters. On 5.0 the options are random (v5 §3.8.3.1), a
 -- filter is sometimes shared, and the properties sometimes carry a

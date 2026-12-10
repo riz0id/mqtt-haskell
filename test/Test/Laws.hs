@@ -5,7 +5,6 @@
 module Test.Laws
   ( -- * Groups
     laws,
-    lawsWithoutEnum,
     -- * Laws
     eqLaws,
     ordLaws,
@@ -25,10 +24,6 @@ import Test.Tree (law)
 -- | The Eq, Ord, Bounded and Enum laws for one type.
 laws :: (Bounded a, Enum a, Ord a, Show a) => TestName -> Gen a -> TestTree
 laws name gen = testGroup name (eqLaws gen <> ordLaws gen <> boundedLaws gen <> enumLaws gen)
-
--- | The Eq, Ord and Bounded laws, for a type with no Enum instance.
-lawsWithoutEnum :: (Bounded a, Ord a, Show a) => TestName -> Gen a -> TestTree
-lawsWithoutEnum name gen = testGroup name (eqLaws gen <> ordLaws gen <> boundedLaws gen)
 
 -- | A second value equal to the first about half the time, so the premises
 -- of the laws hold often enough to be tested. It shrinks to the equal value.
