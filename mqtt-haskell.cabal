@@ -107,41 +107,57 @@ test-suite mqtt-haskell-test
   hs-source-dirs:   test
   main-is:          Main.hs
   other-modules:
-    Client.Phase
-    Codec.Gen
-    Codec.Golden
-    Codec.Malformed
-    Codec.Reject
-    Codec.RoundTrip
-    Codec.VarInt
-    Engine.Cases
-    Engine.Invariants
-    Engine.Scenario
-    Engine.Timed
-    Integration.Broker
-    Integration.Runtime
-    Integration.Suite
-    Property.Bounds
-    Test.Gen
-    Test.Laws.Bounded
-    Test.Laws.Eq
-    Test.Laws.Ord
-    Topic.Match
-    Topic.Parse
-    Topic.Reference
+    MQTT.Client
+    MQTT.Client.Internal
+    MQTT.Client.Session
+    MQTT.Client.Threads
+    MQTT.Codec
+    MQTT.Codec.Packet
+    MQTT.Codec.Primitive
+    MQTT.Codec.Property
+    MQTT.Core
+    MQTT.Engine
+    MQTT.Engine.Auth
+    MQTT.Engine.Close
+    MQTT.Engine.Connect
+    MQTT.Engine.Inbound
+    MQTT.Engine.Keepalive
+    MQTT.Engine.Outbound
+    MQTT.Engine.Session
+    MQTT.Mosquitto
+    MQTT.Property
+    MQTT.ReasonCode
+    MQTT.Session
+    MQTT.Subscription
+    MQTT.Topic
+    Test.Client
+    Test.Engine
+    Test.Engine.Model
+    Test.Gen.Core
+    Test.Gen.Engine
+    Test.Gen.Packet
+    Test.Gen.Property
+    Test.Gen.Topic
+    Test.Laws
+    Test.Mosquitto
+    Test.Tree
+    Test.Vectors
+    Test.Vectors.Golden
+    Test.Vectors.Malformed
+    Test.Vectors.Rejected
 
   build-depends:
-    attoparsec >=0.14.4 && <0.15,
     bytestring >=0.11.2 && <0.13,
+    containers >=0.7 && <0.8,
     data-default >=0.8 && <0.9,
     directory >=1.3 && <1.4,
+    hedgehog >=1.7 && <1.8,
     mqtt-haskell >=0.1 && <0.2,
     nanotime >=0.3.3 && <0.4,
     process >=1.6 && <1.7,
-    QuickCheck >=2.19 && <2.20,
     stm >=2.5 && <2.6,
-    tasty >=1.5 && <1.6,
-    tasty-quickcheck >=0.11 && <0.12,
+    tasty >=1.5.4 && <1.6,
+    tasty-hedgehog >=1.4.0.2 && <1.5,
     text >=2.0 && <2.2
 
 benchmark mqtt-haskell-bench
