@@ -142,7 +142,7 @@ genConnAckProperties =
     <*> Gen.bool
     <*> Gen.bool
 
--- | No Subscription Identifier: the encoder refuses one in a PUBLISH it sends
+-- | No Subscription Identifier: the engine refuses one in a PUBLISH it sends
 -- (v5 [MQTT-3.3.4-6]).
 genPublishProperties :: Gen PublishProperties
 genPublishProperties =

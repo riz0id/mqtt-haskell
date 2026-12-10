@@ -44,13 +44,12 @@ where
 import Control.Applicative (Alternative (..))
 
 import Data.Bits (Bits, finiteBitSize, toIntegralSized)
-import Data.ByteString qualified as ByteString
 import Data.Coerce (coerce)
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Foreign (lengthWord8)
 import Data.Word (Word16, Word32)
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
@@ -421,7 +420,7 @@ mkReceiveMaximum n = pure ReceiveMaximum { getReceiveMaximum = n }
 
 newtype ReasonString = ReasonString
   { getReasonString :: Maybe Text }
-  deriving newtype (Eq, Ord, Show)
+  deriving newtype (Eq, Ord)
   deriving stock (Data, Generic, Lift)
 
 -- | No Reason String. The property is absent on the wire.
@@ -431,6 +430,11 @@ pattern NoReasonString :: ReasonString
 pattern NoReasonString = ReasonString { getReasonString = Nothing }
 
 {-# COMPLETE NoReasonString, ReasonString #-}
+
+-- | @since 1.0.0
+instance Show ReasonString where
+  showsPrec _ NoReasonString = showString "NoReasonString"
+  showsPrec p (ReasonString n) = showsConstructor "ReasonString" p n
 
 -- | Implemented via 'NoReasonString'.
 --
@@ -446,7 +450,7 @@ instance Default ReasonString where
 -- @since 1.0.0
 textToReasonString :: Alternative m => Text -> m ReasonString
 textToReasonString txt
-  | ByteString.length (encodeUtf8 txt) > 65_535 = empty
+  | lengthWord8 txt > 65_535 = empty
   | otherwise = pure ReasonString { getReasonString = Just txt }
 
 -- SubscriptionIdentifier ------------------------------------------------------

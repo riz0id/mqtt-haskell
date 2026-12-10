@@ -387,6 +387,7 @@ receivePubAck ack = do
   case findInFlight (ackPacketId ack) engine of
     Just (index, InFlight {flightRequestId = requestId, flightStage = Published AwaitingAck _ _}) ->
       finishInFlight index requestId (publishOutcome (ackReason ack))
+    Just _ -> protocolError "PUBACK for a packet not awaiting one"
     _ -> pure ()
 
 -- | A PUBACK with a reason code of 0x80 or more says the server did not
@@ -406,6 +407,10 @@ receivePubRec ack = do
       | otherwise -> do
           update (stamp . addFlight (released flight) . removeFlight index)
           send (PubRelPacket (successAck (flightPacketId flight)))
+    -- A PUBREC repeated after our PUBREL, for a duplicate the server took, is
+    -- not an error.
+    Just (_, InFlight {flightStage = AwaitingPubcomp}) -> pure ()
+    Just _ -> protocolError "PUBREC for a packet not awaiting one"
     _ -> pure ()
   where
     -- A publish dropped on resume that the server acknowledges after all is

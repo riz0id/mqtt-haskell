@@ -212,7 +212,7 @@ publishFields alias p =
       whenJust PropResponseTopic topicNameString (Publish.propResponseTopic p),
       whenJust PropCorrelationData encodeBinary (Publish.propCorrelationData p),
       each PropSubscriptionIdentifier subscriptionIdentifier (Publish.propSubscriptionIdentifiers p),
-      whenJust PropTopicAlias topicAlias alias,
+      whenNot NoTopicAlias PropTopicAlias topicAlias (fromMaybe NoTopicAlias alias),
       each PropUserProperty encodeStringPair (Publish.propUserProperties p)
     ]
 

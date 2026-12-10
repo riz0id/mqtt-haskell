@@ -63,8 +63,6 @@ data LocalError
     -- ^ re-authentication needs an authenticated connection
   | AuthInProgress
     -- ^ an authentication exchange is already running
-    -- ^ the message carries a Topic Alias property; the engine assigns
-    -- outbound topic aliases itself (v5 §3.3.2.3.4), so nothing was sent
   | SubscriptionIdentifierNotAllowed
     -- ^ the message carries a Subscription Identifier, which only a server
     -- puts in a PUBLISH (v5 [MQTT-3.3.4-6]), so nothing was sent
