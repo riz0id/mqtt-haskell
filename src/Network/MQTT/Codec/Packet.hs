@@ -50,6 +50,7 @@ import Network.MQTT.Codec.Primitive
     parseWord8,
     parsedWith
   )
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Codec.Property
   ( Entry,
     Field,
@@ -482,9 +483,9 @@ decodeBody v b0 = case b0 `shiftR` 4 of
 decodeConnect :: ProtocolVersion -> Parser Connect
 decodeConnect v = do
   name <- readString "Protocol Name"
-  unless (name == "MQTT") (failWith (protocolError "Protocol Name is not MQTT"))
+  unless (name == "MQTT") (failWith (protocolError ProtocolNameNotMqtt))
   level <- readByte
-  unless (level == protocolLevel v) (failWith (protocolError "unexpected Protocol Level"))
+  unless (level == protocolLevel v) (failWith (protocolError UnexpectedProtocolLevel))
   flags <- readByte
   when (testBit flags 0) (failWith (malformed "CONNECT reserved flag is set"))
   let userFlag = testBit flags 7
@@ -578,7 +579,7 @@ decodePublish v b0 = do
     publishTopic t alias
       | v == MQTT50 && Text.null t = case alias of
           Just a -> pure (AliasOnly a)
-          Nothing -> failWith (protocolError "empty Topic Name without a Topic Alias")
+          Nothing -> failWith (protocolError EmptyTopicNameWithoutAlias)
       | otherwise = do
           name <- toTopicName "Topic Name" t
           pure (maybe (Named name) (NamedWithAlias name) alias)
@@ -597,10 +598,10 @@ decodeSubscribe v = do
   pid <- readPacketId
   props <- readProperties v ForSubscribe
   subProps <- liftEither (subscribeFromEntries props)
-  subs <- readNonEmpty "SUBSCRIBE" $ do
+  subs <- readNonEmpty SubscribeNoPayload $ do
     filt <- readSubscriptionFilter v
     opts <- readByte >>= subscribeOptions
-    when (isShared filt && subOptNoLocal opts) (failWith (protocolError "No Local on a Shared Subscription"))
+    when (isShared filt && subOptNoLocal opts) (failWith (protocolError SharedSubscriptionWithNoLocal))
     pure (Subscription filt opts)
   pure
     Subscribe
@@ -616,12 +617,12 @@ decodeSubscribe v = do
         pure (SubscribeOptions qos False False SendRetainedOnSubscribe)
       MQTT50 -> do
         when (o .&. 0xC0 /= 0) (failWith (malformed "reserved subscription option bits set"))
-        qos <- optionQoS (protocolError "subscription Maximum QoS 3") o
+        qos <- optionQoS (protocolError SubscriptionMaximumQoS3) o
         rh <- case (o `shiftR` 4) .&. 0x03 of
           0 -> pure SendRetainedOnSubscribe
           1 -> pure SendRetainedIfNew
           2 -> pure DoNotSendRetained
-          _ -> failWith (protocolError "Retain Handling 3")
+          _ -> failWith (protocolError RetainHandling3)
         pure (SubscribeOptions qos (testBit o 2) (testBit o 3) rh)
     optionQoS err o = maybe (failWith err) pure (word8ToQoS (o .&. 0x03))
 
@@ -630,7 +631,7 @@ decodeSubAck v = do
   pid <- readPacketId
   props <- readProperties v ForAck
   ackProps <- liftEither (ackFromEntries props)
-  reasons <- readNonEmpty "SUBACK" (ReasonCode <$> readByte)
+  reasons <- readNonEmpty SubAckNoPayload (ReasonCode <$> readByte)
   pure
     SomeAck
       { ackPacketId = pid,
@@ -643,7 +644,7 @@ decodeUnsubscribe v = do
   pid <- readPacketId
   props <- readProperties v ForUnsubscribe
   unsubProps <- liftEither (unsubscribeFromEntries props)
-  filters <- readNonEmpty "UNSUBSCRIBE" (readSubscriptionFilter v)
+  filters <- readNonEmpty UnsubscribeNoPayload (readSubscriptionFilter v)
   pure
     Unsubscribe
       { unsubscribePacketId = pid,
@@ -658,7 +659,7 @@ decodeUnsubAck v = do
   ackProps <- liftEither (ackFromEntries props)
   reasons <- case v of
     MQTT311 -> (ReasonCode 0 :| []) <$ expectEmpty "UNSUBACK"
-    MQTT50 -> readNonEmpty "UNSUBACK" (ReasonCode <$> readByte)
+    MQTT50 -> readNonEmpty UnsubAckNoPayload (ReasonCode <$> readByte)
   pure
     SomeAck
       { ackPacketId = pid,
@@ -712,7 +713,7 @@ readBinary field = labelled field parseBinary
 readPacketId :: Parser PacketId
 readPacketId = do
   n <- readWord16
-  maybe (failWith (protocolError "packet identifier 0")) pure (word16ToPacketId n)
+  maybe (failWith (protocolError PacketIdentifierZero)) pure (word16ToPacketId n)
 
 readProperties :: ProtocolVersion -> PropertyContext -> Parser [Entry]
 readProperties MQTT311 _ = pure []
@@ -736,10 +737,10 @@ toTopicName :: Text -> Text -> Parser TopicName
 toTopicName field t =
   liftEither (first (const (malformed ("invalid " <> field))) (mkTopicName t))
 
-readNonEmpty :: Text -> Parser a -> Parser (NonEmpty a)
-readNonEmpty name p = do
+readNonEmpty :: ProtocolError -> Parser a -> Parser (NonEmpty a)
+readNonEmpty noPayload p = do
   done <- atEnd
-  when done (failWith (protocolError (name <> " has no payload")))
+  when done (failWith (protocolError noPayload))
   x <- p
   xs <- go
   pure (x :| xs)

@@ -37,6 +37,7 @@ import Control.Monad.Trans.RWS.Strict (get, gets, runRWS)
 import Data.Maybe (isJust)
 import Nanotime (MonoTime)
 
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Auth (receiveAuth, startReauth, stepAuthAnswer, stepAuthFailed)
 import Network.MQTT.Engine.Close
   ( closeWith,
@@ -113,7 +114,7 @@ receivePacket packet = do
   engine <- get
   when (live engine) (update heard)
   if live engine && negotiatedProblemInfoOff (engineNegotiated engine) && carriesReasonText packet
-    then protocolError "Reason String or User Property with Request Problem Information 0"
+    then protocolError ReasonStringWithRequestProblemInfoZero
     else dispatchReceived packet
 
 carriesReasonText :: Packet -> Bool
@@ -142,7 +143,7 @@ dispatchReceived packet = do
       case packet of
         ConnAckPacket connAck -> receiveConnAck connAck >> drainWaiting
         AuthPacket auth -> receiveAuth auth
-        _ -> protocolError "packet received before CONNACK"
+        _ -> protocolError PacketBeforeConnAck
     Connected ->
       case packet of
         PingRespPacket -> update (adjustTimers (\timers -> timers {timersPingSent = Nothing}))
@@ -155,8 +156,8 @@ dispatchReceived packet = do
         SubAckPacket subAck -> receiveSubAck subAck
         UnsubAckPacket unsubAck -> receiveUnsubAck unsubAck
         AuthPacket auth -> receiveAuth auth
-        ConnAckPacket _ -> protocolError "second CONNACK"
-        ConnectPacket _ -> protocolError "CONNECT from the server"
-        SubscribePacket _ -> protocolError "SUBSCRIBE from the server"
-        UnsubscribePacket _ -> protocolError "UNSUBSCRIBE from the server"
-        PingReqPacket -> protocolError "PINGREQ from the server"
+        ConnAckPacket _ -> protocolError SecondConnAck
+        ConnectPacket _ -> protocolError ConnectFromServer
+        SubscribePacket _ -> protocolError SubscribeFromServer
+        UnsubscribePacket _ -> protocolError UnsubscribeFromServer
+        PingReqPacket -> protocolError PingReqFromServer

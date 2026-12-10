@@ -21,6 +21,7 @@ import Data.Text (Text)
 
 
 import Network.MQTT.Core (PacketId, ProtocolVersion (..), QoS (..))
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Close (closeProtocolError, protocolError)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Output (Output (..))
@@ -91,8 +92,8 @@ acceptPublish publishId message = do
 
   case (messageQoS message, publishId) of
     (AtMostOnce, Nothing) -> tell [Deliver Nothing message]
-    (AtMostOnce, Just _) -> protocolError "QoS 0 PUBLISH with a packet identifier"
-    (_, Nothing) -> protocolError "QoS 1 or 2 PUBLISH without a packet identifier"
+    (AtMostOnce, Just _) -> protocolError Qos0PublishWithPacketId
+    (_, Nothing) -> protocolError Qos12PublishWithoutPacketId
     (qos, Just packetId)
       | Set.member packetId unacked -> accept qos packetId
       | Set.size unacked >= fromIntegral (getReceiveMaximum (negotiatedReceiveQuota (engineNegotiated engine))) ->

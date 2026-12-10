@@ -18,9 +18,11 @@ import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (get, put, tell)
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
+import Data.Text qualified as Text
 
 import Network.MQTT.Codec (DecodeError (..), ErrorClass (..))
 import Network.MQTT.Core (ProtocolVersion (..))
+import Network.MQTT.Diagnostics (ProtocolError, protocolErrorString)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
@@ -60,8 +62,8 @@ closeConnAckError detail = do
     ReasonProtocolError
     (ClosedProtocolError ReasonProtocolError detail)
 
-protocolError :: Text -> Transition ()
-protocolError = closeProtocolError ReasonProtocolError
+protocolError :: ProtocolError -> Transition ()
+protocolError err = closeProtocolError ReasonProtocolError (Text.pack (protocolErrorString err))
 
 -- | Fail the requests that cannot finish on a closed connection: the
 -- subscribes and unsubscribes sent, every request not yet sent, and a

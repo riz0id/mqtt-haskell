@@ -29,8 +29,6 @@ import Data.Maybe (fromMaybe, isNothing)
 import Data.Sequence qualified as Seq
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Data.Text (Text)
-import Data.Text qualified as Text
 import Nanotime (MonoTime)
 
 import Network.MQTT.Core
@@ -39,6 +37,7 @@ import Network.MQTT.Core
     QoS (..),
     integralToPacketId
   )
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Close (protocolError)
 import Network.MQTT.Engine.Expiry (ageMessage, ageSent, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
@@ -387,7 +386,7 @@ receivePubAck ack = do
   case findInFlight (ackPacketId ack) engine of
     Just (index, InFlight {flightRequestId = requestId, flightStage = Published AwaitingAck _ _}) ->
       finishInFlight index requestId (publishOutcome (ackReason ack))
-    Just _ -> protocolError "PUBACK for a packet not awaiting one"
+    Just _ -> protocolError PubAckNotAwaiting
     _ -> pure ()
 
 -- | A PUBACK with a reason code of 0x80 or more says the server did not
@@ -410,7 +409,7 @@ receivePubRec ack = do
     -- A PUBREC repeated after our PUBREL, for a duplicate the server took, is
     -- not an error.
     Just (_, InFlight {flightStage = AwaitingPubcomp}) -> pure ()
-    Just _ -> protocolError "PUBREC for a packet not awaiting one"
+    Just _ -> protocolError PubRecNotAwaiting
     _ -> pure ()
   where
     -- A publish dropped on resume that the server acknowledges after all is
@@ -450,7 +449,7 @@ receiveSubAck subAck = do
   case findInFlight (ackPacketId subAck) engine of
     Just (index, InFlight {flightRequestId = requestId, flightStage = AwaitingSuback count})
       | length reasons /= count ->
-          protocolError (reasonCountDetail "SUBACK" count (toList reasons))
+          protocolError SubAckReasonCountMismatch
       | otherwise ->
           finishInFlight index requestId (SubscribeResult (toList reasons))
     _ -> pure ()
@@ -467,7 +466,7 @@ receiveUnsubAck unsubAck = do
         MQTT311 -> finishInFlight index requestId (UnsubscribeResult [])
         MQTT50
           | length reasons /= count ->
-              protocolError (reasonCountDetail "UNSUBACK" count (toList reasons))
+              protocolError UnsubAckReasonCountMismatch
           | otherwise ->
               finishInFlight index requestId (UnsubscribeResult (toList reasons))
     _ -> pure ()
@@ -475,11 +474,3 @@ receiveUnsubAck unsubAck = do
     reasons :: NonEmpty ReasonCode
     reasons = ackReason unsubAck
 
-reasonCountDetail :: Text -> Int -> [ReasonCode] -> Text
-reasonCountDetail packet expected reasons =
-  packet
-    <> " has "
-    <> Text.pack (show (length reasons))
-    <> " reason codes for "
-    <> Text.pack (show expected)
-    <> " Topic Filters"

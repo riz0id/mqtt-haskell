@@ -68,6 +68,7 @@ import Network.MQTT.Codec.Primitive
     parseWord8
   )
 import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId, qosToWord8)
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Topic (TopicName (..), TopicNameError, mkTopicName, renderTopicName)
 import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth qualified as Auth
@@ -434,7 +435,7 @@ responseTopicValue :: PropertyValue -> Either DecodeError TopicName
 responseTopicValue v = do
   txt <- asText v
   case mkTopicName txt :: Either TopicNameError TopicName of
-    Left _ -> Left (invalid protocolError PropResponseTopic)
+    Left _ -> Left (protocolError ResponseTopicInvalid)
     Right topic -> pure topic
 
 assignedClientIdValue :: PropertyValue -> Either DecodeError ClientId
@@ -445,10 +446,10 @@ assignedClientIdValue v = do
     Right cid -> pure cid
 
 receiveMaximumValue :: PropertyValue -> Either DecodeError ReceiveMaximum
-receiveMaximumValue v = ReceiveMaximum <$> (asWord16 v >>= require PropReceiveMaximum (/= 0))
+receiveMaximumValue v = ReceiveMaximum <$> (asWord16 v >>= require ReceiveMaximumInvalid (/= 0))
 
 packetSizeValue :: PropertyValue -> Either DecodeError PacketSize
-packetSizeValue v = PacketSize <$> (asWord32 v >>= require PropMaximumPacketSize (/= 0))
+packetSizeValue v = PacketSize <$> (asWord32 v >>= require MaximumPacketSizeInvalid (/= 0))
 
 topicAliasValue :: PropertyValue -> Either DecodeError TopicAlias
 topicAliasValue v = TopicAlias <$> (asWord16 v >>= requireTopicAlias)
@@ -456,15 +457,15 @@ topicAliasValue v = TopicAlias <$> (asWord16 v >>= requireTopicAlias)
 subscriptionIdentifierValue :: PropertyValue -> Either DecodeError SubscriptionIdentifier
 subscriptionIdentifierValue v = do
   n <- asVarInt v
-  maybe (Left (invalid protocolError PropSubscriptionIdentifier)) pure (integralToSubscriptionIdentifier n)
+  maybe (Left (protocolError SubscriptionIdentifierInvalid)) pure (integralToSubscriptionIdentifier n)
 
 connectFromEntries :: [Entry] -> Either DecodeError Connect.ConnectProperties
 connectFromEntries es = do
   sessionExpiryV <- once PropSessionExpiryInterval sessionExpiryValue es
   authMethod <- once PropAuthenticationMethod asText es
   authData <- once PropAuthenticationData asBinary es
-  problemInfo <- once PropRequestProblemInformation (flagValue protocolError PropRequestProblemInformation) es
-  responseInfo <- once PropRequestResponseInformation (flagValue protocolError PropRequestResponseInformation) es
+  problemInfo <- once PropRequestProblemInformation (flagValue (protocolError RequestProblemInformationInvalid)) es
+  responseInfo <- once PropRequestResponseInformation (flagValue (protocolError RequestResponseInformationInvalid)) es
   receiveMax <- once PropReceiveMaximum receiveMaximumValue es
   aliasMax <- once PropTopicAliasMaximum topicAliasMaximumValue es
   users <- repeated PropUserProperty asStringPair es
@@ -484,7 +485,7 @@ connectFromEntries es = do
 
 willFromEntries :: [Entry] -> Either DecodeError Connect.WillProperties
 willFromEntries es = do
-  payloadFormat <- once PropPayloadFormatIndicator (flagValue malformed PropPayloadFormatIndicator) es
+  payloadFormat <- once PropPayloadFormatIndicator (flagValue (invalid malformed PropPayloadFormatIndicator)) es
   expiry <- once PropMessageExpiryInterval messageExpiryValue es
   contentType <- once PropContentType asText es
   responseTopic <- once PropResponseTopic responseTopicValue es
@@ -515,12 +516,12 @@ connAckFromEntries es = do
   receiveMax <- once PropReceiveMaximum receiveMaximumValue es
   aliasMax <- once PropTopicAliasMaximum topicAliasMaximumValue es
   maxQoS <- once PropMaximumQoS maximumQoSValue es
-  retain <- once PropRetainAvailable (flagValue protocolError PropRetainAvailable) es
+  retain <- once PropRetainAvailable (flagValue (protocolError RetainAvailableInvalid)) es
   users <- repeated PropUserProperty asStringPair es
   maxPacket <- once PropMaximumPacketSize packetSizeValue es
-  wildcard <- once PropWildcardSubscriptionAvailable (flagValue protocolError PropWildcardSubscriptionAvailable) es
-  subIdAvailable <- once PropSubscriptionIdentifierAvailable (flagValue protocolError PropSubscriptionIdentifierAvailable) es
-  shared <- once PropSharedSubscriptionAvailable (flagValue protocolError PropSharedSubscriptionAvailable) es
+  wildcard <- once PropWildcardSubscriptionAvailable (flagValue (protocolError WildcardSubscriptionAvailableInvalid)) es
+  subIdAvailable <- once PropSubscriptionIdentifierAvailable (flagValue (protocolError SubscriptionIdentifierAvailableInvalid)) es
+  shared <- once PropSharedSubscriptionAvailable (flagValue (protocolError SharedSubscriptionAvailableInvalid)) es
   pure
     ConnAck.ConnAckProperties
       { ConnAck.propSessionExpiryInterval = sessionExpiryV,
@@ -544,7 +545,7 @@ connAckFromEntries es = do
 
 publishFromEntries :: [Entry] -> Either DecodeError Publish.PublishProperties
 publishFromEntries es = do
-  payloadFormat <- once PropPayloadFormatIndicator (flagValue malformed PropPayloadFormatIndicator) es
+  payloadFormat <- once PropPayloadFormatIndicator (flagValue (invalid malformed PropPayloadFormatIndicator)) es
   expiry <- once PropMessageExpiryInterval messageExpiryValue es
   contentType <- once PropContentType asText es
   responseTopic <- once PropResponseTopic responseTopicValue es
@@ -617,11 +618,11 @@ duplicate property = DecodeError ProtocolError (propertyName property <> " inclu
 invalid :: (Text -> DecodeError) -> Property -> DecodeError
 invalid err property = err (propertyName property <> " has an invalid value")
 
-require :: Property -> (a -> Bool) -> a -> Either DecodeError a
-require property ok v =
+require :: ProtocolError -> (a -> Bool) -> a -> Either DecodeError a
+require err ok v =
   if ok v
     then pure v
-    else Left (invalid (DecodeError ProtocolError) property)
+    else Left (protocolError err)
 
 requireTopicAlias :: Word16 -> Either DecodeError Word16
 requireTopicAlias v =
@@ -629,13 +630,13 @@ requireTopicAlias v =
     then pure v
     else Left (invalid (DecodeError TopicAliasInvalid) PropTopicAlias)
 
-flagValue :: (Text -> DecodeError) -> Property -> PropertyValue -> Either DecodeError Bool
-flagValue err property v = do
+flagValue :: DecodeError -> PropertyValue -> Either DecodeError Bool
+flagValue err v = do
   b <- asByte v
   case b of
     0 -> pure False
     1 -> pure True
-    _ -> Left (invalid err property)
+    _ -> Left err
 
 maximumQoSValue :: PropertyValue -> Either DecodeError QoS
 maximumQoSValue v = do
@@ -643,4 +644,4 @@ maximumQoSValue v = do
   case b of
     0 -> pure AtMostOnce
     1 -> pure AtLeastOnce
-    _ -> Left (invalid protocolError PropMaximumQoS)
+    _ -> Left (protocolError MaximumQoSInvalid)

@@ -70,6 +70,7 @@ library
     Network.MQTT.Codec.Primitive
     Network.MQTT.Codec.Property
     Network.MQTT.Core
+    Network.MQTT.Diagnostics
     Network.MQTT.Engine
     Network.MQTT.Engine.Auth
     Network.MQTT.Engine.Close

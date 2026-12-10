@@ -15,6 +15,7 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Close (closeWithDisconnect, protocolError)
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
@@ -63,14 +64,14 @@ receiveAuth auth = do
 
   if
     | Text.null method ->
-        protocolError "AUTH without an Authentication Method in CONNECT"
+        protocolError AuthWithoutMethodInConnect
     | propAuthenticationMethod (authProperties auth) /= method ->
-        protocolError "AUTH with a different Authentication Method than CONNECT"
+        protocolError AuthMethodMismatch
     | otherwise -> case (engineAuthExchange engine, authReason auth) of
         (Exchange _ HandlerTurn, _) ->
-          protocolError "AUTH while the previous one is still being answered"
+          protocolError AuthWhileAnswering
         (NoExchange, _) ->
-          protocolError "AUTH with no authentication exchange running"
+          protocolError AuthWithoutExchange
         (Exchange kind ServerTurn, ReasonContinueAuthentication) -> do
           update (\e -> e {engineAuthExchange = Exchange kind HandlerTurn})
           tell [AuthChallenge auth]
@@ -78,9 +79,9 @@ receiveAuth auth = do
           update (\e -> e {engineAuthExchange = NoExchange})
           complete requestId (Reauthenticated auth)
         (Exchange ConnectAuth ServerTurn, _) ->
-          protocolError "AUTH before CONNACK with a reason other than 0x18"
+          protocolError AuthBeforeConnAckReason
         (Exchange (Reauth _) ServerTurn, _) ->
-          protocolError "AUTH during re-authentication with a reason other than 0x00 or 0x18"
+          protocolError AuthReauthenticationReason
 
 stepAuthAnswer :: Auth -> Transition ()
 stepAuthAnswer answer = do

@@ -12,7 +12,9 @@ where
 
 import Data.ByteString (ByteString)
 import Data.Text (Text)
+import Data.Text qualified as Text
 
+import Network.MQTT.Diagnostics (ProtocolError, protocolErrorString)
 import Network.MQTT.Packet (Packet)
 import Network.MQTT.Subscription
   ( SharedFilterError,
@@ -35,8 +37,8 @@ data DecodeError = DecodeError
 malformed :: Text -> DecodeError
 malformed = DecodeError MalformedPacket
 
-protocolError :: Text -> DecodeError
-protocolError = DecodeError ProtocolError
+protocolError :: ProtocolError -> DecodeError
+protocolError err = DecodeError ProtocolError (Text.pack (protocolErrorString err))
 
 -- | The result of decoding one value from the front of a buffer.
 data Parsed a
