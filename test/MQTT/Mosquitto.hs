@@ -103,7 +103,7 @@ import Network.MQTT.Subscription
     SubscriptionFilter (..),
     TopicFilter (..),
   )
-import Network.MQTT.Property (TopicAliasMaximum (..), WillDelayInterval (..))
+import Network.MQTT.Property (SubscriptionIdentifier (..), TopicAliasMaximum (..), WillDelayInterval (..))
 import Network.MQTT.Topic (TopicName, TopicLevel (..), matches, mkTopicFilter, mkTopicName, renderTopicFilter, renderTopicName)
 import Test.Client
   ( Reason (..),

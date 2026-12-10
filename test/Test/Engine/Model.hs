@@ -85,6 +85,7 @@ import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property
   ( TopicAliasMaximum (..), MessageExpiryInterval (..),
     SessionExpiryInterval (..),
+    SubscriptionIdentifier (NoSubscriptionIdentifier),
     TopicAlias (..),
     packetSizeToWord32,
   )

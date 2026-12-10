@@ -26,8 +26,7 @@ import Data.ByteString qualified as ByteString
 import Data.Default (def)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (nub, sort)
-import Data.List.NonEmpty (NonEmpty (..))
-import Network.MQTT.Topic (TopicName, TopicLevel (..))
+import Network.MQTT.Topic (TopicName)
 import Data.Maybe (isJust)
 import Hedgehog (Gen, Property, annotate, cover, evalEither, evalIO, forAll, forAllWith, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
@@ -45,7 +44,6 @@ import Network.MQTT
     PublishResult,
     ReceiveMaximum (..),
     TopicAlias (..),
-    TopicName (..),
     Transport (..),
     closeReason,
     disconnect,
@@ -58,7 +56,7 @@ import Network.MQTT.Packet.Connect (ConnectProperties)
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
-import Network.MQTT.Property (TopicAlias (..), TopicAliasMaximum (..))
+import Network.MQTT.Property (TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Client
 import Test.Engine (accepting, renderPacket)

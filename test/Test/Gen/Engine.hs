@@ -87,6 +87,7 @@ import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.Property
   ( TopicAliasMaximum (..), KeepAlive (..),
     MessageExpiryInterval (..),
+    SubscriptionIdentifier (..),
     PacketSize (..),
     ReceiveMaximum (..),
     SessionExpiryInterval (..),
