@@ -92,6 +92,7 @@ import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
 import Network.MQTT.Property
   ( KeepAlive (..),
     MessageExpiryInterval (..),
+    getMessageExpiryInterval,
     PacketSize (..),
     ReceiveMaximum (..),
     SessionExpiryInterval (..),
@@ -548,7 +549,7 @@ genPublish requestId = do
   message <- genMessage
   callerAlias <- frequency [(15, pure False), (1, pure True)]
   expiry <- frequency [(2, pure Nothing), (1, Just <$> choose (0, 5))]
-  let properties = (messageProperties message) {P.propMessageExpiryInterval = MessageExpiryInterval expiry}
+  let properties = (messageProperties message) {P.propMessageExpiryInterval = maybe NoMessageExpiryInterval MessageExpiryInterval expiry}
   pure
     ( CmdPublish
         requestId

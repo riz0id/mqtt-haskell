@@ -67,6 +67,7 @@ import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.Property
   ( KeepAlive (..),
     MessageExpiryInterval (..),
+    getMessageExpiryInterval,
     PacketSize (..),
     ReceiveMaximum (..),
     SessionExpiryInterval (..),
@@ -1782,7 +1783,7 @@ restoredAgesInProcess =
                   , messagePayload = Payload "x"
                   , messageQoS = AtLeastOnce
                   , messageRetain = False
-                  , messageProperties = noPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval (Just 60)}
+                  , messageProperties = noPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval 60}
                   }
             )
         (_, source) = runVersion MQTT50 (openSession MQTT50 ++ [expiringPublish])
@@ -1810,7 +1811,7 @@ snapshotAges =
                   , messagePayload = Payload "x"
                   , messageQoS = AtLeastOnce
                   , messageRetain = False
-                  , messageProperties = noPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval (Just 10)}
+                  , messageProperties = noPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval 10}
                   }
             )
         (_, final) = runVersion MQTT50 (openSession MQTT50 ++ [expiringPublish])
@@ -2678,7 +2679,7 @@ expiring r qos interval =
       Command
         ( CmdPublish
             requestId
-            message {messageProperties = noPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval interval}}
+            message {messageProperties = noPublishProperties {P.propMessageExpiryInterval = maybe NoMessageExpiryInterval MessageExpiryInterval interval}}
         )
     other -> other
 

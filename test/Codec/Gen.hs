@@ -235,7 +235,7 @@ genUsers :: Gen [(Text, Text)]
 genUsers = resize 3 (listOf ((,) <$> smallText <*> smallText))
 
 genExpiry :: Gen MessageExpiryInterval
-genExpiry = MessageExpiryInterval <$> maybeG arbitrary
+genExpiry = maybe NoMessageExpiryInterval MessageExpiryInterval <$> maybeG arbitrary
 
 -- | A Response Topic has no wildcards (v5 [MQTT-3.3.2-14]).
 genResponseTopic :: Gen Text

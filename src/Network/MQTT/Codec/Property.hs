@@ -80,6 +80,7 @@ import Network.MQTT.Property
     MessageExpiryInterval (..),
     PacketSize (..),
     ReceiveMaximum (..),
+    getMessageExpiryInterval,
     SessionExpiryInterval (..),
     SubscriptionIdentifier (..),
     TopicAlias (..),
@@ -402,7 +403,7 @@ keepAliveValue :: PropertyValue -> Either DecodeError KeepAlive
 keepAliveValue = fmap KeepAlive . asWord16
 
 messageExpiryValue :: PropertyValue -> Either DecodeError MessageExpiryInterval
-messageExpiryValue = fmap (MessageExpiryInterval . Just) . asWord32
+messageExpiryValue = fmap MessageExpiryInterval . asWord32
 
 receiveMaximumValue :: PropertyValue -> Either DecodeError ReceiveMaximum
 receiveMaximumValue v = ReceiveMaximum <$> (asWord16 v >>= require PropReceiveMaximum (/= 0))

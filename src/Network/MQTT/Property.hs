@@ -5,6 +5,7 @@ module Network.MQTT.Property
     PacketSize (PacketSizeUnspecified, ..),
     -- ** Basic Operations
     packetSizeToWord32,
+    mkPacketSize,
     word32ToPacketSize,
     -- * SessionExpiryInterval
     SessionExpiryInterval (SessionEndsOnClose, SessionNeverExpires, ..),
@@ -13,8 +14,9 @@ module Network.MQTT.Property
     -- * KeepAlive
     KeepAlive (KeepAliveDisabled, ..),
     -- * MessageExpiryInterval
-    MessageExpiryInterval (NoMessageExpiryInterval, ..),
+    MessageExpiryInterval (NoMessageExpiryInterval, MessageExpiryInterval, ..),
     -- ** Basic Operations
+    mkMessageExpiryInterval,
     integralToMessageExpiryInterval,
     -- * TopicAlias
     TopicAlias (NoTopicAlias, ..),
@@ -33,11 +35,27 @@ where
 
 import Control.Applicative (Alternative (..))
 
-import Data.Bits (Bits, toIntegralSized)
+import Data.Bits (Bits, finiteBitSize, toIntegralSized)
 import Data.Coerce (coerce)
 import Data.Default (Default (..))
 import Data.Maybe (fromMaybe)
 import Data.Word (Word16, Word32)
+
+-- Enum helpers ----------------------------------------------------------------
+
+enumFromBounded :: (Enum a, Bounded a) => a -> [a]
+enumFromBounded x = enumFromTo x maxBound
+
+enumFromThenBounded :: (Enum a, Bounded a) => a -> a -> [a]
+enumFromThenBounded x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
+
+-- | The 'Int' just above the 'Word32' range, which the unbounded-by-'Word32'
+-- sentinels of 'PacketSize' and 'MessageExpiryInterval' sort at. Keeps the
+-- 'Enum' range contiguous; needs a 64-bit 'Int'.
+word32Limit :: Int
+word32Limit
+  | finiteBitSize (0 :: Int) > 32 = 2 ^ (32 :: Int)
+  | otherwise = error "word32Limit: Enum for Word32-sized types needs a 64-bit Int"
 
 -- PacketSize ------------------------------------------------------------------
 
@@ -61,17 +79,19 @@ instance Default PacketSize where
 --
 -- @since 1.0.0
 instance Enum PacketSize where
-  fromEnum PacketSizeUnspecified = fromIntegral (maxBound :: Word32) + 1
-  fromEnum (PacketSize n) = fromIntegral n
+  fromEnum PacketSizeUnspecified = word32Limit
+  fromEnum (PacketSize n)
+    | toInteger n <= toInteger (maxBound :: Int) = fromIntegral n
+    | otherwise = error "fromEnum: 'PacketSize' out of 'Int' range"
 
   toEnum n
-    | n == fromEnum PacketSizeUnspecified = PacketSizeUnspecified
-    | 1 <= n && n < fromEnum PacketSizeUnspecified = PacketSize { getPacketSize = fromIntegral n }
+    | n == word32Limit = PacketSizeUnspecified
+    | 1 <= n && toInteger n <= toInteger (maxBound :: Word32) = PacketSize { getPacketSize = fromIntegral n }
     | otherwise = error "toEnum: not a 'PacketSize'"
 
-  enumFrom x = enumFromTo x maxBound
+  enumFrom = enumFromBounded
 
-  enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
+  enumFromThen = enumFromThenBounded
 
 -- | @since 1.0.0
 instance Ord PacketSize where
@@ -92,12 +112,20 @@ pattern PacketSizeUnspecified = PacketSize { getPacketSize = 0 }
 
 -- | Convert 'PacketSize' to a 'Word32' that is the size of the packet in bytes,
 -- or 'Nothing' if the given 'PacketSize' is unspecified.
+--
+-- @since 1.0.0
 packetSizeToWord32 :: Alternative m => PacketSize -> m Word32
 packetSizeToWord32 (PacketSize 0) = empty
 packetSizeToWord32 (PacketSize n) = pure n
 
+mkPacketSize :: Word32 -> PacketSize
+mkPacketSize = coerce
+
+-- | Same as 'mkPacketSize'.
+--
+-- @since 1.0.0
 word32ToPacketSize :: Word32 -> PacketSize
-word32ToPacketSize = coerce
+word32ToPacketSize = mkPacketSize
 
 -- SessionExpiryInterval -------------------------------------------------------
 
@@ -105,6 +133,9 @@ newtype SessionExpiryInterval = SessionExpiryInterval
   { getSessionExpiryInterval :: Word32 }
   deriving newtype (Bounded, Enum, Eq, Ord)
 
+-- | Implemented via 'SessionEndsOnClose'.
+--
+-- @since 1.0.0
 instance Default SessionExpiryInterval where
   def = defaultSessionExpiryInterval
 
@@ -124,6 +155,7 @@ pattern SessionNeverExpires = SessionExpiryInterval { getSessionExpiryInterval =
 
 -- SessionExpiryInterval - Basic Operations ------------------------------------
 
+-- | @since 1.0.0
 defaultSessionExpiryInterval :: SessionExpiryInterval
 defaultSessionExpiryInterval = SessionEndsOnClose
 
@@ -151,12 +183,34 @@ pattern KeepAliveDisabled = KeepAlive { getKeepAlive = 0 }
 
 -- MessageExpiryInterval -------------------------------------------------------
 
-newtype MessageExpiryInterval = MessageExpiryInterval
+-- | The Message Expiry Interval property (MQTT 5.0 §3.3.2.3.3): how long, in
+-- seconds, an Application Message may wait before it is discarded. When the
+-- property is absent the message does not expire, which is represented by
+-- 'NoMessageExpiryInterval'.
+--
+-- Ordering puts every finite interval before 'NoMessageExpiryInterval', so
+-- the value that never expires compares greatest.
+--
+-- @since 1.0.0
+newtype MessageExpiryInterval = MkMessageExpiryInterval
   { getMessageExpiryInterval :: Maybe Word32 }
   deriving newtype (Eq)
 
+-- | The message never expires; the property is absent on the wire.
+pattern NoMessageExpiryInterval :: MessageExpiryInterval
+pattern NoMessageExpiryInterval = MkMessageExpiryInterval Nothing
+
+-- | A finite interval in seconds, encoded on the wire as a four-byte integer.
+pattern MessageExpiryInterval :: Word32 -> MessageExpiryInterval
+pattern MessageExpiryInterval x = MkMessageExpiryInterval (Just x)
+
+{-# COMPLETE NoMessageExpiryInterval, MessageExpiryInterval #-}
+
+-- | The smallest interval, zero seconds, which expires the message at once.
+--
+-- @since 1.0.0
 instance Bounded MessageExpiryInterval where
-  minBound = MessageExpiryInterval { getMessageExpiryInterval = Just 0 }
+  minBound = MessageExpiryInterval 0
 
   maxBound = NoMessageExpiryInterval
 
@@ -166,32 +220,65 @@ instance Bounded MessageExpiryInterval where
 instance Default MessageExpiryInterval where
   def = NoMessageExpiryInterval
 
--- | @since 1.0.0
-instance Ord MessageExpiryInterval where
-  compare NoMessageExpiryInterval (MessageExpiryInterval (Just _)) = GT
-  compare (MessageExpiryInterval (Just _)) NoMessageExpiryInterval = LT
-  compare (MessageExpiryInterval a) (MessageExpiryInterval b) = compare a b
+-- | Ordered by the interval, with 'NoMessageExpiryInterval' last.
+--
+-- @since 1.0.0
+instance Enum MessageExpiryInterval where
+  fromEnum NoMessageExpiryInterval = word32Limit
+  fromEnum (MessageExpiryInterval n)
+    | toInteger n <= toInteger (maxBound :: Int) = fromIntegral n
+    | otherwise = error "fromEnum: 'MessageExpiryInterval' out of 'Int' range"
+
+  toEnum n
+    | n == word32Limit = NoMessageExpiryInterval
+    | 0 <= n && toInteger n <= toInteger (maxBound :: Word32) = MessageExpiryInterval (fromIntegral n)
+    | otherwise = error "toEnum: not a 'MessageExpiryInterval'"
+
+  enumFrom = enumFromBounded
+
+  enumFromThen = enumFromThenBounded
 
 -- | @since 1.0.0
 instance Show MessageExpiryInterval where
   showsPrec _ NoMessageExpiryInterval = showString "NoMessageExpiryInterval"
   showsPrec p (MessageExpiryInterval n) = showsConstructor "MessageExpiryInterval" p n
 
-pattern NoMessageExpiryInterval :: MessageExpiryInterval
-pattern NoMessageExpiryInterval = MessageExpiryInterval { getMessageExpiryInterval = Nothing }
-
-{-# COMPLETE NoMessageExpiryInterval, MessageExpiryInterval #-}
+-- | Ordered by the interval, with 'NoMessageExpiryInterval' last.
+--
+-- @since 1.0.0
+instance Ord MessageExpiryInterval where
+  compare (MkMessageExpiryInterval Nothing) (MkMessageExpiryInterval Nothing) = EQ
+  compare (MkMessageExpiryInterval Nothing) (MkMessageExpiryInterval (Just _)) = GT
+  compare (MkMessageExpiryInterval (Just _)) (MkMessageExpiryInterval Nothing) = LT
+  compare (MkMessageExpiryInterval (Just a)) (MkMessageExpiryInterval (Just b)) = compare a b
 
 -- MessageExpiryInterval - Basic Operations ------------------------------------
 
+-- | Make a 'MessageExpiryInterval' from a number of seconds. Every 'Word32' is
+-- valid, so this never fails.
+--
+-- @since 1.0.0
+mkMessageExpiryInterval :: Word32 -> MessageExpiryInterval
+mkMessageExpiryInterval = MessageExpiryInterval
+
+
+-- | Convert any 'Integral' value that fits in a 'Word32' to a 'MessageExpiryInterval'.
+--
+-- @since 1.0.0
 integralToMessageExpiryInterval :: (Alternative m, Bits a, Integral a) => a -> m MessageExpiryInterval
-integralToMessageExpiryInterval = maybe empty (pure . MessageExpiryInterval . Just) . toIntegralSized
+integralToMessageExpiryInterval = maybe empty (pure . mkMessageExpiryInterval) . toIntegralSized
 
 -- TopicAlias------------------------------------------------------------------
 
 newtype TopicAlias = TopicAlias
   { getTopicAlias :: Word16 }
-  deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving newtype (Enum, Eq, Ord)
+
+-- | @since 1.0.0
+instance Bounded TopicAlias where
+  minBound = TopicAlias { getTopicAlias = 1 }
+
+  maxBound = TopicAlias { getTopicAlias = 65_535 }
 
 -- | Implemented via 'NoTopicAlias'.
 --
@@ -233,9 +320,9 @@ instance Enum ReceiveMaximum where
 
   toEnum = fromMaybe (error "toEnum: not a 'ReceiveMaximum'") . integralToReceiveMaximum
 
-  enumFrom x = enumFromTo x maxBound
+  enumFrom = enumFromBounded
 
-  enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
+  enumFromThen = enumFromThenBounded
 
 -- | @since 1.0.0
 instance Show ReceiveMaximum where
@@ -243,9 +330,11 @@ instance Show ReceiveMaximum where
 
 -- ReceiveMaximum - Basic Operations -------------------------------------------
 
+-- | @since 1.0.0
 integralToReceiveMaximum :: (Alternative m, Bits a, Integral a) => a -> m ReceiveMaximum
 integralToReceiveMaximum = maybe empty mkReceiveMaximum . toIntegralSized
 
+-- | @since 1.0.0
 mkReceiveMaximum :: Alternative m => Word16 -> m ReceiveMaximum
 mkReceiveMaximum 0 = empty
 mkReceiveMaximum n = pure ReceiveMaximum { getReceiveMaximum = n }
@@ -268,9 +357,9 @@ instance Enum SubscriptionIdentifier where
 
   toEnum = fromMaybe (error "toEnum: not a 'SubscriptionIdentifier'") . integralToSubscriptionIdentifier
 
-  enumFrom x = enumFromTo x maxBound
+  enumFrom = enumFromBounded
 
-  enumFromThen x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
+  enumFromThen = enumFromThenBounded
 
 -- | @since 1.0.0
 instance Show SubscriptionIdentifier where
@@ -278,9 +367,11 @@ instance Show SubscriptionIdentifier where
 
 -- SubscriptionIdentifier - Basic Operations -----------------------------------
 
+-- | @since 1.0.0
 integralToSubscriptionIdentifier :: (Alternative m, Bits a, Integral a) => a -> m SubscriptionIdentifier
 integralToSubscriptionIdentifier = maybe empty mkSubscriptionIdentifier . toIntegralSized
 
+-- | @since 1.0.0
 mkSubscriptionIdentifier :: Alternative m => Word32 -> m SubscriptionIdentifier
 mkSubscriptionIdentifier n
   | getSubscriptionIdentifier maxBound < n || n < getSubscriptionIdentifier minBound = empty

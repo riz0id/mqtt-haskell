@@ -64,7 +64,7 @@ expiryRange =
       [ integralToMessageExpiryInterval (-1 :: Integer) === (Nothing :: Maybe MessageExpiryInterval)
       , integralToMessageExpiryInterval (2 ^ (32 :: Int) :: Integer) === (Nothing :: Maybe MessageExpiryInterval)
       , integralToMessageExpiryInterval (maxBound :: Word32)
-          === Just MessageExpiryInterval { getMessageExpiryInterval = Just maxBound }
+          === Just (MessageExpiryInterval maxBound)
       ]
 
 returnCodeEnum :: Property

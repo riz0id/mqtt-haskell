@@ -100,6 +100,7 @@ import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property
   ( MessageExpiryInterval (..),
+    getMessageExpiryInterval,
     SessionExpiryInterval (..),
     TopicAlias (..),
     packetSizeToWord32

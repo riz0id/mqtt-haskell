@@ -7,26 +7,25 @@ module Network.MQTT.Engine.Expiry
   )
 where
 
-import Data.Coerce (coerce)
 import Data.Word (Word32, Word64)
 import Nanotime (MonoTime, addTime, diffTime, tdMag)
 
 import Network.MQTT.Engine.State (Engine (..), PublishWait (..), nanosPerSecond, seconds)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet.Publish (PublishProperties (..))
-import Network.MQTT.Property (MessageExpiryInterval (..))
+import Network.MQTT.Property (MessageExpiryInterval (..), getMessageExpiryInterval)
 
 --------------------------------------------------------------------------------
 
 expiryInterval :: Message PublishProperties -> Maybe Word32
-expiryInterval = coerce (propMessageExpiryInterval . messageProperties)
+expiryInterval = getMessageExpiryInterval . propMessageExpiryInterval . messageProperties
 
 withExpiry :: Integer -> Message PublishProperties -> Message PublishProperties
 withExpiry left message =
   message
     { messageProperties =
         (messageProperties message)
-          {propMessageExpiryInterval = MessageExpiryInterval { getMessageExpiryInterval = Just (fromInteger left) }}
+          {propMessageExpiryInterval = MessageExpiryInterval (fromInteger left)}
     }
 
 -- | When a message requested at this time expires. 'Nothing' when the

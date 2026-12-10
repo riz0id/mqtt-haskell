@@ -22,5 +22,5 @@ genMessageExpiryInterval :: Gen MessageExpiryInterval
 genMessageExpiryInterval =
   oneof
     [ pure NoMessageExpiryInterval,
-      MessageExpiryInterval . Just <$> arbitrarySizedBoundedIntegral
+      MessageExpiryInterval <$> arbitrarySizedBoundedIntegral
     ]

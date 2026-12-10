@@ -815,7 +815,7 @@ retainedExpiry version =
           first <- receiveNext client
           expectMessage long "60" first
           case P.propMessageExpiryInterval (messageProperties first) of
-            MessageExpiryInterval (Just remaining) | remaining >= 1 && remaining <= 58 -> pure ()
+            MessageExpiryInterval remaining | remaining >= 1 && remaining <= 58 -> pure ()
             other -> failWith ("Message Expiry Interval after 2.5 s: expected 1 to 58, got " ++ show other)
           receiveNext client >>= expectMessage marker "marker"
     )
@@ -827,7 +827,7 @@ retainedExpiry version =
     marker = prefix <> "/marker"
     expiring topic seconds =
       (retained topic (ByteString.pack (map (fromIntegral . fromEnum) (show seconds))) AtLeastOnce)
-        { messageProperties = P.defaultPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval (Just seconds)}
+        { messageProperties = P.defaultPublishProperties {P.propMessageExpiryInterval = MessageExpiryInterval seconds}
         }
 
 -- | The broker's Topic Alias Maximum lets the publisher alias its topic: the
