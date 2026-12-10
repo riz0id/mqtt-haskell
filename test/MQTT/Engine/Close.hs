@@ -37,7 +37,7 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
-import Network.MQTT.Property (PacketSize (..), SessionExpiryInterval (..), packetSizeToWord32)
+import Network.MQTT.Property (PacketSize (..), ReasonString (..), SessionExpiryInterval (..), packetSizeToWord32)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (SubscribeOptions (..), Subscription (..), SubscriptionFilter (..), RetainHandling (..))
 import Test.Engine
@@ -258,7 +258,7 @@ prop_userDisconnect = withTests 1000 $ property do
     genDisconnect MQTT311 = pure (Disconnect (ReasonCode 0x00) def)
     genDisconnect MQTT50 =
       (Disconnect . ReasonCode <$> Gen.frequency [(3, Gen.element clientReasons), (1, Gen.word8 (Range.constant 0 maxBound))])
-        <*> ( (\interval reason -> def {Disconnect.propSessionExpiryInterval = interval, Disconnect.propReasonString = reason})
+        <*> ( (\interval reason -> def {Disconnect.propSessionExpiryInterval = interval, Disconnect.propReasonString = ReasonString reason})
                 <$> Gen.maybe (Gen.element [SessionEndsOnClose, SessionExpiryInterval 600])
                 <*> Gen.maybe genSmallText
             )
@@ -283,7 +283,7 @@ prop_problemInfoOff :: Property
 prop_problemInfoOff = property do
   spec "MQTT-3.1.2-29, v5 §3.1.2.11.7"
   let quiet = (connectFor MQTT50) {connectProperties = def {Connect.propRequestProblemInformation = False}}
-      withReason = Received (PubAckPacket (ackOf 1 0x00) {ackProperties = def {propReasonString = Just "gone"}})
+      withReason = Received (PubAckPacket (ackOf 1 0x00) {ackProperties = def {propReasonString = ReasonString (Just "gone")}})
       refused = run MQTT50 (opening quiet (accepting MQTT50 False def) ++ at 0 [withReason])
       allowed = run MQTT50 (opening (connectFor MQTT50) (accepting MQTT50 False def) ++ at 0 [withReason])
   annotate (renderTraces refused)

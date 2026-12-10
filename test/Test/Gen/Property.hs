@@ -43,6 +43,7 @@ import Network.MQTT.Property
   ( KeepAlive,
     MessageExpiryInterval (..),
     PacketSize,
+    ReasonString (..),
     ReceiveMaximum,
     SessionExpiryInterval,
     SubscriptionIdentifier (NoSubscriptionIdentifier),
@@ -130,7 +131,7 @@ genConnAckProperties =
     <*> genSmallBytes
     <*> genSmallText
     <*> genSmallText
-    <*> genSmallText
+    <*> (ReasonString <$> Gen.maybe genSmallText)
     <*> genReceiveMaximum
     <*> (TopicAliasMaximum <$> Gen.word16 (Range.exponential 0 maxBound))
     <*> genQoS
@@ -168,7 +169,7 @@ genDisconnectProperties =
   DisconnectProperties
     <$> Gen.maybe genSessionExpiry
     <*> genSmallText
-    <*> Gen.maybe genSmallText
+    <*> (ReasonString <$> Gen.maybe genSmallText)
     <*> genUserProperties
 
 genAuthProperties :: Gen AuthProperties
@@ -176,8 +177,8 @@ genAuthProperties =
   AuthProperties
     <$> genSmallText
     <*> genSmallBytes
-    <*> Gen.maybe genSmallText
+    <*> (ReasonString <$> Gen.maybe genSmallText)
     <*> genUserProperties
 
 genAckProperties :: Gen AckProperties
-genAckProperties = AckProperties <$> Gen.maybe genSmallText <*> genUserProperties
+genAckProperties = AckProperties <$> (ReasonString <$> Gen.maybe genSmallText) <*> genUserProperties

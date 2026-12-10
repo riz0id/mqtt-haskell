@@ -69,6 +69,7 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (AckProperties (..), SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Auth qualified as Auth
+import Network.MQTT.Property (ReasonString (..))
 
 -- | The engine's transition for one input at this time, in the order the
 -- runtime must carry out its outputs.
@@ -127,9 +128,9 @@ carriesReasonText packet =
     AuthPacket auth -> authText (authProperties auth)
     _ -> False
   where
-    ackText ack = hasText (propReasonString (ackProperties ack)) (propUserProperties (ackProperties ack))
+    ackText ack = hasText (getReasonString (propReasonString (ackProperties ack))) (propUserProperties (ackProperties ack))
     authText properties =
-      hasText (Auth.propReasonString properties) (Auth.propUserProperties properties)
+      hasText (getReasonString (Auth.propReasonString properties)) (Auth.propUserProperties properties)
     hasText reasonString userProperties = isJust reasonString || not (null userProperties)
 
 dispatchReceived :: Packet -> Transition ()

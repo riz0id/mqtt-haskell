@@ -19,6 +19,7 @@ import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 
 import Network.MQTT.Core (PacketId)
+import Network.MQTT.Property (ReasonString (..))
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- Ack -------------------------------------------------------------------------
@@ -52,11 +53,11 @@ data SomeAck reason = SomeAck
 -- (v5 §3.4.2.2, §3.5.2.2, §3.6.2.2, §3.7.2.2 and §3.9.2.1, Table 2-4). MQTT
 -- 3.1.1 has none (v3 §3.4.2, §3.9.2).
 data AckProperties = AckProperties
-  { propReasonString :: Maybe Text
+  { propReasonString :: ReasonString
     -- ^ 0x1F, UTF-8 string. At most one, so a repeated Reason String is a
     -- Protocol Error.
     --
-    -- Default: 'Nothing'.
+    -- Default: @ReasonString Nothing@.
   , propUserProperties :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable
     --

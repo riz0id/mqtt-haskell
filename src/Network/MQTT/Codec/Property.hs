@@ -81,6 +81,7 @@ import Network.MQTT.Property
   ( KeepAlive (..),
     MessageExpiryInterval (..),
     PacketSize (..),
+    ReasonString (..),
     ReceiveMaximum (..),
     getMessageExpiryInterval,
     SessionExpiryInterval (..),
@@ -190,7 +191,7 @@ connAckFields a =
       whenNot ByteString.empty PropAuthenticationData encodeBinary (ConnAck.propAuthenticationData a),
       whenNot Text.empty PropResponseInformation encodeString (ConnAck.propResponseInformation a),
       whenNot Text.empty PropServerReference encodeString (ConnAck.propServerReference a),
-      whenNot Text.empty PropReasonString encodeString (ConnAck.propReasonString a),
+      whenJust PropReasonString encodeString (getReasonString (ConnAck.propReasonString a)),
       whenNot def PropReceiveMaximum receiveMaximum (ConnAck.propReceiveMaximum a),
       whenNot def PropTopicAliasMaximum topicAliasMaximum (ConnAck.propTopicAliasMaximum a),
       whenNot ExactlyOnce PropMaximumQoS qosByte (ConnAck.propMaximumQoS a),
@@ -217,7 +218,7 @@ publishFields alias p =
 
 ackFields :: Ack.AckProperties -> [Field]
 ackFields a =
-  whenJust PropReasonString encodeString (Ack.propReasonString a)
+  whenJust PropReasonString encodeString (getReasonString (Ack.propReasonString a))
     ++ each PropUserProperty encodeStringPair (Ack.propUserProperties a)
 
 subscribeFields :: Subscribe.SubscribeProperties -> [Field]
@@ -233,7 +234,7 @@ disconnectFields d =
   concat
     [ whenJust PropSessionExpiryInterval sessionExpiry (Disconnect.propSessionExpiryInterval d),
       whenNot Text.empty PropServerReference encodeString (Disconnect.propServerReference d),
-      whenJust PropReasonString encodeString (Disconnect.propReasonString d),
+      whenJust PropReasonString encodeString (getReasonString (Disconnect.propReasonString d)),
       each PropUserProperty encodeStringPair (Disconnect.propUserProperties d)
     ]
 
@@ -242,7 +243,7 @@ authFields a =
   concat
     [ whenNot Text.empty PropAuthenticationMethod encodeString (Auth.propAuthenticationMethod a),
       whenNot ByteString.empty PropAuthenticationData encodeBinary (Auth.propAuthenticationData a),
-      whenJust PropReasonString encodeString (Auth.propReasonString a),
+      whenJust PropReasonString encodeString (getReasonString (Auth.propReasonString a)),
       each PropUserProperty encodeStringPair (Auth.propUserProperties a)
     ]
 
@@ -529,7 +530,7 @@ connAckFromEntries es = do
         ConnAck.propAuthenticationData = fromMaybe ByteString.empty authData,
         ConnAck.propResponseInformation = fromMaybe Text.empty responseInfo,
         ConnAck.propServerReference = fromMaybe Text.empty serverRef,
-        ConnAck.propReasonString = fromMaybe Text.empty reasonString,
+        ConnAck.propReasonString = ReasonString reasonString,
         ConnAck.propReceiveMaximum = fromMaybe def receiveMax,
         ConnAck.propTopicAliasMaximum = fromMaybe def aliasMax,
         ConnAck.propMaximumQoS = fromMaybe ExactlyOnce maxQoS,
@@ -569,7 +570,7 @@ ackFromEntries :: [Entry] -> Either DecodeError Ack.AckProperties
 ackFromEntries es = do
   reasonString <- once PropReasonString asText es
   users <- repeated PropUserProperty asStringPair es
-  pure Ack.AckProperties {Ack.propReasonString = reasonString, Ack.propUserProperties = users}
+  pure Ack.AckProperties {Ack.propReasonString = ReasonString reasonString, Ack.propUserProperties = users}
 
 subscribeFromEntries :: [Entry] -> Either DecodeError Subscribe.SubscribeProperties
 subscribeFromEntries es = do
@@ -592,7 +593,7 @@ disconnectFromEntries es = do
     Disconnect.DisconnectProperties
       { Disconnect.propSessionExpiryInterval = sessionExpiryV,
         Disconnect.propServerReference = fromMaybe Text.empty serverRef,
-        Disconnect.propReasonString = reasonString,
+        Disconnect.propReasonString = ReasonString reasonString,
         Disconnect.propUserProperties = users
       }
 
@@ -606,7 +607,7 @@ authFromEntries es = do
     Auth.AuthProperties
       { Auth.propAuthenticationMethod = fromMaybe Text.empty authMethod,
         Auth.propAuthenticationData = fromMaybe ByteString.empty authData,
-        Auth.propReasonString = reasonString,
+        Auth.propReasonString = ReasonString reasonString,
         Auth.propUserProperties = users
       }
 

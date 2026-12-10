@@ -30,6 +30,7 @@ import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property
   ( KeepAlive (..),
+    ReasonString (..),
     MessageExpiryInterval (..),
     PacketSize (..),
     ReceiveMaximum (..),
@@ -166,7 +167,7 @@ connackTests =
         ([0x20, 0x0B, 0x00, 0x9D, 0x08, 0x1C, 0x00, 0x01] ++ str "s" ++ [0x1F, 0x00, 0x01] ++ str "r")
         ( ConnAckPacket
             ( ConnAck False (ConnAckV50 (ReasonCode 0x9D))
-                (def :: ConnAck.ConnAckProperties) {ConnAck.propServerReference = "s", ConnAck.propReasonString = "r"}
+                (def :: ConnAck.ConnAckProperties) {ConnAck.propServerReference = "s", ConnAck.propReasonString = ReasonString (Just "r")}
             )
         )
     ]

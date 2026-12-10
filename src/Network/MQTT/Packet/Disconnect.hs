@@ -12,7 +12,7 @@ import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 
-import Network.MQTT.Property (SessionExpiryInterval)
+import Network.MQTT.Property (ReasonString (..), SessionExpiryInterval)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- Disconnect ------------------------------------------------------------------
@@ -41,7 +41,7 @@ data DisconnectProperties = DisconnectProperties
     -- of 'propServerReference'.
     --
     -- Default: @Text.empty@.
-  , propReasonString :: Maybe Text
+  , propReasonString :: ReasonString
     -- ^ 0x1F, UTF-8 string
   , propUserProperties :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable

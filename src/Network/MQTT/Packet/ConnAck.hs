@@ -30,7 +30,7 @@ import Data.Text qualified as Text
 import Data.Word (Word8)
 
 import Network.MQTT.Core (ClientId, QoS (..))
-import Network.MQTT.Property (PacketSize (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive, TopicAliasMaximum)
+import Network.MQTT.Property (PacketSize (..), ReasonString (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive, TopicAliasMaximum)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- ConnAck ---------------------------------------------------------------------
@@ -148,11 +148,11 @@ data ConnAckProperties = ConnAckProperties
     -- of a 'propServerReference' property.
     --
     -- Default: @Text.empty@.
-  , propReasonString :: Text
-    -- ^ 0x1F, UTF-8 string. 'Text.empty' represents an empty 'propReasonString'
-    -- in addition to the the abscence of a 'propReasonString' property.
+  , propReasonString :: ReasonString
+    -- ^ 0x1F, UTF-8 string. @ReasonString (Just Text.empty)@ is an empty Reason
+    -- String, distinct from the absence of a 'propReasonString' property.
     --
-    -- Default: @Text.empty@.
+    -- Default: @ReasonString Nothing@.
   , propReceiveMaximum :: ReceiveMaximum
     -- ^ 0x21, Two Byte Integer
     --
@@ -210,7 +210,7 @@ defaultConnAckProperties =
     , propAuthenticationData = ByteString.empty
     , propResponseInformation = Text.empty
     , propServerReference = Text.empty
-    , propReasonString = Text.empty
+    , propReasonString = def
     , propReceiveMaximum = def
     , propTopicAliasMaximum = def
     , propMaximumQoS = ExactlyOnce

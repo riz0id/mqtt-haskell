@@ -29,6 +29,10 @@ module Network.MQTT.Property
     -- ** Basic Operations
     mkReceiveMaximum,
     integralToReceiveMaximum,
+    -- * ReasonString
+    ReasonString (NoReasonString, ..),
+    -- ** Basic Operations
+    textToReasonString,
     -- * SubscriptionIdentifier
     SubscriptionIdentifier (NoSubscriptionIdentifier, ..),
     -- ** Basic Operations
@@ -40,10 +44,13 @@ where
 import Control.Applicative (Alternative (..))
 
 import Data.Bits (Bits, finiteBitSize, toIntegralSized)
+import Data.ByteString qualified as ByteString
 import Data.Coerce (coerce)
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word16, Word32)
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
@@ -409,6 +416,38 @@ integralToReceiveMaximum = maybe empty mkReceiveMaximum . toIntegralSized
 mkReceiveMaximum :: Alternative m => Word16 -> m ReceiveMaximum
 mkReceiveMaximum 0 = empty
 mkReceiveMaximum n = pure ReceiveMaximum { getReceiveMaximum = n }
+
+-- ReasonString ----------------------------------------------------------------
+
+newtype ReasonString = ReasonString
+  { getReasonString :: Maybe Text }
+  deriving newtype (Eq, Ord, Show)
+  deriving stock (Data, Generic, Lift)
+
+-- | No Reason String. The property is absent on the wire.
+--
+-- @since 1.0.0
+pattern NoReasonString :: ReasonString
+pattern NoReasonString = ReasonString { getReasonString = Nothing }
+
+{-# COMPLETE NoReasonString, ReasonString #-}
+
+-- | Implemented via 'NoReasonString'.
+--
+-- @since 1.0.0
+instance Default ReasonString where
+  def = NoReasonString
+
+-- ReasonString - Basic Operations ---------------------------------------------
+
+-- | Construct a 'ReasonString' from 'Text'. The UTF-8 encoding must fit in
+-- 65,535 bytes, the largest UTF-8 Encoded String, so longer text is rejected.
+--
+-- @since 1.0.0
+textToReasonString :: Alternative m => Text -> m ReasonString
+textToReasonString txt
+  | ByteString.length (encodeUtf8 txt) > 65_535 = empty
+  | otherwise = pure ReasonString { getReasonString = Just txt }
 
 -- SubscriptionIdentifier ------------------------------------------------------
 

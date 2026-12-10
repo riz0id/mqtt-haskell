@@ -53,7 +53,7 @@ import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopi
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties (..))
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (MessageExpiryInterval (..), PacketSize (..), ReceiveMaximum (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..), TopicAliasMaximum (..))
+import Network.MQTT.Property (MessageExpiryInterval (..), PacketSize (..), ReasonString (..), ReceiveMaximum (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),
@@ -233,7 +233,7 @@ command request = case request of
   Publishing m -> CmdPublish r m
   Subscribing f -> CmdSubscribe r (Subscription (PlainFilter (filt f)) plainOptions :| []) def
   Unsubscribing f -> CmdUnsubscribe r (PlainFilter (filt f) :| []) def
-  Disconnecting reason -> CmdDisconnect r (Disconnect (ReasonCode 0x00) def {Disconnect.propReasonString = reason})
+  Disconnecting reason -> CmdDisconnect r (Disconnect (ReasonCode 0x00) def {Disconnect.propReasonString = ReasonString reason})
   Reauthenticating properties -> CmdReauthenticate r (Auth (ReasonCode 0x00) properties)
   where
     r :: RequestId
@@ -246,7 +246,7 @@ packet request = case request of
   Publishing m -> PublishPacket (Publish False (PacketId 1 <$ guardQoS m) (named m))
   Subscribing f -> SubscribePacket (Subscribe (PacketId 1) def (Subscription (PlainFilter (filt f)) plainOptions :| []))
   Unsubscribing f -> UnsubscribePacket (Unsubscribe (PacketId 1) def (PlainFilter (filt f) :| []))
-  Disconnecting reason -> DisconnectPacket (Disconnect (ReasonCode 0x00) def {Disconnect.propReasonString = reason})
+  Disconnecting reason -> DisconnectPacket (Disconnect (ReasonCode 0x00) def {Disconnect.propReasonString = ReasonString reason})
   Reauthenticating properties -> AuthPacket (Auth (ReasonCode 0x19) properties {Auth.propAuthenticationMethod = "M"})
   where
     guardQoS :: Message TopicName PublishProperties -> Maybe ()

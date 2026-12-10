@@ -101,6 +101,7 @@ import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.Packet.Publish qualified as Publish
+import Network.MQTT.Property (ReasonString (..), getReasonString)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Client
 import Test.Engine (accepting, ackOf, renderPacket)
@@ -543,11 +544,11 @@ prop_serverCloses = property do
     rows =
       [ ServerClose "disconnectAfterConnack" (moved Nothing) False (Just "other:1883"),
         ServerClose "redirectedMidSession" (moved (Just "moved")) True (Just "other:1883"),
-        ServerClose "sessionTakenOver" (Disconnect ReasonSessionTakenOver def {Disconnect.propReasonString = Just "taken over"}) True Nothing
+        ServerClose "sessionTakenOver" (Disconnect ReasonSessionTakenOver def {Disconnect.propReasonString = ReasonString (Just "taken over")}) True Nothing
       ]
 
     moved :: Maybe Text.Text -> Disconnect
-    moved reason = Disconnect ReasonServerMoved def {Disconnect.propServerReference = "other:1883", Disconnect.propReasonString = reason}
+    moved reason = Disconnect ReasonServerMoved def {Disconnect.propServerReference = "other:1883", Disconnect.propReasonString = ReasonString reason}
 
     outgoing :: Message TopicName Publish.PublishProperties
     outgoing = message "t" "x" AtMostOnce False
@@ -573,7 +574,7 @@ prop_serverDisconnectReason = withTests 100 $ property do
   disconnecting <- forAll (Disconnect <$> Gen.frequency [(1, ReasonCode <$> Gen.element [0x00, 0x8E, 0x9C, 0x9D]), (2, genReasonCode)] <*> genDisconnectProperties)
   cover 10 "Session taken over or a redirection" (disconnectReason disconnecting `elem` [ReasonSessionTakenOver, ReasonUseAnotherServer, ReasonServerMoved])
   cover 20 "a Server Reference" (not (Text.null (Disconnect.propServerReference (disconnectProperties disconnecting))))
-  cover 20 "a Reason String" (isJust (Disconnect.propReasonString (disconnectProperties disconnecting)))
+  cover 20 "a Reason String" (isJust (getReasonString (Disconnect.propReasonString (disconnectProperties disconnecting))))
   observed <- evalIO do
     (transport, fake) <- fakeTransport MQTT50 (resuming MQTT50 False def)
     observe fake (options MQTT50 transport) \client -> fakeInject fake (DisconnectPacket disconnecting) >> waitFinished client

@@ -25,7 +25,7 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..))
+import Network.MQTT.Property (KeepAlive (..), ReasonString (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
 import Network.MQTT.Topic (TopicName, TopicNameError (..))
@@ -65,7 +65,7 @@ tests =
         (ConnectPacket (connectWith MQTT311) {connectProperties = connectProps {Connect.propSessionExpiryInterval = SessionExpiryInterval 1}})
         (PropertiesInV311 "CONNECT Properties"),
       rejects "property in 3.1.1 PUBACK" MQTT311
-        (PubAckPacket (SomeAck (pid 1) (ReasonCode 0) (def :: Ack.AckProperties) {Ack.propReasonString = Just "r"}))
+        (PubAckPacket (SomeAck (pid 1) (ReasonCode 0) (def :: Ack.AckProperties) {Ack.propReasonString = ReasonString (Just "r")}))
         (PropertiesInV311 "PUBACK Properties"),
       rejects "AUTH in 3.1.1" MQTT311 (AuthPacket (Auth (ReasonCode 0) def)) (UnsupportedInV311 "AUTH packet"),
       rejects "non-zero reason code in 3.1.1 PUBACK" MQTT311
