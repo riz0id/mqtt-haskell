@@ -20,7 +20,7 @@ import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
-import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
@@ -28,11 +28,11 @@ import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
-import Network.MQTT.Topic (TopicNameError (..))
+import Network.MQTT.Topic (TopicName, TopicNameError (..))
 import Test.Vectors
 
-publish :: Message Publish.PublishProperties -> Packet
-publish m = PublishPacket (Publish False Nothing m)
+publish :: Message TopicName Publish.PublishProperties -> Packet
+publish m = PublishPacket (Publish False Nothing m {messageTopic = Named (messageTopic m)})
 
 connectWith :: ProtocolVersion -> Connect
 connectWith v = Connect v True KeepAliveDisabled (ClientId "c") Nothing Nothing Nothing def
@@ -50,7 +50,7 @@ subscribeProps :: Subscribe.SubscribeProperties
 subscribeProps = def
 
 -- | A QoS 0 message to topic "t" with the given properties.
-withProps :: p -> Message p
+withProps :: p -> Message TopicName p
 withProps = msgWith "t" "" AtMostOnce False
 
 tests :: TestTree
@@ -114,13 +114,13 @@ tests =
         (publish (withProps publishProps {Publish.propSubscriptionIdentifiers = [SubscriptionIdentifier 0]}))
         (InvalidProperties "PUBLISH Properties"),
       rejects "PUBLISH QoS 0 with a packet identifier" MQTT311
-        (PublishPacket (Publish False (Just (pid 1)) (msg "t" "" AtMostOnce False)))
+        (PublishPacket (Publish False (Just (pid 1)) (named (msg "t" "" AtMostOnce False))))
         PacketIdQoSMismatch,
       rejects "PUBLISH QoS 1 without a packet identifier" MQTT50
-        (PublishPacket (Publish False Nothing (msg "t" "" AtLeastOnce False)))
+        (PublishPacket (Publish False Nothing (named (msg "t" "" AtLeastOnce False))))
         PacketIdQoSMismatch,
       rejects "PUBLISH DUP with QoS 0" MQTT311
-        (PublishPacket (Publish True Nothing (msg "t" "" AtMostOnce False)))
+        (PublishPacket (Publish True Nothing (named (msg "t" "" AtMostOnce False))))
         DupWithQoS0,
       rejects "5.0 CONNECT with Receive Maximum 0" MQTT50
         (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propReceiveMaximum = ReceiveMaximum 0}}))
@@ -139,28 +139,25 @@ tests =
         (UnsubscribePacket (Unsubscribe (pid 1) def (plain "" :| [])))
         (InvalidTopicFilter TopicFilterEmpty),
       rejects "shared filter with an empty group" MQTT50
-        (UnsubscribePacket (Unsubscribe (pid 1) def (SharedSubscription (SharedFilter "" (TopicFilter "a")) :| [])))
+        (UnsubscribePacket (Unsubscribe (pid 1) def (SharedSubscription (SharedFilter "" "a") :| [])))
         (InvalidSharedFilter SharedGroupEmpty),
       rejects "shared filter with U+0000 in the group" MQTT50
-        (UnsubscribePacket (Unsubscribe (pid 1) def (SharedSubscription (SharedFilter "g\0" (TopicFilter "a")) :| [])))
+        (UnsubscribePacket (Unsubscribe (pid 1) def (SharedSubscription (SharedFilter "g\0" "a") :| [])))
         (InvalidSharedFilter SharedGroupContainsNull),
       rejects "3.1.1 SUBSCRIBE with a shared subscription" MQTT311
-        (SubscribePacket (Subscribe (pid 1) def (sub (SharedSubscription (SharedFilter "g" (TopicFilter "a"))) AtMostOnce :| [])))
+        (SubscribePacket (Subscribe (pid 1) def (sub (SharedSubscription (SharedFilter "g" "a")) AtMostOnce :| [])))
         (UnsupportedInV311 "Shared Subscription"),
       rejects "3.1.1 UNSUBSCRIBE with a shared subscription" MQTT311
-        (UnsubscribePacket (Unsubscribe (pid 1) def (SharedSubscription (SharedFilter "g" (TopicFilter "a")) :| [])))
+        (UnsubscribePacket (Unsubscribe (pid 1) def (SharedSubscription (SharedFilter "g" "a") :| [])))
         (UnsupportedInV311 "Shared Subscription"),
       rejects "3.1.1 subscription with No Local" MQTT311
         (SubscribePacket (Subscribe (pid 1) def (Subscription (plain "a") (SubscribeOptions AtMostOnce True False SendRetainedOnSubscribe) :| [])))
         (UnsupportedInV311 "Subscription Options"),
       rejects "shared subscription with No Local" MQTT50
-        (SubscribePacket (Subscribe (pid 1) def (Subscription (SharedSubscription (SharedFilter "g" (TopicFilter "a"))) (SubscribeOptions AtMostOnce True False SendRetainedOnSubscribe) :| [])))
+        (SubscribePacket (Subscribe (pid 1) def (Subscription (SharedSubscription (SharedFilter "g" "a")) (SubscribeOptions AtMostOnce True False SendRetainedOnSubscribe) :| [])))
         NoLocalOnSharedSubscription,
-      rejects "Subscription Identifier 0 in SUBSCRIBE" MQTT50
-        (SubscribePacket (Subscribe (pid 1) subscribeProps {Subscribe.propSubscriptionIdentifier = Just (SubscriptionIdentifier 0)} (sub (plain "a") AtMostOnce :| [])))
-        (InvalidProperties "SUBSCRIBE Properties"),
       rejects "Subscription Identifier above 268,435,455 in SUBSCRIBE" MQTT50
-        (SubscribePacket (Subscribe (pid 1) subscribeProps {Subscribe.propSubscriptionIdentifier = Just (SubscriptionIdentifier 268435456)} (sub (plain "a") AtMostOnce :| [])))
+        (SubscribePacket (Subscribe (pid 1) subscribeProps {Subscribe.propSubscriptionIdentifier = SubscriptionIdentifier 268435456} (sub (plain "a") AtMostOnce :| [])))
         (InvalidProperties "SUBSCRIBE Properties"),
       rejects "5.0 SUBSCRIBE with a plain $share/ filter" MQTT50
         (SubscribePacket (Subscribe (pid 1) def (sub (plain "$share/g/a") AtMostOnce :| [])))
@@ -173,11 +170,11 @@ tests =
       accepts "3.1.1 UNSUBSCRIBE with a plain $share/ filter is an ordinary filter" MQTT311
         (UnsubscribePacket (Unsubscribe (pid 1) def (plain "$share/g/a" :| []))),
       rejects "PUBLISH Response Topic with +" MQTT50
-        (publish (withProps publishProps {Publish.propResponseTopic = Just "r/+"}))
-        (WildcardInResponseTopic "PUBLISH Properties"),
+        (publish (withProps publishProps {Publish.propResponseTopic = Just (rawTopicName "r/+")}))
+        (InvalidResponseTopic TopicNameContainsWildcard),
       rejects "Will Response Topic with #" MQTT50
-        (ConnectPacket (connectWith MQTT50) {connectWill = Just (msgWith "w" "" AtMostOnce False willProps {Connect.propResponseTopic = Just "r/#"})})
-        (WildcardInResponseTopic "Will Properties"),
+        (ConnectPacket (connectWith MQTT50) {connectWill = Just (msgWith "w" "" AtMostOnce False willProps {Connect.propResponseTopic = Just (rawTopicName "r/#")})})
+        (InvalidResponseTopic TopicNameContainsWildcard),
       accepts "PUBLISH Response Topic without wildcards" MQTT50
         (publish (withProps publishProps {Publish.propResponseTopic = Just "r/s"})),
       rejects "PUBLISH Payload Format Indicator 1 with a payload that is not UTF-8" MQTT50

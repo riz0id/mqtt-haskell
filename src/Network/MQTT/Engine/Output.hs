@@ -17,10 +17,11 @@ import Network.MQTT.Packet.ConnAck (ConnAck)
 import Network.MQTT.Packet.Disconnect (Disconnect)
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.ReasonCode (ReasonCode)
+import Network.MQTT.Topic (TopicName)
 
 data Output
   = Send Packet
-  | Deliver (Maybe PacketId) (Message PublishProperties)
+  | Deliver (Maybe PacketId) (Message TopicName PublishProperties)
   | Complete RequestId Outcome
   | Close CloseReason
   | AuthChallenge Auth

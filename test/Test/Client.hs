@@ -61,6 +61,7 @@ module Test.Client
   )
 where
 
+import Test.Vectors (named)
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.Chan (newChan, readChan, writeChan)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, tryPutMVar)
@@ -76,6 +77,7 @@ import Data.Maybe (isJust)
 import Data.Word (Word16, Word8)
 import System.Timeout (timeout)
 
+import Network.MQTT.Topic (TopicName)
 import Network.MQTT
   ( AuthHandler,
     Client (..),
@@ -292,7 +294,7 @@ serverPublish dup n qos payload =
     Publish
       { publishDup = dup,
         publishPacketId = if qos == AtMostOnce then Nothing else Just (PacketId n),
-        publishMessage = message "t" payload qos False
+        publishMessage = named (message "t" payload qos False)
       }
 
 -- | The first connection of a QoS 2 message left stranded, on 3.1.1 with a
@@ -414,7 +416,7 @@ waitSent fake condition = isJust <$> within poll
       unless (condition packets) (threadDelay 10000 >> poll)
 
 -- | Publish in another thread; the outcome lands in the MVar.
-forkPublish :: Client -> Message PublishProperties -> IO (MVar (Either LocalError PublishResult))
+forkPublish :: Client -> Message TopicName PublishProperties -> IO (MVar (Either LocalError PublishResult))
 forkPublish client m = do
   result <- newEmptyMVar
   _ <- forkIO (publish client m >>= putMVar result)
@@ -504,7 +506,7 @@ whileConnected attempt action = do
   pure (resultOf result, value)
 
 -- | The next message, or the close 'receive' reports.
-receiveNext :: Client -> IO (Maybe (Either Reason (Message PublishProperties)))
+receiveNext :: Client -> IO (Maybe (Either Reason (Message TopicName PublishProperties)))
 receiveNext client = within (first (reasonOf . getConnectionClosed) <$> try (receive client))
 
 -- | 'observe' over a new fake transport whose server runs the script.

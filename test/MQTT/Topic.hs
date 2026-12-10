@@ -8,6 +8,10 @@ module MQTT.Topic
     prop_matchesReference,
     prop_topicNameValid,
     prop_topicNameLength,
+    prop_renderRoundTrip,
+    prop_exactFilterMatchesOnlyItself,
+    prop_childTopicLimit,
+    prop_mkTopicLevelRejects,
     -- * Reference
     refMatches,
   )
@@ -20,9 +24,22 @@ import Data.Text qualified as Text
 import Hedgehog (Property, annotate, cover, forAll, property, withTests, (===))
 import Test.Tasty (TestTree)
 
-import Network.MQTT.Subscription (TopicFilter (..))
-import Network.MQTT.Topic (TopicName (..), TopicNameError (..), lengthTopicName, matches, mkTopicName)
-import Test.Gen.Topic (MatchPair (..), genFilterish, genMatchPair)
+import Network.MQTT.Topic
+  ( TopicFilter,
+    TopicLevel (..),
+    TopicName,
+    TopicNameError (..),
+    childTopic,
+    exactFilter,
+    matches,
+    mkTopicFilter,
+    mkTopicLevel,
+    mkTopicName,
+    renderTopicFilter,
+    renderTopicName,
+    topicNameBytes
+  )
+import Test.Gen.Topic (MatchPair (..), genFilterish, genMatchPair, genTopicFilter, genTopicName)
 import Test.Tree (example, prop, spec, stages)
 
 --------------------------------------------------------------------------------
@@ -36,7 +53,11 @@ tests =
     [ example "referenceExamples" prop_referenceExamples,
       prop "matchesReference" prop_matchesReference,
       prop "topicNameValid" prop_topicNameValid,
-      example "topicNameLength" prop_topicNameLength
+      example "topicNameLength" prop_topicNameLength,
+      prop "renderRoundTrip" prop_renderRoundTrip,
+      prop "exactFilterMatchesOnlyItself" prop_exactFilterMatchesOnlyItself,
+      example "childTopicLimit" prop_childTopicLimit,
+      example "mkTopicLevelRejects" prop_mkTopicLevelRejects
     ]
 
 -- | A naive matcher written from the spec text: @#@ absorbs the rest, @+@
@@ -89,6 +110,13 @@ specExamples =
     ("a/#", "a/$b/c", True)
   ]
 
+-- | A filter or name from text that is known to be valid.
+validFilter :: Text -> TopicFilter
+validFilter = either (error . show) id . mkTopicFilter
+
+validName :: Text -> TopicName
+validName = either (error . show) id . mkTopicName
+
 -- | The reference and the library both give the spec's answer on every spec
 -- example.
 prop_referenceExamples :: Property
@@ -97,16 +125,16 @@ prop_referenceExamples = property do
   forM_ specExamples \(f, t, want) -> do
     annotate (Text.unpack f <> " against " <> Text.unpack t)
     refMatches f t === want
-    matches (TopicFilter f) (TopicName t) === want
+    matches (validFilter f) (validName t) === want
 
 prop_matchesReference :: Property
 prop_matchesReference = withTests 1000 $ property do
   MatchPair f t <- forAll genMatchPair
-  let want = refMatches f t
+  let want = refMatches (renderTopicFilter f) (renderTopicName t)
   cover 20 "matches" want
   cover 20 "does not match" (not want)
-  cover 5 "$ topic" (Text.take 1 t == "$")
-  matches (TopicFilter f) (TopicName t) === want
+  cover 5 "$ topic" (Text.take 1 (renderTopicName t) == "$")
+  matches f t === want
 
 -- | A topic name is non-empty, has no U+0000 and no wildcard (v5
 -- [MQTT-4.7.3-1], [MQTT-4.7.3-2], [MQTT-3.3.2-2]).
@@ -114,7 +142,7 @@ prop_topicNameValid :: Property
 prop_topicNameValid = withTests 1000 $ property do
   t <- forAll genFilterish
   cover 5 "valid" (isRight (refTopicName t))
-  mkTopicName t === (TopicName t <$ refTopicName t)
+  fmap renderTopicName (mkTopicName t) === (t <$ refTopicName t)
   where
     refTopicName :: Text -> Either TopicNameError ()
     refTopicName t
@@ -123,11 +151,48 @@ prop_topicNameValid = withTests 1000 $ property do
       | Text.any (`elem` ['+', '#']) t = Left TopicNameContainsWildcard
       | otherwise = Right ()
 
--- | The limit is 65,535 bytes of UTF-8 (v5 [MQTT-4.7.3-3]); the length is in
--- characters.
+-- | The limit is 65,535 bytes of UTF-8 (v5 [MQTT-4.7.3-3]).
 prop_topicNameLength :: Property
 prop_topicNameLength = property do
-  fmap lengthTopicName (mkTopicName (Text.replicate 65535 "a")) === Right 65535
+  fmap topicNameBytes (mkTopicName (Text.replicate 65535 "a")) === Right 65535
   mkTopicName (Text.replicate 65536 "a") === Left (TopicNameTooLong 65536)
   mkTopicName (Text.replicate 32768 "é") === Left (TopicNameTooLong 65536)
-  fmap lengthTopicName (mkTopicName (Text.replicate 32767 "é")) === Right 32767
+  fmap topicNameBytes (mkTopicName (Text.replicate 32767 "é")) === Right 65534
+
+-- | Rendering a structured name or filter and parsing it back gives the same
+-- value.
+prop_renderRoundTrip :: Property
+prop_renderRoundTrip = withTests 1000 $ property do
+  name <- forAll genTopicName
+  filt <- forAll genTopicFilter
+  mkTopicName (renderTopicName name) === Right name
+  mkTopicFilter (renderTopicFilter filt) === Right filt
+
+-- | The filter made from a name matches that name and no other.
+prop_exactFilterMatchesOnlyItself :: Property
+prop_exactFilterMatchesOnlyItself = withTests 1000 $ property do
+  name <- forAll genTopicName
+  other <- forAll genTopicName
+  matches (exactFilter name) name === True
+  matches (exactFilter name) other === (name == other)
+
+-- | Appending a level keeps the name within 65,535 bytes.
+prop_childTopicLimit :: Property
+prop_childTopicLimit = property do
+  let parent = validName (Text.replicate 65530 "a")
+  level4 <- either (error . show) pure (mkTopicLevel "abcd" :: Either TopicNameError TopicLevel)
+  level5 <- either (error . show) pure (mkTopicLevel "abcde" :: Either TopicNameError TopicLevel)
+  fmap topicNameBytes (childTopic parent level4) === Right 65535
+  childTopic parent level5 === Left (TopicNameTooLong 65536)
+
+-- | A level has no separator, wildcard or U+0000.
+prop_mkTopicLevelRejects :: Property
+prop_mkTopicLevelRejects = property do
+  levelOf "" === Right (TopicLevel "")
+  levelOf "a/b" === Left TopicNameContainsSeparator
+  levelOf "a+" === Left TopicNameContainsWildcard
+  levelOf "#" === Left TopicNameContainsWildcard
+  levelOf "a\0b" === Left TopicNameContainsNull
+  where
+    levelOf :: Text -> Either TopicNameError TopicLevel
+    levelOf = mkTopicLevel

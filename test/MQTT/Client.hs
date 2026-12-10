@@ -38,6 +38,7 @@ module MQTT.Client
   )
 where
 
+import Test.Vectors (named)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, tryPutMVar)
 import Control.Concurrent.STM (atomically, readTVarIO, writeTQueue)
@@ -60,6 +61,7 @@ import Test.Tasty (TestTree, testGroup)
 import MQTT.Client.Internal qualified as Internal
 import MQTT.Client.Session qualified as Session
 import MQTT.Client.Threads qualified as Threads
+import Network.MQTT.Topic (TopicName)
 import Network.MQTT
   ( Auth (..),
     AuthHandler,
@@ -76,7 +78,6 @@ import Network.MQTT
     SessionPolicy (..),
     TopicAlias (..),
     TopicAliasMaximum (..),
-    TopicName (..),
     Transport (..),
     closeReason,
     connect,
@@ -535,7 +536,7 @@ prop_serverCloses = property do
     observedResult observed === Connected (accepting MQTT50 False def)
     observedReason observed === Just (ByServer (serverCloseDisconnect row))
     serverReference (ClosedByServer (serverCloseDisconnect row)) === serverCloseReference row
-    wire (observedSent observed) === cleanConnect : [renderPacket (PublishPacket (Publish False Nothing outgoing)) | serverCloseOnPublish row]
+    wire (observedSent observed) === cleanConnect : [renderPacket (PublishPacket (Publish False Nothing (named outgoing))) | serverCloseOnPublish row]
     observedClosed observed === True
   where
     rows :: [ServerClose]
@@ -548,7 +549,7 @@ prop_serverCloses = property do
     moved :: Maybe Text.Text -> Disconnect
     moved reason = Disconnect ReasonServerMoved def {Disconnect.propServerReference = "other:1883", Disconnect.propReasonString = reason}
 
-    outgoing :: Message Publish.PublishProperties
+    outgoing :: Message TopicName Publish.PublishProperties
     outgoing = message "t" "x" AtMostOnce False
 
     closing :: ServerClose -> IO (Observed Bool)
@@ -859,17 +860,16 @@ prop_reconnectQuotaAliases = property do
     outcomes <- mapM (within . readMVar) [first, second]
     (outcomes,,) <$> sentPackets oldFake <*> sentPackets fake
   outcomes === [Just (Left NotConnected), Just (Left NotConnected)]
-  aliased oldSent === [(pid 1, False, TopicName "a", TopicAlias 1)]
-  aliased sentNew === [(pid 1, True, TopicName "a", TopicAlias 1), (pid 2, False, TopicName "", TopicAlias 1)]
+  aliased oldSent === [(pid 1, False, Publish.NamedWithAlias "a" (TopicAlias 1))]
+  aliased sentNew === [(pid 1, True, Publish.NamedWithAlias "a" (TopicAlias 1)), (pid 2, False, Publish.AliasOnly (TopicAlias 1))]
   where
     limits :: Word16 -> ConnAck.ConnAckProperties
     limits n = def {ConnAck.propReceiveMaximum = ReceiveMaximum n, ConnAck.propTopicAliasMaximum = TopicAliasMaximum 5}
 
-    aliased :: [Packet] -> [(Maybe PacketId, Bool, TopicName, TopicAlias)]
+    aliased :: [Packet] -> [(Maybe PacketId, Bool, Publish.PublishTopic)]
     aliased packets =
-      [ (publishPacketId p, publishDup p, messageTopic m, Publish.propTopicAlias (messageProperties m))
-      | PublishPacket p <- packets,
-        let m = publishMessage p
+      [ (publishPacketId p, publishDup p, messageTopic (publishMessage p))
+      | PublishPacket p <- packets
       ]
 
 -- | What 'prop_reconnectNoLoss' saw.
@@ -906,7 +906,7 @@ prop_reconnectNoLoss = property do
   [ackPacketId a | PubRecPacket a <- noLossNewSent r] === [PacketId 2]
   [ackPacketId a | PubCompPacket a <- noLossNewSent r] === [PacketId 1, PacketId 2]
   where
-    payloads :: [Maybe (Either Reason (Message Publish.PublishProperties))] -> [Maybe (Either Reason Payload)]
+    payloads :: [Maybe (Either Reason (Message TopicName Publish.PublishProperties))] -> [Maybe (Either Reason Payload)]
     payloads = map (fmap (fmap messagePayload))
 
 -- | The two handles share one request counter: the new client's is the old

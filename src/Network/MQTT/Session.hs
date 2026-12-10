@@ -32,6 +32,7 @@ import Data.Text.Encoding qualified as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word16, Word64, Word8)
 
+import Network.MQTT.Topic (TopicName)
 import Network.MQTT.Codec (Parsed (..), decodePacket, encodePacket)
 import Network.MQTT.Core
   ( ClientId (..),
@@ -45,8 +46,8 @@ import Network.MQTT.Engine (PublishWait (..), SavedFlow (..), Snapshot (..))
 import Network.MQTT.Engine.Expiry (ageSent, expiryInterval)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
-import Network.MQTT.Property (SessionExpiryInterval (..), TopicAlias (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..), PublishTopic (..))
+import Network.MQTT.Property (SessionExpiryInterval (..))
 
 data SessionStore = SessionStore
   { sessionLoad :: ClientId -> IO (Maybe ByteString)
@@ -90,7 +91,7 @@ encodeFlow version now flow =
         either (const Nothing) Just $
           encodePacket
             version
-            (PublishPacket Publish {publishDup = False, publishPacketId = Just packetId, publishMessage = message})
+            (PublishPacket Publish {publishDup = False, publishPacketId = Just packetId, publishMessage = message {messageTopic = Named (messageTopic message)}})
       pure
         ( word8 (publishKind wait)
             <> word16BE (packetIdValue packetId)
@@ -174,17 +175,20 @@ flowParser version now = do
         Decoded packet@(PublishPacket publish) rest -> do
           guard (ByteString.null rest && publishPacketId publish == Just packetId)
           guard (messageQoS (publishMessage publish) == waitQoS wait)
-          guard (propTopicAlias (messageProperties (publishMessage publish)) == NoTopicAlias)
-          guard (null (propSubscriptionIdentifiers (messageProperties (publishMessage publish))))
+          topic <- case messageTopic (publishMessage publish) of
+            Named name -> pure name
+            _ -> fail "outbound PUBLISH with a Topic Alias"
+          let message = (publishMessage publish) {messageTopic = topic}
+          guard (null (propSubscriptionIdentifiers (messageProperties message)))
           guard (isRight (encodePacket version packet))
-          pure (aged wait packetId deadline (publishMessage publish))
+          pure (aged wait packetId deadline message)
         _ -> fail "outbound PUBLISH does not decode"
 
     waitQoS :: PublishWait -> QoS
     waitQoS AwaitingAck = AtLeastOnce
     waitQoS AwaitingRec = ExactlyOnce
 
-    aged :: PublishWait -> PacketId -> Word64 -> Message PublishProperties -> Maybe SavedFlow
+    aged :: PublishWait -> PacketId -> Word64 -> Message TopicName PublishProperties -> Maybe SavedFlow
     aged wait packetId deadline message =
       SavedPublish wait packetId
         <$> ageSent wait (\interval -> min (toInteger interval) (toInteger deadline - toInteger now)) message

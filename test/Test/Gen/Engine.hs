@@ -80,7 +80,7 @@ import Network.MQTT.Packet.ConnAck (ConnAckProperties)
 import Network.MQTT.Packet.ConnAck qualified as CA
 import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Disconnect qualified as D
-import Network.MQTT.Packet.Publish (PublishProperties)
+import Network.MQTT.Packet.Publish (PublishProperties, PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as S
@@ -100,9 +100,8 @@ import Network.MQTT.Subscription
     SubscribeOptions (..),
     Subscription (..),
     SubscriptionFilter (..),
-    TopicFilter (..),
   )
-import Network.MQTT.Topic (TopicName (..))
+import Network.MQTT.Topic (TopicName, TopicLevel (..), TopicName (..), mkTopicFilter, mkTopicName)
 import Test.Engine (Trace (..), acceptFor, fresh, renderTraces, testConfig)
 import Test.Gen.Core (enumerated, genSmallText, genVersion)
 import Test.Gen.Packet qualified as Packet
@@ -212,7 +211,7 @@ data Step = Step
 
 data Action
   = Tick
-  | Publish (Message PublishProperties)
+  | Publish (Message TopicName PublishProperties)
   | Subscribe (NonEmpty Subscription) SubscribeProperties
   | Unsubscribe (NonEmpty SubscriptionFilter)
   | Disconnect D.Disconnect
@@ -266,7 +265,7 @@ data ConnAckMove = ConnAckMove
 
 -- | A PUBLISH from the server: the message, its Topic Alias, the topic an
 -- aliased one carries, DUP, and its identifier.
-data InboundMove = InboundMove (Message PublishProperties) InboundAlias AliasTopic Bool Pick
+data InboundMove = InboundMove (Message TopicName PublishProperties) InboundAlias AliasTopic Bool Pick
   deriving stock (Eq, Show)
 
 -- | No alias, one within our Topic Alias Maximum (the nth, round robin; none
@@ -481,24 +480,26 @@ inbound engine (InboundMove plain alias topic dup p) =
     ourMax :: Word16
     ourMax = negotiatedReceiveAliasMax (engineNegotiated engine)
 
-    aliased :: Message PublishProperties
+    aliased :: Message PublishTopic PublishProperties
     aliased = case alias of
-      NoAlias -> plain
-      InRange _ | ourMax == 0 -> plain
+      NoAlias -> plain {messageTopic = Named (messageTopic plain)}
+      InRange _ | ourMax == 0 -> plain {messageTopic = Named (messageTopic plain)}
       InRange n -> withAlias (n `mod` ourMax + 1)
       AboveMax -> withAlias (ourMax + 1)
 
-    withAlias :: Word16 -> Message PublishProperties
+    withAlias :: Word16 -> Message PublishTopic PublishProperties
     withAlias a =
       plain
-        { messageTopic = if empty a then TopicName "" else messageTopic plain,
-          messageProperties = (messageProperties plain) {P.propTopicAlias = TopicAlias a}
+        { messageTopic =
+            if empty a
+              then AliasOnly (TopicAlias a)
+              else NamedWithAlias (messageTopic plain) (TopicAlias a)
         }
 
     empty :: Word16 -> Bool
     empty a = case topic of
       WithTopic -> False
-      Reused -> Map.member a (engineAliasReceive engine)
+      Reused -> Map.member (TopicAlias a) (engineAliasReceive engine)
       Empty -> True
 
 method :: Engine -> AuthMove -> Maybe Text
@@ -749,14 +750,14 @@ genServerLimits = do
 
 -- | A message on one of three topics, so that a small Topic Alias Maximum
 -- runs out of aliases.
-genMessage :: Gen (Message PublishProperties)
+genMessage :: Gen (Message TopicName PublishProperties)
 genMessage = do
   qos <- enumerated
   topic <- Gen.element ["a", "b/c", "d/e/f"]
   retain <- Gen.frequency [(5, pure False), (1, pure True)]
   pure
     Message
-      { messageTopic = TopicName topic,
+      { messageTopic = either (error . show) id (mkTopicName topic),
         messagePayload = Payload "",
         messageQoS = qos,
         messageRetain = retain,
@@ -764,14 +765,12 @@ genMessage = do
       }
 
 -- | A publish request. A third carry a Message Expiry Interval of 0 to 5
--- seconds (v5 §3.3.2.3.3), short enough to run out; now and then one carries
--- its own Topic Alias, which the engine refuses.
-genPublish :: Gen (Message PublishProperties)
+-- seconds (v5 §3.3.2.3.3), short enough to run out.
+genPublish :: Gen (Message TopicName PublishProperties)
 genPublish = do
   m <- genMessage
   expiry <- Gen.frequency [(2, pure Nothing), (1, Just <$> Gen.word32 (Range.constant 0 5))]
-  callerAlias <- Gen.frequency [(15, pure NoTopicAlias), (1, pure (TopicAlias 1))]
-  pure m {messageProperties = def {P.propMessageExpiryInterval = maybe NoMessageExpiryInterval MessageExpiryInterval expiry, P.propTopicAlias = callerAlias}}
+  pure m {messageProperties = def {P.propMessageExpiryInterval = maybe NoMessageExpiryInterval MessageExpiryInterval expiry}}
 
 -- | One to three filters. On 5.0 the options are random (v5 §3.8.3.1), a
 -- filter is sometimes shared, and the properties sometimes carry a
@@ -796,7 +795,7 @@ genSubscribe version = Subscribe <$> nonEmpty subscription <*> properties
     properties = case version of
       MQTT311 -> pure def
       MQTT50 -> do
-        subId <- Gen.frequency [(3, pure Nothing), (2, integralToSubscriptionIdentifier <$> Gen.word32 (Range.constant 1 268435455))]
+        subId <- Gen.frequency [(3, pure NoSubscriptionIdentifier), (2, SubscriptionIdentifier <$> Gen.word32 (Range.constant 1 268435455))]
         pure def {S.propSubscriptionIdentifier = subId}
 
 genFilters :: ProtocolVersion -> Gen (NonEmpty SubscriptionFilter)
@@ -807,8 +806,8 @@ genFilters version = nonEmpty (genFilter version)
 genFilter :: ProtocolVersion -> Gen SubscriptionFilter
 genFilter version =
   Gen.frequency
-    [ (3, Gen.element (map (PlainFilter . TopicFilter) ["a/b", "a/#", "+"])),
-      (if version == MQTT50 then 1 else 0, pure (SharedSubscription (SharedFilter "g" (TopicFilter "a/#"))))
+    [ (3, Gen.element (map (PlainFilter . either (error . show) id . mkTopicFilter) ["a/b", "a/#", "+"])),
+      (if version == MQTT50 then 1 else 0, pure (SharedSubscription (SharedFilter "g" "a/#")))
     ]
 
 nonEmpty :: Gen a -> Gen (NonEmpty a)

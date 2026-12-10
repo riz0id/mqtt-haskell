@@ -44,7 +44,7 @@ main = do
 
   disconnect client
 
-reading :: Payload -> Message PublishProperties
+reading :: Payload -> Message TopicName PublishProperties
 reading payload =
   Message
     { messageTopic = "sensors/kitchen/temperature",

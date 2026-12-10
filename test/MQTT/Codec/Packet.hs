@@ -54,7 +54,6 @@ import Network.MQTT.Subscription
     SubscribeOptions (..),
     Subscription (..),
     SubscriptionFilter (..),
-    TopicFilter (..),
   )
 import Test.Gen.Core (genBytes, genPacketId, genSmallBytes, genVersion)
 import Test.Gen.Packet (Versioned (..), genPacket, genSubscribeOptions, genVersioned, packetName)
@@ -222,7 +221,7 @@ prop_subscribeOptionsByte = withTests 1000 $ property do
   v <- forAll genVersion
   o <- forAll (genSubscribeOptions v)
   i <- forAll genPacketId
-  let sub = Subscription (PlainFilter (TopicFilter "a")) o
+  let sub = Subscription (PlainFilter "a") o
   bs <- evalEither (encodePacket v (SubscribePacket (Subscribe i def (sub :| []))))
   ByteString.last bs === optionsByte o
   decodePacket v bs === Decoded (SubscribePacket (Subscribe i def (sub :| []))) mempty

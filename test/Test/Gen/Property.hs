@@ -45,7 +45,7 @@ import Network.MQTT.Property
     PacketSize,
     ReceiveMaximum,
     SessionExpiryInterval,
-    SubscriptionIdentifier,
+    SubscriptionIdentifier (NoSubscriptionIdentifier),
     TopicAlias (..),
     TopicAliasMaximum (..),
     WillDelayInterval (..),
@@ -152,13 +152,12 @@ genPublishProperties =
     <*> Gen.maybe genResponseTopic
     <*> Gen.maybe genSmallBytes
     <*> pure []
-    <*> Gen.choice [pure NoTopicAlias, genTopicAlias]
     <*> genUserProperties
 
 genSubscribeProperties :: Gen SubscribeProperties
 genSubscribeProperties =
   SubscribeProperties
-    <$> Gen.maybe genSubscriptionIdentifier
+    <$> Gen.choice [pure NoSubscriptionIdentifier, genSubscriptionIdentifier]
     <*> genUserProperties
 
 genUnsubscribeProperties :: Gen UnsubscribeProperties

@@ -16,6 +16,7 @@ module MQTT.Client.Threads
   )
 where
 
+import Test.Vectors (named)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, tryPutMVar)
 import Control.Exception (throwIO)
@@ -25,6 +26,8 @@ import Data.ByteString qualified as ByteString
 import Data.Default (def)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (nub, sort)
+import Data.List.NonEmpty (NonEmpty (..))
+import Network.MQTT.Topic (TopicName, TopicLevel (..))
 import Data.Maybe (isJust)
 import Hedgehog (Gen, Property, annotate, cover, evalEither, evalIO, forAll, forAllWith, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
@@ -53,9 +56,9 @@ import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Connect (ConnectProperties)
 import Network.MQTT.Packet.Connect qualified as Connect
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
-import Network.MQTT.Property (TopicAliasMaximum (..))
+import Network.MQTT.Property (TopicAlias (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Client
 import Test.Engine (accepting, renderPacket)
@@ -115,10 +118,10 @@ prop_frameReassembly = withTests 100 $ property do
   where
     -- The PUBLISH of the nth message: identifiers are distinct, so no QoS 2
     -- message is a duplicate of another.
-    inbound :: Int -> Message PublishProperties -> Packet
-    inbound n m = PublishPacket (Publish False (if messageQoS m == AtMostOnce then Nothing else Just (PacketId (fromIntegral n))) m)
+    inbound :: Int -> Message TopicName PublishProperties -> Packet
+    inbound n m = PublishPacket (Publish False (if messageQoS m == AtMostOnce then Nothing else Just (PacketId (fromIntegral n))) (named m))
 
-    rendered :: Int -> Message PublishProperties -> String
+    rendered :: Int -> Message TopicName PublishProperties -> String
     rendered n m = renderPacket (inbound n m) <> ", " <> show (ByteString.length (getPayload (messagePayload m))) <> " bytes"
 
     pieces :: [Int] -> ByteString -> [ByteString]
@@ -127,16 +130,16 @@ prop_frameReassembly = withTests 100 $ property do
 -- | A message the server may send us: no Topic Alias, since ours is 0, and
 -- no properties on 3.1.1. Some payloads are longer than a read; their bytes
 -- repeat every 53, so reads joined in the wrong order would show.
-genInbound :: ProtocolVersion -> Gen (Message PublishProperties)
+genInbound :: ProtocolVersion -> Gen (Message TopicName PublishProperties)
 genInbound version =
   normalise
     <$> genMessage Publish.propPayloadFormatIndicator genPublishProperties
     <*> Gen.frequency [(4, pure Nothing), (1, Just <$> Gen.int (Range.linear 4097 20000))]
   where
-    normalise :: Message PublishProperties -> Maybe Int -> Message PublishProperties
+    normalise :: Message TopicName PublishProperties -> Maybe Int -> Message TopicName PublishProperties
     normalise m size =
       m
-        { messageProperties = if version == MQTT311 then def else (messageProperties m) {Publish.propTopicAlias = NoTopicAlias},
+        { messageProperties = if version == MQTT311 then def else messageProperties m,
           messagePayload = maybe (messagePayload m) long size
         }
 
@@ -166,28 +169,28 @@ prop_inboundErrors = property do
     observed <- evalIO (runClient MQTT50 (onPublish (inboundAnswer row) (resuming MQTT50 False def)) (\t -> (options MQTT50 t) {optionsProperties = inboundProperties row}) publishing)
     fmap (fmap (fmap messagePayload)) (observedValue observed) === Just (Just (Left (ProtocolError (inboundCode row))))
     observedReason observed === Just (ProtocolError (inboundCode row))
-    wire (observedSent observed) === [cleanConnect, renderPacket (PublishPacket (Publish False Nothing outgoing)), disconnectOf (inboundCode row)]
+    wire (observedSent observed) === [cleanConnect, renderPacket (PublishPacket (Publish False Nothing (named outgoing))), disconnectOf (inboundCode row)]
   where
     rows :: [InboundError]
     rows =
-      [ InboundError "inboundAliasTooHigh" aliasMax2 [aliased (TopicName "t") (TopicAlias 3)] ReasonTopicAliasInvalid,
-        InboundError "inboundAliasUnknown" aliasMax2 [aliased (TopicName "") (TopicAlias 1)] ReasonProtocolError,
+      [ InboundError "inboundAliasTooHigh" aliasMax2 [aliased (NamedWithAlias "t" (TopicAlias 3))] ReasonTopicAliasInvalid,
+        InboundError "inboundAliasUnknown" aliasMax2 [aliased (AliasOnly (TopicAlias 1))] ReasonProtocolError,
         InboundError "oversizedInbound" def {Connect.propMaximumPacketSize = PacketSize 64} [sized 200, sized 1] ReasonPacketTooLarge
       ]
 
     aliasMax2 :: ConnectProperties
     aliasMax2 = def {Connect.propTopicAliasMaximum = TopicAliasMaximum 2}
 
-    aliased :: TopicName -> TopicAlias -> Packet
-    aliased topic alias = PublishPacket (Publish False Nothing (Message topic (Payload "in") AtMostOnce False def {Publish.propTopicAlias = alias}))
+    aliased :: PublishTopic -> Packet
+    aliased topic = PublishPacket (Publish False Nothing (Message topic (Payload "in") AtMostOnce False def))
 
     sized :: Int -> Packet
-    sized n = PublishPacket (Publish False Nothing (message "t" (ByteString.replicate n 0x78) AtMostOnce False))
+    sized n = PublishPacket (Publish False Nothing (named (message "t" (ByteString.replicate n 0x78) AtMostOnce False)))
 
-    outgoing :: Message PublishProperties
+    outgoing :: Message TopicName PublishProperties
     outgoing = message "t" "x" AtMostOnce False
 
-    publishing :: Client -> IO (Maybe (Either Reason (Message PublishProperties)))
+    publishing :: Client -> IO (Maybe (Either Reason (Message TopicName PublishProperties)))
     publishing client = publish client outgoing >> receiveNext client
 
 -- | What 'prop_pausedReceiveStaysOpen' saw.

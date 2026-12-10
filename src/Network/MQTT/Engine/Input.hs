@@ -12,6 +12,7 @@ import Network.MQTT.Codec (DecodeError)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
+import Network.MQTT.Topic (TopicName)
 import Network.MQTT.Packet (Packet)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (Connect)
@@ -23,7 +24,7 @@ import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
 
 data Command
   = CmdConnect RequestId Connect
-  | CmdPublish RequestId (Message PublishProperties)
+  | CmdPublish RequestId (Message TopicName PublishProperties)
   | CmdSubscribe RequestId (NonEmpty Subscription) SubscribeProperties
   | CmdUnsubscribe RequestId (NonEmpty SubscriptionFilter) UnsubscribeProperties
   | CmdDisconnect RequestId Disconnect

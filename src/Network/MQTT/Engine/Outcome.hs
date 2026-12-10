@@ -63,7 +63,6 @@ data LocalError
     -- ^ re-authentication needs an authenticated connection
   | AuthInProgress
     -- ^ an authentication exchange is already running
-  | TopicAliasNotAllowed
     -- ^ the message carries a Topic Alias property; the engine assigns
     -- outbound topic aliases itself (v5 §3.3.2.3.4), so nothing was sent
   | SubscriptionIdentifierNotAllowed

@@ -20,6 +20,7 @@ module MQTT.Engine.Session
   )
 where
 
+import Test.Vectors (named)
 import Data.Default (def)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -55,13 +56,13 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Property (TopicAliasMaximum (..), MessageExpiryInterval (..), ReceiveMaximum (..), SessionExpiryInterval (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription (SubscribeOptions (..), Subscription (..), SubscriptionFilter (..), TopicFilter (..), RetainHandling (..))
-import Network.MQTT.Topic (TopicName (..))
+import Network.MQTT.Subscription (SubscribeOptions (..), Subscription (..), SubscriptionFilter (..), RetainHandling (..))
+import Network.MQTT.Topic (TopicName, TopicLevel (..), TopicName (..))
 import Test.Engine
   ( Timed,
     Trace (..),
@@ -166,7 +167,7 @@ prop_sessionPresentRule = withTests 1000 $ property do
       map closeCode (closed outputs) === [Just ReasonProtocolError]
       engineConnState (traceEngine final) === Idle
     (True, True) -> do
-      sent outputs === [PublishPacket (Publish True (Just (PacketId 1)) (outbound AtLeastOnce))]
+      sent outputs === [PublishPacket (Publish True (Just (PacketId 1)) (named (outbound AtLeastOnce)))]
       completed outputs === [(finalRequest, ConnectResult connAck)]
       closed outputs === []
       engineConnState (traceEngine final) === Connected
@@ -296,7 +297,7 @@ prop_resumedLimitsRefused = property do
           (RequestId 5, LocalFailure QoSNotSupported),
           (RequestId 6, LocalFailure RetainNotSupported)
         ]
-  sent outputs === [PublishPacket (Publish True (Just (PacketId 3)) (outbound AtLeastOnce))]
+  sent outputs === [PublishPacket (Publish True (Just (PacketId 3)) (named (outbound AtLeastOnce)))]
 
 -- | A QoS 2 PUBLISH dropped on resume, above the new Maximum QoS, still ends
 -- by the protocol: its request fails once, the server's PUBREC for the
@@ -361,7 +362,7 @@ prop_resendQuota = property do
   sent (traceOutputs (traces !! 10)) === [resent 3]
   where
     resent :: Word16 -> Packet
-    resent p = PublishPacket (Publish True (Just (PacketId p)) (outbound AtLeastOnce))
+    resent p = PublishPacket (Publish True (Just (PacketId p)) (named (outbound AtLeastOnce)))
 
 -- | A publish still queued when the connection closes fails with
 -- 'NotConnected' and is never sent; the resumed session resends only the
@@ -386,7 +387,7 @@ prop_queuedFailAtClose = property do
   annotate (renderTraces traces)
   completed (traceOutputs (traces !! 5)) === [(RequestId 6, LocalFailure NotConnected), (RequestId 7, LocalFailure NotConnected)]
   length (engineWaitingPublishes (traceEngine (traces !! 5))) === 0
-  sent (traceOutputs (traces !! 7)) === [PublishPacket (Publish True (Just (PacketId 1)) (outbound AtLeastOnce))]
+  sent (traceOutputs (traces !! 7)) === [PublishPacket (Publish True (Just (PacketId 1)) (named (outbound AtLeastOnce)))]
   length (engineWaitingPublishes (traceEngine (traces !! 7))) === 0
 
 -- | The outbound alias table is cleared when a new connection starts. On
@@ -411,9 +412,9 @@ prop_outboundAliasReconnect = property do
           )
   annotate (renderTraces traces)
   sentAliases (traces !! 2) === [("t", Just 1)]
-  sentAliases (traces !! 3) === [("", Just 1)]
+  sentAliases (traces !! 3) === [(TopicName (TopicLevel "" :| []), Just 1)]
   length (engineAliasSend (traceEngine (traces !! 5))) === 0
-  sentAliases (traces !! 6) === [("t", Just 1), ("", Just 1)]
+  sentAliases (traces !! 6) === [("t", Just 1), (TopicName (TopicLevel "" :| []), Just 1)]
   where
     aliasMax :: ConnAckProperties
     aliasMax = def {ConnAck.propTopicAliasMaximum = TopicAliasMaximum 3}
@@ -456,7 +457,7 @@ prop_reconnectResets = property do
   length (engineAliasReceive connecting) === 0
   [flightPacketId f | f <- toList (engineInFlight connecting), Published AwaitingAck _ _ <- [flightStage f]] === [PacketId 1]
   toList (engineInboundQoS2 connecting) === [PacketId 7]
-  sent (traceOutputs (traces !! 7)) === [PublishPacket (Publish True (Just (PacketId 1)) (outbound AtLeastOnce))]
+  sent (traceOutputs (traces !! 7)) === [PublishPacket (Publish True (Just (PacketId 1)) (named (outbound AtLeastOnce)))]
   quotaLeft resumed === 1
   heldIds resumed === [PacketId 1]
   where
@@ -464,8 +465,8 @@ prop_reconnectResets = property do
     ours =
       (persistent MQTT50) {connectProperties = (connectProperties (persistent MQTT50)) {Connect.propTopicAliasMaximum = TopicAliasMaximum 3}}
 
-    aliased :: Message PublishProperties
-    aliased = (outbound AtMostOnce) {messageTopic = "b", messageProperties = def {Publish.propTopicAlias = TopicAlias 1}}
+    aliased :: Message PublishTopic PublishProperties
+    aliased = (outbound AtMostOnce) {messageTopic = NamedWithAlias "b" (TopicAlias 1)}
 
 -- | A QoS 1 publish with an interval of 3 is sent, and the session resumes 3
 -- seconds later. The resend has expired: it is not sent and its request
@@ -481,7 +482,7 @@ prop_expiryResendExpired = property do
   sent (traceOutputs resumed) === []
   map flightRequestId (toList (engineInFlight (traceEngine resumed))) === [Nothing]
   inUse (traceEngine resumed) === [PacketId 1]
-  sent (traceOutputs (last traces)) === [PublishPacket (Publish False (Just (PacketId 2)) (outbound AtLeastOnce))]
+  sent (traceOutputs (last traces)) === [PublishPacket (Publish False (Just (PacketId 2)) (named (outbound AtLeastOnce)))]
 
 -- | The identifier of a QoS 1 publish dropped on resume is freed by its
 -- PUBACK alone: a PUBCOMP changes nothing, so the next publish takes
@@ -502,7 +503,7 @@ prop_droppedFreedByPubAck = property do
           )
   annotate (renderTraces traces)
   inUse (traceEngine (traces !! 8)) === [PacketId 1]
-  sent (traceOutputs (traces !! 9)) === [PublishPacket (Publish False (Just (PacketId 2)) (outbound AtLeastOnce))]
+  sent (traceOutputs (traces !! 9)) === [PublishPacket (Publish False (Just (PacketId 2)) (named (outbound AtLeastOnce)))]
   traceOutputs (last traces) === []
   inUse (traceEngine (last traces)) === [PacketId 2]
 
@@ -524,8 +525,8 @@ prop_expiryQoS2Resend = property do
       resumed = last traces
   annotate (renderTraces traces)
   sent (traceOutputs resumed)
-    === [ PublishPacket (Publish True (Just (PacketId 1)) (expiring ExactlyOnce 1)),
-          PublishPacket (Publish True (Just (PacketId 2)) (expiring AtLeastOnce 5))
+    === [ PublishPacket (Publish True (Just (PacketId 1)) (named (expiring ExactlyOnce 1))),
+          PublishPacket (Publish True (Just (PacketId 2)) (named (expiring AtLeastOnce 5)))
         ]
   [r | (r, LocalFailure _) <- completed (traceOutputs resumed)] === []
   keptExpiries (traceEngine resumed) === [Just 3, Just 10]
@@ -569,7 +570,7 @@ prop_sessionKeptWhileOpen = property do
               [ Command (CmdConnect (RequestId 0) (connectFor MQTT50)),
                 Received (ConnAckPacket (accepting MQTT50 False def)),
                 Command (CmdPublish (RequestId 5) (outbound AtLeastOnce)),
-                Command (CmdSubscribe (RequestId 6) (Subscription (PlainFilter (TopicFilter "a/#")) options :| []) (def :: SubscribeProperties)),
+                Command (CmdSubscribe (RequestId 6) (Subscription (PlainFilter "a/#") options :| []) (def :: SubscribeProperties)),
                 Received (SubAckPacket (ackOf 2 0x01) {ackReason = ReasonCode 0x01 :| []}),
                 Received (inbound AtMostOnce 0),
                 Received PingRespPacket,
@@ -603,7 +604,7 @@ receiveMaximum :: Word16 -> ConnAckProperties
 receiveMaximum n = def {ConnAck.propReceiveMaximum = ReceiveMaximum n}
 
 -- | 'outbound' with this Message Expiry Interval.
-expiring :: QoS -> Word32 -> Message PublishProperties
+expiring :: QoS -> Word32 -> Message TopicName PublishProperties
 expiring qos n = (outbound qos) {messageProperties = def {Publish.propMessageExpiryInterval = MessageExpiryInterval n}}
 
 -- | The outbound packet identifiers in use.
@@ -617,11 +618,17 @@ heldIds engine = [flightPacketId f | f <- toList (engineInFlight engine), flight
 -- | The topics and Topic Aliases of the PUBLISHes a step sent.
 sentAliases :: Trace -> [(TopicName, Maybe Word16)]
 sentAliases t =
-  [ (messageTopic m, alias (Publish.propTopicAlias (messageProperties m)))
+  [ (name topic, alias topic)
   | PublishPacket p <- sent (traceOutputs t),
-    let m = publishMessage p
+    let topic = messageTopic (publishMessage p)
   ]
   where
-    alias :: TopicAlias -> Maybe Word16
-    alias NoTopicAlias = Nothing
-    alias (TopicAlias a) = Just a
+    name :: PublishTopic -> TopicName
+    name (Named n) = n
+    name (NamedWithAlias n _) = n
+    name (AliasOnly _) = TopicName (TopicLevel "" :| [])
+
+    alias :: PublishTopic -> Maybe Word16
+    alias (Named _) = Nothing
+    alias (NamedWithAlias _ a) = Just (getTopicAlias a)
+    alias (AliasOnly a) = Just (getTopicAlias a)

@@ -66,7 +66,7 @@ data EncodeError
   | InvalidProperties Text
   | NoLocalOnSharedSubscription
   | SharePrefixInPlainFilter Text
-  | WildcardInResponseTopic Text
+  | InvalidResponseTopic TopicNameError
   | PayloadNotUtf8 Text
   | AuthenticationDataWithoutMethod
   | PacketIdQoSMismatch

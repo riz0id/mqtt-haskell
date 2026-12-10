@@ -23,7 +23,7 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
-import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
@@ -36,7 +36,7 @@ import Network.MQTT.Property
     SessionExpiryInterval (..),
     TopicAliasMaximum (..),
     WillDelayInterval (..),
-    integralToSubscriptionIdentifier,
+    SubscriptionIdentifier (..),
   )
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
@@ -188,29 +188,29 @@ publishTests :: [TestTree]
 publishTests =
   concat
     [ golden "v3.1.1 QoS 0" MQTT311 ([0x30, 0x07, 0x00, 0x03] ++ str "a/b" ++ str "hi")
-        (PublishPacket (Publish False Nothing (msg "a/b" "hi" AtMostOnce False))),
+        (PublishPacket (Publish False Nothing (named (msg "a/b" "hi" AtMostOnce False)))),
       -- first byte 0x3B: DUP, QoS 1, RETAIN
       golden "v3.1.1 QoS 1, DUP, RETAIN" MQTT311 ([0x3B, 0x09, 0x00, 0x03] ++ str "a/b" ++ [0x00, 0x0A] ++ str "hi")
-        (PublishPacket (Publish True (Just (pid 10)) (msg "a/b" "hi" AtLeastOnce True))),
+        (PublishPacket (Publish True (Just (pid 10)) (named (msg "a/b" "hi" AtLeastOnce True)))),
       golden "v5 QoS 0" MQTT50 ([0x30, 0x08, 0x00, 0x03] ++ str "a/b" ++ [0x00] ++ str "hi")
-        (PublishPacket (Publish False Nothing (msg "a/b" "hi" AtMostOnce False))),
+        (PublishPacket (Publish False Nothing (named (msg "a/b" "hi" AtMostOnce False)))),
       golden "v5 QoS 2" MQTT50 ([0x34, 0x0A, 0x00, 0x03] ++ str "a/b" ++ [0x01, 0x02, 0x00] ++ str "hi")
-        (PublishPacket (Publish False (Just (pid 0x0102)) (msg "a/b" "hi" ExactlyOnce False))),
+        (PublishPacket (Publish False (Just (pid 0x0102)) (named (msg "a/b" "hi" ExactlyOnce False)))),
       golden "empty payload" MQTT311 ([0x30, 0x05, 0x00, 0x03] ++ str "a/b")
-        (PublishPacket (Publish False Nothing (msg "a/b" "" AtMostOnce False))),
+        (PublishPacket (Publish False Nothing (named (msg "a/b" "" AtMostOnce False)))),
       -- EF BB BF is U+FEFF and is kept, at the start of a string (v5
       -- [MQTT-1.5.4-3]): in the Topic Name, and in a User Property name and
       -- value (0x26; Property Length 14).
       golden "v5 topic starting with EF BB BF keeps U+FEFF [MQTT-1.5.4-3]" MQTT50
         ([0x30, 0x09, 0x00, 0x04, 0xEF, 0xBB, 0xBF] ++ str "a" ++ [0x00] ++ str "hi")
-        (PublishPacket (Publish False Nothing (msg "\65279a" "hi" AtMostOnce False))),
+        (PublishPacket (Publish False Nothing (named (msg "\65279a" "hi" AtMostOnce False)))),
       golden "v5 User Property starting with EF BB BF keeps U+FEFF [MQTT-1.5.4-3]" MQTT50
         ( [0x30, 0x12, 0x00, 0x01] ++ str "a" ++ [0x0E, 0x26, 0x00, 0x04, 0xEF, 0xBB, 0xBF] ++ str "k"
             ++ [0x00, 0x05, 0xEF, 0xBB, 0xBF] ++ str "vv"
         )
         ( PublishPacket
             ( Publish False Nothing
-                (msgWith "a" "" AtMostOnce False (def :: Publish.PublishProperties) {Publish.propUserProperties = [("\65279k", "\65279vv")]})
+                (named (msgWith "a" "" AtMostOnce False (def :: Publish.PublishProperties) {Publish.propUserProperties = [("\65279k", "\65279vv")]}))
             )
         ),
       -- Response Topic and Content Type are UTF-8 Encoded Strings (v5
@@ -225,13 +225,13 @@ publishTests =
     utf8Props =
       PublishPacket
         ( Publish False (Just (pid 3))
-            ( msgWith "a/b" "hi" AtLeastOnce False
+            (named ( msgWith "a/b" "hi" AtLeastOnce False
                 ( (def :: Publish.PublishProperties)
                     { Publish.propResponseTopic = Just "r\233ponse/\26085\26412/\128512",
                       Publish.propContentType = Just "text/plain; charset=\252tf-8 \8364"
                     }
                 )
-            )
+            ))
         )
 
 ackTests :: [TestTree]
@@ -288,11 +288,11 @@ subscribeTests =
       golden "v5 SUBSCRIBE Subscription Identifier" MQTT50
         ([0x82, 0x0E, 0x00, 0x0A, 0x05, 0x0B, 0xFF, 0xFF, 0xFF, 0x7F, 0x00, 0x03] ++ str "a/b" ++ [0x00])
         ( SubscribePacket
-            (Subscribe (pid 10) (def :: Subscribe.SubscribeProperties) {Subscribe.propSubscriptionIdentifier = integralToSubscriptionIdentifier (268435455 :: Int)} (sub (plain "a/b") AtMostOnce :| []))
+            (Subscribe (pid 10) (def :: Subscribe.SubscribeProperties) {Subscribe.propSubscriptionIdentifier = SubscriptionIdentifier 268435455} (sub (plain "a/b") AtMostOnce :| []))
         ),
       golden "v5 SUBSCRIBE shared filter" MQTT50 ([0x82, 0x10, 0x00, 0x0A, 0x00, 0x00, 0x0A] ++ str "$share/g/a" ++ [0x00])
         ( SubscribePacket
-            (Subscribe (pid 10) def (sub (SharedSubscription (SharedFilter "g" (TopicFilter "a"))) AtMostOnce :| []))
+            (Subscribe (pid 10) def (sub (SharedSubscription (SharedFilter "g" "a")) AtMostOnce :| []))
         ),
       golden "v3.1.1 SUBSCRIBE two filters" MQTT311 ([0x82, 0x0A, 0x00, 0x01, 0x00, 0x01] ++ str "a" ++ [0x00, 0x00, 0x01] ++ str "#" ++ [0x02])
         (SubscribePacket (Subscribe (pid 1) def (sub (plain "a") AtMostOnce :| [sub (plain "#") ExactlyOnce]))),

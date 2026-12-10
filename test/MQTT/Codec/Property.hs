@@ -34,7 +34,7 @@ prop_fieldsRoundTrip = withTests 1000 $ property do
   roundTrip ForConnect connectFields connectFromEntries genConnectProperties
   roundTrip ForWill willFields willFromEntries genWillProperties
   roundTrip ForConnack connAckFields connAckFromEntries genConnAckProperties
-  roundTrip ForPublish publishFields publishFromEntries genPublishProperties
+  roundTrip ForPublish (publishFields Nothing) publishFromEntries genPublishProperties
   roundTrip ForAck ackFields ackFromEntries genAckProperties
   roundTrip ForSubscribe subscribeFields subscribeFromEntries genSubscribeProperties
   roundTrip ForUnsubscribe unsubscribeFields unsubscribeFromEntries genUnsubscribeProperties

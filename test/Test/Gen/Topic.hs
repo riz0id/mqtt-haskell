@@ -2,7 +2,9 @@
 
 -- | Generators for topic names, topic filters and subscription filters.
 module Test.Gen.Topic
-  ( -- * Topic names
+  ( -- * Topic levels
+    genTopicLevel,
+    -- * Topic names
     genTopicName,
     genResponseTopic,
     -- * Filters
@@ -17,6 +19,7 @@ module Test.Gen.Topic
   )
 where
 
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen)
@@ -24,8 +27,15 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 
 import Network.MQTT.Core (ProtocolVersion (..))
-import Network.MQTT.Subscription (SharedFilter (..), SubscriptionFilter (..), TopicFilter (..))
-import Network.MQTT.Topic (TopicName (..))
+import Network.MQTT.Subscription (SharedFilter (..), SubscriptionFilter (..))
+import Network.MQTT.Topic
+  ( FilterLevel (..),
+    TopicFilter (..),
+    TopicLevel (..),
+    TopicName (..),
+    mkTopicFilter,
+    renderTopicFilter
+  )
 import Test.Gen.Core (genChar)
 
 --------------------------------------------------------------------------------
@@ -44,17 +54,21 @@ genLevelChar = avoid <$> genChar
 genLevel :: Gen Text
 genLevel = Gen.text (Range.linear 0 4) genLevelChar
 
--- | Levels joined with @/@; an empty name becomes @a@, since a name has at
--- least one character.
-joinLevels :: [Text] -> Text
-joinLevels levels = case Text.intercalate "/" levels of
-  "" -> "a"
-  t -> t
+-- | A topic level, possibly empty.
+genTopicLevel :: Gen TopicLevel
+genTopicLevel = TopicLevel <$> genLevel
 
 -- | A valid topic name: one to four levels of any characters but @+@, @#@ and
--- U+0000.
+-- U+0000. A name that would be a single empty level becomes @a@, since a name
+-- has at least one character.
 genTopicName :: Gen TopicName
-genTopicName = TopicName . joinLevels <$> Gen.list (Range.linear 1 4) genLevel
+genTopicName = do
+  levels <- Gen.list (Range.linear 1 4) genLevel
+  pure (TopicName (NonEmpty.fromList (TopicLevel <$> noLoneEmpty levels)))
+  where
+    noLoneEmpty :: [Text] -> [Text]
+    noLoneEmpty [""] = ["a"]
+    noLoneEmpty levels = levels
 
 -- | A Response Topic has no wildcards (v5 [MQTT-3.3.2-14]).
 genResponseTopic :: Gen TopicName
@@ -63,9 +77,19 @@ genResponseTopic = genTopicName
 -- | A valid topic filter: levels, some of them @+@, and perhaps a final @#@.
 genTopicFilter :: Gen TopicFilter
 genTopicFilter = do
-  levels <- Gen.list (Range.linear 1 4) (Gen.frequency [(3, genLevel), (1, pure "+")])
+  levels <- Gen.list (Range.linear 1 4) (Gen.frequency [(3, Literal <$> genTopicLevel), (1, pure AnyLevel)])
   hash <- Gen.bool
-  pure (TopicFilter (joinLevels (if hash then init levels <> ["#"] else levels)))
+  pure
+    TopicFilter
+      { filterLevels = if hash then init levels else lone levels,
+        filterMultiLevel = hash
+      }
+  where
+    -- A filter that would be a single empty level is a single @a@ instead,
+    -- since a filter has at least one character.
+    lone :: [FilterLevel] -> [FilterLevel]
+    lone [Literal (TopicLevel "")] = [Literal (TopicLevel "a")]
+    lone levels = levels
 
 -- | A share name: non-empty, no @/@, @+@, @#@ or U+0000 (v5 §4.8.2).
 genShareGroup :: Gen Text
@@ -85,17 +109,18 @@ genPlainFilter :: Gen TopicFilter
 genPlainFilter = notShare <$> genTopicFilter
   where
     notShare :: TopicFilter -> TopicFilter
-    notShare (TopicFilter t)
-      | "$share/" `Text.isPrefixOf` t = TopicFilter ("a" <> t)
-      | otherwise = TopicFilter t
+    notShare filt
+      | "$share/" `Text.isPrefixOf` renderTopicFilter filt =
+          either (error . show) id (mkTopicFilter ("a" <> renderTopicFilter filt))
+      | otherwise = filt
 
 --------------------------------------------------------------------------------
 
 -- | A topic and a filter derived from it, so that they match about half the
 -- time.
 data MatchPair = MatchPair
-  { pairFilter :: Text,
-    pairTopic :: Text
+  { pairFilter :: TopicFilter,
+    pairTopic :: TopicName
   }
   deriving stock (Eq, Show)
 
@@ -119,16 +144,18 @@ genMatchPair = do
   hashAt <- Gen.choice [pure Nothing, Just <$> Gen.int (Range.constant 0 (length topic))]
   extra <- Gen.list (Range.constant 0 1) genSmallLevel
   let levels = zipWith apply edits topic
-      filt = maybe (levels <> extra) (\k -> take k levels <> ["#"]) hashAt
-  pure MatchPair {pairFilter = Text.intercalate "/" filt, pairTopic = Text.intercalate "/" topic}
+      filt = case hashAt of
+        Nothing -> TopicFilter (levels <> (Literal . TopicLevel <$> extra)) False
+        Just k -> TopicFilter (take k levels) True
+  pure MatchPair {pairFilter = filt, pairTopic = TopicName (NonEmpty.fromList (TopicLevel <$> topic))}
   where
     genEdit :: Gen Edit
     genEdit = Gen.frequency [(3, pure Keep), (2, pure Plus), (2, Change <$> genSmallLevel)]
 
-    apply :: Edit -> Text -> Text
-    apply Keep level = level
-    apply Plus _ = "+"
-    apply (Change level) _ = level
+    apply :: Edit -> Text -> FilterLevel
+    apply Keep level = Literal (TopicLevel level)
+    apply Plus _ = AnyLevel
+    apply (Change level) _ = Literal (TopicLevel level)
 
 -- | Text over a tiny alphabet of the characters that decide validity, so that
 -- valid and invalid filters, names and shared subscriptions are all common.

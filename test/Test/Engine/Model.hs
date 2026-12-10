@@ -46,6 +46,7 @@ module Test.Engine.Model
   )
 where
 
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.List (mapAccumL, nub)
@@ -76,7 +77,7 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as D
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as S
@@ -93,9 +94,8 @@ import Network.MQTT.Subscription
   ( SharedFilter (..),
     Subscription (..),
     SubscriptionFilter (..),
-    TopicFilter (..),
   )
-import Network.MQTT.Topic (TopicName (..))
+import Network.MQTT.Topic (TopicLevel (..), TopicName (..), renderTopicFilter, renderTopicName)
 import Test.Engine (Trace (..), closeCode, closed, completed, delivered, renderOutput, sent, testConfig)
 
 -- Invariant -------------------------------------------------------------------
@@ -244,7 +244,7 @@ data Model = Model
     -- ^ the server's Topic Alias Maximum; 0 when absent or with no connection
     modelAliases :: [(Word16, TopicName)],
     -- ^ outbound topic aliases defined on this connection
-    modelRequested :: [(RequestId, (Word64, Message PublishProperties))],
+    modelRequested :: [(RequestId, (Word64, Message TopicName PublishProperties))],
     -- ^ every publish request so far, with its time
     modelCompleted :: [RequestId],
     modelAuthMethod :: Maybe Text,
@@ -323,8 +323,8 @@ data Conn
 
 -- | Why an outbound packet identifier is in use.
 data Stage
-  = AwaitPuback (Message PublishProperties)
-  | AwaitPubrec (Message PublishProperties)
+  = AwaitPuback (Message TopicName PublishProperties)
+  | AwaitPubrec (Message TopicName PublishProperties)
   | AwaitPubcomp
   | AwaitSuback Int
   | AwaitUnsuback Int
@@ -342,7 +342,7 @@ publishStage _ = False
 
 -- | What the engine must do with a PUBLISH it receives on an open connection.
 data Verdict
-  = Accept (Maybe PacketId) (Message PublishProperties)
+  = Accept (Maybe PacketId) (Message TopicName PublishProperties)
   | Duplicate
   | Refuse Invariant ReasonCode
 
@@ -514,20 +514,23 @@ verdict model p =
 
 -- | The topic an inbound PUBLISH stands for, with the alias table once it is
 -- read; or the reason code it closes with.
-resolveInbound :: Model -> Message PublishProperties -> Either ReasonCode ([(Word16, TopicName)], Message PublishProperties)
+resolveInbound :: Model -> Message PublishTopic PublishProperties -> Either ReasonCode ([(Word16, TopicName)], Message TopicName PublishProperties)
 resolveInbound model m =
-  case P.propTopicAlias (messageProperties m) of
-    NoTopicAlias
-      | empty -> Left (ReasonCode 0x82)
-      | otherwise -> Right (table, m)
-    TopicAlias a
-      | a == 0 || a > modelOurAliasMax model -> Left (ReasonCode 0x94)
-      | empty -> maybe (Left (ReasonCode 0x82)) (Right . (table,) . resolved) (lookup a table)
-      | otherwise -> Right ((a, messageTopic m) : filter ((/= a) . fst) table, resolved (messageTopic m))
+  case messageTopic m of
+    Named topic
+      | Text.null (renderTopicName topic) -> Left (ReasonCode 0x82)
+      | otherwise -> Right (table, m {messageTopic = topic})
+    NamedWithAlias topic alias
+      | badAlias alias -> Left (ReasonCode 0x94)
+      | otherwise -> Right ((getTopicAlias alias, topic) : filter ((/= getTopicAlias alias) . fst) table, m {messageTopic = topic})
+    AliasOnly alias
+      | badAlias alias -> Left (ReasonCode 0x94)
+      | otherwise -> maybe (Left (ReasonCode 0x82)) (\topic -> Right (table, m {messageTopic = topic})) (lookup (getTopicAlias alias) table)
   where
     table = modelInboundAliases model
-    empty = Text.null (getTopicName (messageTopic m))
-    resolved topic = m {messageTopic = topic, messageProperties = (messageProperties m) {P.propTopicAlias = NoTopicAlias}}
+
+    badAlias :: TopicAlias -> Bool
+    badAlias alias = getTopicAlias alias == 0 || getTopicAlias alias > modelOurAliasMax model
 
 -- | Check one output against the model, then apply it.
 output :: Trace -> Model -> Output -> (Model, [(Invariant, String)])
@@ -590,34 +593,38 @@ resolveAliases model packet =
   case packet of
     PublishPacket p ->
       let msg = publishMessage p
-          props = messageProperties msg
-          topic = messageTopic msg
-          empty = Text.null (getTopicName topic)
-          resolve topic' = PublishPacket p {publishMessage = msg {messageTopic = topic', messageProperties = props {P.propTopicAlias = NoTopicAlias}}}
-       in case P.propTopicAlias props of
-            NoTopicAlias ->
-              (model, [(TopicAliases, "empty Topic Name with no Topic Alias (v5 §3.3.2.1)") | empty], packet)
-            TopicAlias alias ->
-              let range =
-                    [ ( TopicAliases,
-                        "Topic Alias " ++ show alias ++ " outside 1 to the server's Topic Alias Maximum "
-                          ++ show (modelAliasMax model)
-                      )
-                    | alias == 0 || fromIntegral alias > modelAliasMax model
-                    ]
-               in case lookup alias (modelAliases model) of
-                    Nothing
-                      | empty ->
-                          (model, range ++ [(TopicAliases, "Topic Alias " ++ show alias ++ " used before it was defined")], packet)
-                      | otherwise -> (model {modelAliases = (alias, topic) : modelAliases model}, range, resolve topic)
-                    Just defined
-                      | empty || defined == topic -> (model, range, resolve defined)
-                      | otherwise ->
-                          ( model {modelAliases = (alias, topic) : filter ((/= alias) . fst) (modelAliases model)},
-                            range ++ [(TopicAliases, "Topic Alias " ++ show alias ++ " defined as " ++ show defined ++ " sent with " ++ show topic)],
-                            resolve topic
-                          )
+          resolve topic' = PublishPacket p {publishMessage = msg {messageTopic = Named topic'}}
+       in case messageTopic msg of
+            Named topic ->
+              (model, [(TopicAliases, "empty Topic Name with no Topic Alias (v5 §3.3.2.1)") | Text.null (renderTopicName topic)], packet)
+            NamedWithAlias topic alias -> useAlias p alias (Just topic)
+            AliasOnly alias -> useAlias p alias Nothing
     _ -> (model, [], packet)
+  where
+    useAlias :: Publish -> TopicAlias -> Maybe TopicName -> (Model, [(Invariant, String)], Packet)
+    useAlias p alias sent =
+      let number = getTopicAlias alias
+          resolve topic' = PublishPacket p {publishMessage = (publishMessage p) {messageTopic = Named topic'}}
+          range =
+            [ ( TopicAliases,
+                "Topic Alias " ++ show number ++ " outside 1 to the server's Topic Alias Maximum "
+                  ++ show (modelAliasMax model)
+              )
+            | number == 0 || fromIntegral number > modelAliasMax model
+            ]
+       in case (lookup number (modelAliases model), sent) of
+            (Nothing, Nothing) ->
+              (model, range ++ [(TopicAliases, "Topic Alias " ++ show number ++ " used before it was defined")], PublishPacket p)
+            (Nothing, Just topic) ->
+              (model {modelAliases = (number, topic) : modelAliases model}, range, resolve topic)
+            (Just defined, Nothing) -> (model, range, resolve defined)
+            (Just defined, Just topic)
+              | defined == topic -> (model, range, resolve defined)
+              | otherwise ->
+                  ( model {modelAliases = (number, topic) : filter ((/= number) . fst) (modelAliases model)},
+                    range ++ [(TopicAliases, "Topic Alias " ++ show number ++ " defined as " ++ show defined ++ " sent with " ++ show topic)],
+                    resolve topic
+                  )
 
 -- | Apply a sent packet to the model. A CONNECT with Clean Start 1 discards
 -- the session state when it is sent (v5 [MQTT-3.1.2-4]). The request an
@@ -654,7 +661,7 @@ sentPacket t packet model =
           }
     PublishPacket p
       | Just pid <- publishPacketId p ->
-          let msg = publishMessage p
+          let msg = plainMessage (publishMessage p)
               stage = if messageQoS msg == ExactlyOnce then AwaitPubrec msg else AwaitPuback msg
               counted =
                 model
@@ -740,7 +747,7 @@ checkSend resume version model packet =
         Just stage -> [(UniquePacketIds, "identifier " ++ pidText pid ++ " already in use: " ++ show stage)]
 
     publish p =
-      let msg = publishMessage p
+      let msg = plainMessage (publishMessage p)
           dup = publishDup p
        in case publishPacketId p of
             Nothing
@@ -846,13 +853,13 @@ checkLimits version before packet =
         (used, what) <-
           [ (any wildcard filters && not (modelWildcardAvailable before), "a wildcard (v5 §3.2.2.3.11)"),
             (any shared filters && not (modelSharedAvailable before), "a shared subscription (v5 §3.2.2.3.13)"),
-            (isJust (S.propSubscriptionIdentifier (subscribeProperties s)) && not (modelSubIdAvailable before), "a Subscription Identifier (v5 §3.2.2.3.12)")
+            (S.propSubscriptionIdentifier (subscribeProperties s) /= NoSubscriptionIdentifier && not (modelSubIdAvailable before), "a Subscription Identifier (v5 §3.2.2.3.12)")
           ],
         used
       ]
     wildcard f = Text.any (\c -> c == '+' || c == '#') (filterText f)
-    filterText (PlainFilter (TopicFilter text)) = text
-    filterText (SharedSubscription (SharedFilter _ (TopicFilter text))) = text
+    filterText (PlainFilter filt) = renderTopicFilter filt
+    filterText (SharedSubscription (SharedFilter _ filt)) = renderTopicFilter filt
     shared (SharedSubscription _) = True
     shared (PlainFilter _) = False
     -- The model after the send holds the publish's unit of quota.
@@ -887,7 +894,7 @@ countdown t model packet =
               case expected requestedAt m of
                 Nothing -> [(ExpiryCountdown, "PUBLISH sent " ++ show (waited requestedAt) ++ " s after its request, past its Message Expiry Interval")]
                 Just e
-                  | e /= publishMessage p -> [(ExpiryCountdown, "first send carries " ++ show (publishMessage p) ++ ", expected " ++ show e)]
+                  | e /= plainMessage (publishMessage p) -> [(ExpiryCountdown, "first send carries " ++ show (publishMessage p) ++ ", expected " ++ show e)]
                   | otherwise -> []
     _ -> []
   where
@@ -897,7 +904,7 @@ countdown t model packet =
     waited :: Word64 -> Word64
     waited requestedAt = (now - requestedAt) `div` 1000000000
 
-    expected :: Word64 -> Message PublishProperties -> Maybe (Message PublishProperties)
+    expected :: Word64 -> Message TopicName PublishProperties -> Maybe (Message TopicName PublishProperties)
     expected requestedAt m =
       case getMessageExpiryInterval (P.propMessageExpiryInterval (messageProperties m)) of
         Nothing -> Just m
@@ -1031,7 +1038,7 @@ expiredOnTime model t =
     toWord64 :: Word32 -> Word64
     toWord64 = fromIntegral
 
-expiryOf :: Message PublishProperties -> Maybe Word32
+expiryOf :: Message TopicName PublishProperties -> Maybe Word32
 expiryOf = getMessageExpiryInterval . P.propMessageExpiryInterval . messageProperties
 
 -- | The engine's own record agrees: no identifier is held twice, and the
@@ -1191,3 +1198,13 @@ textToMaybe t
 
 pidText :: PacketId -> String
 pidText (PacketId p) = show p
+
+-- | A PUBLISH's message as the application names it: the topic it names, and
+-- empty when an alias alone stands for it.
+plainMessage :: Message PublishTopic p -> Message TopicName p
+plainMessage m = m {messageTopic = named (messageTopic m)}
+  where
+    named :: PublishTopic -> TopicName
+    named (Named name) = name
+    named (NamedWithAlias name _) = name
+    named (AliasOnly _) = TopicName (TopicLevel Text.empty :| [])

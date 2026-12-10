@@ -27,6 +27,7 @@ import Hedgehog.Range qualified as Range
 import Nanotime (MonoTime (..))
 import Test.Tasty (TestTree, testGroup)
 
+import Network.MQTT.Topic (TopicName)
 import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine (Engine (..), PublishWait (..), SavedFlow (..), Snapshot (..), restoredEngine, savedFlows, snapshot)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
@@ -302,8 +303,8 @@ prop_restoredAgesInProcess = property do
 --------------------------------------------------------------------------------
 
 -- | 'outbound' with this Message Expiry Interval.
-expiring :: QoS -> Word32 -> Message PublishProperties
+expiring :: QoS -> Word32 -> Message TopicName PublishProperties
 expiring qos n = (outbound qos) {messageProperties = def {Publish.propMessageExpiryInterval = MessageExpiryInterval n}}
 
-expiryOf :: Message PublishProperties -> Maybe Word32
+expiryOf :: Message topic PublishProperties -> Maybe Word32
 expiryOf = getMessageExpiryInterval . Publish.propMessageExpiryInterval . messageProperties

@@ -27,6 +27,7 @@ import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Subscription
+import Network.MQTT.Topic (renderTopicFilter)
 import Test.Gen.Property (genRetainHandling)
 import Test.Gen.Topic (genFilterish, genSubscriptionFilter, genTopicFilter)
 import Test.Laws (laws)
@@ -49,6 +50,10 @@ tests =
     ]
 
 --------------------------------------------------------------------------------
+
+-- | A filter known to be valid, from text.
+tf :: Text -> TopicFilter
+tf = either (error . show) id . mkTopicFilter
 
 -- | A filter is non-empty and has no U+0000; @+@ is a whole level, and @#@ is
 -- a whole level and the last one. The first bad level decides the error.
@@ -79,14 +84,14 @@ refShareGroup g
 -- filter is checked before the name (v5 §4.8.2).
 refParse :: Text -> Either SubscriptionFilterError SubscriptionFilter
 refParse t = case Text.stripPrefix "$share/" t of
-  Nothing -> PlainFilter (TopicFilter t) <$ first SubscriptionFilterInvalidFilter (refTopicFilter t)
+  Nothing -> PlainFilter (tf t) <$ first SubscriptionFilterInvalidFilter (refTopicFilter t)
   Just rest -> case Text.breakOn "/" rest of
     (_, "") -> Left SubscriptionFilterShareWithoutFilter
     (name, slashed) -> do
       let filt = Text.drop 1 slashed
       first SubscriptionFilterInvalidFilter (refTopicFilter filt)
       first SubscriptionFilterInvalidShareName (refShareGroup name)
-      pure (SharedSubscription (SharedFilter name (TopicFilter filt)))
+      pure (SharedSubscription (SharedFilter name (tf filt)))
 
 --------------------------------------------------------------------------------
 
@@ -95,7 +100,7 @@ prop_topicFilterValid = withTests 1000 $ property do
   spec "MQTT-4.7.1-1, MQTT-4.7.1-2, MQTT-4.7.3-1, MQTT-4.7.3-2"
   t <- forAll genFilterish
   cover 10 "valid" (isRight (refTopicFilter t))
-  mkTopicFilter t === (TopicFilter t <$ refTopicFilter t)
+  fmap renderTopicFilter (mkTopicFilter t) === (t <$ refTopicFilter t)
 
 prop_sharedFilterValid :: Property
 prop_sharedFilterValid = withTests 1000 $ property do
@@ -134,7 +139,7 @@ prop_queries = withTests 1000 $ property do
   isShared f === case f of
     SharedSubscription {} -> True
     PlainFilter {} -> False
-  hasWildcard f === Text.any (`elem` ['+', '#']) (getTopicFilter (inner f))
+  hasWildcard f === Text.any (`elem` ['+', '#']) (renderTopicFilter (inner f))
   where
     inner :: SubscriptionFilter -> TopicFilter
     inner (PlainFilter t) = t
@@ -146,9 +151,6 @@ prop_parseExamples = property do
     annotate (show input)
     parseSubscriptionFilter input === want
   where
-    tf :: Text -> TopicFilter
-    tf = TopicFilter
-
     rows :: [(Text, Either SubscriptionFilterError SubscriptionFilter)]
     rows =
       [ ("a/+/c", Right (PlainFilter (tf "a/+/c"))),
@@ -167,6 +169,6 @@ prop_parseExamples = property do
 -- | The limit is 65,535 bytes of UTF-8 (v5 [MQTT-4.7.3-3]).
 prop_topicFilterLength :: Property
 prop_topicFilterLength = property do
-  mkTopicFilter (Text.replicate 65535 "a") === Right (TopicFilter (Text.replicate 65535 "a"))
+  mkTopicFilter (Text.replicate 65535 "a") === Right (tf (Text.replicate 65535 "a"))
   mkTopicFilter (Text.replicate 65536 "a") === Left (TopicFilterTooLong 65536)
   mkTopicFilter (Text.replicate 32768 "é") === Left (TopicFilterTooLong 65536)

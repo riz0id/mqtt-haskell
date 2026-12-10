@@ -37,7 +37,7 @@ data Connect = Connect
     -- ^ seconds; 0 disables keep-alive
   , connectClientId :: ClientId
     -- ^ client identifier; may be empty in MQTT 5.0
-  , connectWill :: Maybe (Message WillProperties)
+  , connectWill :: Maybe (Message TopicName WillProperties)
     -- ^ Will message, published by the server if the connection ends abnormally
   , connectUserName :: Maybe Text
     -- ^ user name, if the client supplies one

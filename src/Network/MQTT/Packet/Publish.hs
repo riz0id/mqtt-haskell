@@ -1,6 +1,8 @@
 module Network.MQTT.Packet.Publish
   ( -- * Publish
     Publish (..),
+    -- * PublishTopic
+    PublishTopic (..),
     -- * PublishProperties
     PublishProperties (..),
     -- ** Basic Operations
@@ -25,9 +27,22 @@ data Publish = Publish
     -- ^ set only when the packet is a redelivery
   , publishPacketId :: Maybe PacketId
     -- ^ 'Nothing' exactly when the QoS is 0
-  , publishMessage :: Message PublishProperties
+  , publishMessage :: Message PublishTopic PublishProperties
     -- ^ the message carried by the packet
   }
+  deriving stock (Eq, Ord, Show)
+
+-- PublishTopic ----------------------------------------------------------------
+
+-- | The topic of a PUBLISH on the wire. A Topic Alias (v5 §3.3.2.3.4) can
+-- stand in for the topic name, so the topic is a name, an alias, or both.
+data PublishTopic
+  = Named TopicName
+    -- ^ the topic name, with no alias
+  | NamedWithAlias TopicName TopicAlias
+    -- ^ the topic name, and an alias to define for it
+  | AliasOnly TopicAlias
+    -- ^ an empty topic name, with an alias the receiver already holds
   deriving stock (Eq, Ord, Show)
 
 -- PublishProperties -----------------------------------------------------------
@@ -53,8 +68,6 @@ data PublishProperties = PublishProperties
     -- ^ 0x09, Binary Data
   , propSubscriptionIdentifiers :: [SubscriptionIdentifier]
     -- ^ 0x0B, Variable Byte Integer; repeatable
-  , propTopicAlias :: TopicAlias
-    -- ^ 0x23, Two Byte Integer
   , propUserProperties :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable
     --
@@ -79,6 +92,5 @@ defaultPublishProperties =
     , propResponseTopic = def
     , propCorrelationData = def
     , propSubscriptionIdentifiers = def
-    , propTopicAlias = def
     , propUserProperties = def
     }

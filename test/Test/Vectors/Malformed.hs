@@ -86,6 +86,12 @@ tests =
           bothV "PUBLISH QoS 1 with packet identifier 0" ProtocolError ([0x32, 0x07, 0x00, 0x03] ++ str "a/b" ++ [0x00, 0x00]),
           forV "SUBSCRIBE with packet identifier 0" ProtocolError (\v -> frame 0x82 ([0x00, 0x00] ++ emptyProps v ++ [0x00, 0x03] ++ str "a/b" ++ [0x01])),
           bothV "UNSUBACK with packet identifier 0" ProtocolError [0xB0, 0x02, 0x00, 0x00],
+          -- A Response Topic is a topic name, so a wildcard or an empty one is a
+          -- Protocol Error (v5 MQTT-3.3.2-14).
+          [ failsWith "PUBLISH Response Topic with + (5.0)" MQTT50 ProtocolError (frame 0x30 ([0x00, 0x01] ++ str "t" ++ [0x06, 0x08, 0x00, 0x03] ++ str "r/+")),
+            failsWith "PUBLISH Response Topic with # (5.0)" MQTT50 ProtocolError (frame 0x30 ([0x00, 0x01] ++ str "t" ++ [0x06, 0x08, 0x00, 0x03] ++ str "r/#")),
+            failsWith "PUBLISH Response Topic empty (5.0)" MQTT50 ProtocolError (frame 0x30 ([0x00, 0x01] ++ str "t" ++ [0x03, 0x08, 0x00, 0x00]))
+          ],
           -- Bodies.
           bothV "PINGREQ with a body" MalformedPacket [0xC0, 0x01, 0x00],
           bothV "PINGRESP with a body" MalformedPacket [0xD0, 0x01, 0x00],

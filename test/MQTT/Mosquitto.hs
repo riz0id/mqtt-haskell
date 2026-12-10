@@ -48,7 +48,6 @@ import Data.Default (def)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Maybe (maybeToList)
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -105,7 +104,7 @@ import Network.MQTT.Subscription
     TopicFilter (..),
   )
 import Network.MQTT.Property (TopicAliasMaximum (..), WillDelayInterval (..))
-import Network.MQTT.Topic (matches)
+import Network.MQTT.Topic (TopicName, TopicLevel (..), matches, mkTopicFilter, mkTopicName, renderTopicFilter, renderTopicName)
 import Test.Client
   ( Reason (..),
     Result (..),
@@ -193,6 +192,13 @@ fresh version name = (\u -> scoped version name <> "/" <> Text.pack (show (hashU
 under :: Text -> Text -> Text
 under prefix rest = prefix <> "/" <> rest
 
+-- | A topic name or filter from text that is known to be valid.
+topicOf :: Text -> TopicName
+topicOf = either (error . show) id . mkTopicName
+
+filterOf :: Text -> TopicFilter
+filterOf = either (error . show) id . mkTopicFilter
+
 -- | A clean session with this scoped client identifier.
 clientOf :: ProtocolVersion -> Text -> Transport -> ConnectOptions
 clientOf version name transport = (options version transport) {optionsClientId = ClientId (scoped version name)}
@@ -241,12 +247,12 @@ cleanUp :: ProtocolVersion -> Text -> IO ()
 cleanUp version name = withClient (clientOf version name) (const (pure ()))
 
 -- | 'message' with these properties.
-messageWith :: p -> Text -> ByteString -> QoS -> Bool -> Message p
-messageWith properties topic payload qos retain = Message (TopicName topic) (Payload payload) qos retain properties
+messageWith :: p -> Text -> ByteString -> QoS -> Bool -> Message TopicName p
+messageWith properties topic payload qos retain = Message (topicOf topic) (Payload payload) qos retain properties
 
 -- | A plain filter with these options.
 optioned :: Text -> SubscribeOptions -> Subscription
-optioned topicFilter = subscription (PlainFilter (TopicFilter topicFilter))
+optioned topicFilter = subscription (PlainFilter (filterOf topicFilter))
 
 -- | A plain filter at this maximum QoS, with the other options cleared.
 plain :: Text -> QoS -> Subscription
@@ -256,7 +262,7 @@ plain topicFilter qos = optioned topicFilter (SubscribeOptions qos False False S
 subscribeTo :: Client -> NonEmpty Subscription -> IO (Maybe (Either LocalError [ReasonCode]))
 subscribeTo client subscriptions = within (subscribe client subscriptions def)
 
-publishTo :: Client -> Message PublishProperties -> IO (Maybe (Either LocalError PublishResult))
+publishTo :: Client -> Message TopicName PublishProperties -> IO (Maybe (Either LocalError PublishResult))
 publishTo client = within . publish client
 
 -- | Clear the retained message on a topic with an empty retained message (v5
@@ -393,22 +399,22 @@ prop_wildcardDelivery version = withTests 100 $ property do
   (prefix, granted, outcome, received) <- evalIO do
     prefix <- fresh version "wild"
     withClient (clientOf version "wild") \client -> do
-      granted <- subscribeTo client (plain (under prefix (pairFilter pair)) AtLeastOnce :| [plain (sentinel prefix) AtLeastOnce])
-      outcome <- publishTo client (message (under prefix (pairTopic pair)) "m" AtLeastOnce False)
+      granted <- subscribeTo client (plain (under prefix (renderTopicFilter (pairFilter pair))) AtLeastOnce :| [plain (sentinel prefix) AtLeastOnce])
+      outcome <- publishTo client (message (under prefix (renderTopicName (pairTopic pair))) "m" AtLeastOnce False)
       _ <- publishTo client (message (sentinel prefix) "sentinel" AtLeastOnce False)
       (prefix,granted,outcome,) <$> topicsBefore (sentinel prefix) client
-  annotate (Text.unpack (under prefix (pairFilter pair)) <> " against " <> Text.unpack (under prefix (pairTopic pair)))
+  annotate (Text.unpack (under prefix (renderTopicFilter (pairFilter pair))) <> " against " <> Text.unpack (under prefix (renderTopicName (pairTopic pair))))
   cover 20 "delivered" (deliveredUnder prefix pair)
   cover 20 "not delivered" (not (deliveredUnder prefix pair))
   granted === Just (Right [ReasonGrantedQoS1, ReasonGrantedQoS1])
-  received === Just [TopicName (under prefix (pairTopic pair)) | deliveredUnder prefix pair]
+  received === Just [topicOf (under prefix (renderTopicName (pairTopic pair))) | deliveredUnder prefix pair]
   outcome === Just (Right (if deliveredUnder prefix pair then Acknowledged ReasonSuccess else unmatched version))
   where
     sentinel :: Text -> Text
     sentinel prefix = prefix <> "-sentinel"
 
     deliveredUnder :: Text -> MatchPair -> Bool
-    deliveredUnder prefix pair = matches (TopicFilter (under prefix (pairFilter pair))) (TopicName (under prefix (pairTopic pair)))
+    deliveredUnder prefix pair = matches (filterOf (under prefix (renderTopicFilter (pairFilter pair)))) (topicOf (under prefix (renderTopicName (pairTopic pair))))
 
 -- | The topics of the messages received before the one on this topic, or
 -- 'Nothing' if a receive failed or found nothing within five seconds.
@@ -417,7 +423,7 @@ topicsBefore sentinel client = do
   next <- receiveNext client
   case next of
     Just (Right m)
-      | messageTopic m == TopicName sentinel -> pure (Just [])
+      | messageTopic m == topicOf sentinel -> pure (Just [])
       | otherwise -> fmap (messageTopic m :) <$> topicsBefore sentinel client
     _ -> pure Nothing
 
@@ -431,7 +437,7 @@ prop_unsubscribeStops version = property do
   (granted, unsubscribed, goneOutcome, keptOutcome, received) <- evalIO $
     withClient (clientOf version "unsub") \client -> do
       granted <- subscribeTo client (plain gone AtLeastOnce :| [plain kept AtLeastOnce])
-      unsubscribed <- within (unsubscribe client (PlainFilter (TopicFilter gone) :| []) def)
+      unsubscribed <- within (unsubscribe client (PlainFilter (filterOf gone) :| []) def)
       goneOutcome <- publishTo client (message gone "no" AtLeastOnce False)
       keptOutcome <- publishTo client (message kept "yes" AtLeastOnce False)
       (granted,unsubscribed,goneOutcome,keptOutcome,) <$> receiveNext client
@@ -666,19 +672,19 @@ prop_sharedDeliversOnce = property do
           (granted,outcomes,) <$> ((<>) <$> drain a <*> drain b)
   granted === replicate 2 (Just (Right [ReasonGrantedQoS1]))
   outcomes === map (const (Just (Right (Acknowledged ReasonSuccess)))) payloads
-  map messageTopic received === map (const (TopicName topic)) received
+  map messageTopic received === map (const (topicOf topic)) received
   sort (map (getPayload . messagePayload) received) === payloads
   where
     topic :: Text
     topic = scoped MQTT50 "share/t"
 
     shared :: Subscription
-    shared = subscription (SharedSubscription (SharedFilter "g" (TopicFilter topic))) (SubscribeOptions AtLeastOnce False False SendRetainedOnSubscribe)
+    shared = subscription (SharedSubscription (SharedFilter "g" (filterOf topic))) (SubscribeOptions AtLeastOnce False False SendRetainedOnSubscribe)
 
     payloads :: [ByteString]
     payloads = map ByteString.singleton [0x61 .. 0x66]
 
-    drain :: Client -> IO [Message PublishProperties]
+    drain :: Client -> IO [Message TopicName PublishProperties]
     drain client = timeout 500000 (receive client) >>= maybe (pure []) \m -> (m :) <$> drain client
 
 -- | No Local: the client's own PUBLISH is not delivered to its own
@@ -787,11 +793,11 @@ prop_subscriptionIdentifierDelivered = property do
       second <- publishTo client (message untagged "plain" AtLeastOnce False) >> receiveNext client
       pure (granted, first, second)
   granted === replicate 2 (Just (Right [ReasonGrantedQoS1]))
-  first === Just (Right (messageWith def {Publish.propSubscriptionIdentifiers = maybeToList identifier} tagged "tagged" AtLeastOnce False))
+  first === Just (Right (messageWith def {Publish.propSubscriptionIdentifiers = [identifier]} tagged "tagged" AtLeastOnce False))
   second === Just (Right (message untagged "plain" AtLeastOnce False))
   where
-    identifier :: Maybe SubscriptionIdentifier
-    identifier = integralToSubscriptionIdentifier (42 :: Int)
+    identifier :: SubscriptionIdentifier
+    identifier = SubscriptionIdentifier 42
 
     tagged, untagged :: Text
     tagged = scoped MQTT50 "subid/tagged"
@@ -824,14 +830,14 @@ prop_retainedExpiry = property do
     long = under prefix "long"
     marker = under prefix "marker"
 
-    expiring :: Text -> Word32 -> Message PublishProperties
+    expiring :: Text -> Word32 -> Message TopicName PublishProperties
     expiring topic seconds =
       messageWith def {Publish.propMessageExpiryInterval = MessageExpiryInterval seconds} topic (fromString (show seconds)) AtLeastOnce True
 
-    expiryOf :: Message PublishProperties -> Maybe Word32
+    expiryOf :: Message TopicName PublishProperties -> Maybe Word32
     expiryOf = getMessageExpiryInterval . Publish.propMessageExpiryInterval . messageProperties
 
-    withoutExpiry :: Message PublishProperties -> Message PublishProperties
+    withoutExpiry :: Message TopicName PublishProperties -> Message TopicName PublishProperties
     withoutExpiry m = m {messageProperties = (messageProperties m) {Publish.propMessageExpiryInterval = def}}
 
 -- | The broker's Topic Alias Maximum lets the publisher alias its topic: the
@@ -851,7 +857,7 @@ prop_topicAliasRoundTrip = property do
       (granted,outcomes,onWire,) <$> forM payloads (const (receiveNext subscriber))
   granted === Just (Right [ReasonGrantedQoS1])
   outcomes === map (const (Just (Right (Acknowledged ReasonSuccess)))) payloads
-  onWire === [(TopicName topic, TopicAlias 1), (TopicName "", TopicAlias 1)]
+  onWire === [Publish.NamedWithAlias (topicOf topic) (TopicAlias 1), Publish.AliasOnly (TopicAlias 1)]
   received === map (\p -> Just (Right (message topic p AtLeastOnce False))) payloads
   where
     topic :: Text
@@ -863,10 +869,10 @@ prop_topicAliasRoundTrip = property do
     subscriberOptions :: Transport -> ConnectOptions
     subscriberOptions t = (clientOf MQTT50 "alias-sub" t) {optionsProperties = def {Connect.propTopicAliasMaximum = TopicAliasMaximum 4}}
 
-    aliasForms :: STM [Packet] -> STM [(TopicName, TopicAlias)]
+    aliasForms :: STM [Packet] -> STM [Publish.PublishTopic]
     aliasForms sent = do
       packets <- sent
-      pure [(messageTopic m, Publish.propTopicAlias (messageProperties m)) | PublishPacket p <- packets, let m = publishMessage p]
+      pure [messageTopic (publishMessage p) | PublishPacket p <- packets]
 
 -- | Payload Format Indicator, Content Type, Response Topic, Correlation Data
 -- and User Properties, in order and with a repeated name, reach the
@@ -886,7 +892,7 @@ prop_propertiesRoundTrip = property do
     topic :: Text
     topic = scoped MQTT50 "props/t"
 
-    sent :: Message PublishProperties
+    sent :: Message TopicName PublishProperties
     sent = messageWith properties topic "{}" AtLeastOnce False
 
     properties :: PublishProperties
@@ -894,7 +900,7 @@ prop_propertiesRoundTrip = property do
       def
         { Publish.propPayloadFormatIndicator = True,
           Publish.propContentType = Just "application/json",
-          Publish.propResponseTopic = Just (TopicName (scoped MQTT50 "props/reply")),
+          Publish.propResponseTopic = Just (topicOf (scoped MQTT50 "props/reply")),
           Publish.propCorrelationData = Just "\0\1\2corr",
           Publish.propUserProperties = [("k", "1"), ("other", "x"), ("k", "2")]
         }

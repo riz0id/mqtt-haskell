@@ -40,9 +40,9 @@ import Data.Bifunctor (first)
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Foreign (lengthWord8)
 
 import Network.MQTT.Core (QoS (..))
+import Network.MQTT.Topic (FilterLevel (..), TopicFilter (..), TopicFilterError (..), mkTopicFilter, renderTopicFilter)
 
 -- Subscription ----------------------------------------------------------------
 
@@ -122,9 +122,9 @@ parseSubscriptionFilter txt = do
 -- | The text of a filter as SUBSCRIBE and UNSUBSCRIBE carry it, which
 -- 'parseSubscriptionFilter' reads back.
 renderSubscriptionFilter :: SubscriptionFilter -> Text
-renderSubscriptionFilter (PlainFilter filt) = getTopicFilter filt
+renderSubscriptionFilter (PlainFilter filt) = renderTopicFilter filt
 renderSubscriptionFilter (SharedSubscription shared) =
-  sharePrefix <> sharedGroup shared <> Text.singleton '/' <> getTopicFilter (sharedFilter shared)
+  sharePrefix <> sharedGroup shared <> Text.singleton '/' <> renderTopicFilter (sharedFilter shared)
 
 -- | The prefix of a shared subscription, @$share/@ (v5 §4.8.2).
 sharePrefix :: Text
@@ -143,7 +143,7 @@ hasWildcard (PlainFilter filt) = wild filt
 hasWildcard (SharedSubscription shared) = wild (sharedFilter shared)
 
 wild :: TopicFilter -> Bool
-wild = Text.any (\c -> c == '+' || c == '#') . getTopicFilter
+wild filt = filterMultiLevel filt || AnyLevel `elem` filterLevels filt
 
 -- The shape of a filter, before its parts are checked: a shared subscription
 -- with its group name and filter, or a plain filter. The group name runs to the
@@ -194,59 +194,6 @@ mkSharedFilter group filt = do
   where
     invalidChar :: Char -> Bool
     invalidChar c = c == '/' || c == '+' || c == '#'
-
--- TopicFilter -----------------------------------------------------------------
-
--- | Topic filter, which may contain @+@ and @#@ (v3 §4.7.1).
-newtype TopicFilter = TopicFilter
-  { getTopicFilter :: Text }
-  deriving newtype (Eq, Ord, Show)
-
--- TopicFilter - Basic Operations ----------------------------------------------
-
--- | Validate a topic filter. It must be non-empty, contain no U+0000, and
--- encode to at most 65,535 bytes of UTF-8. @+@ must occupy a whole level, and
--- @#@ must occupy a whole level and be the last one (v3 §4.7.1; v5
--- MQTT-4.7.1-1, MQTT-4.7.1-2, MQTT-4.7.3-1 to MQTT-4.7.3-3).
-mkTopicFilter :: MonadError TopicFilterError m => Text -> m TopicFilter
-mkTopicFilter txt = do
-  when (Text.null txt) (throwError TopicFilterEmpty)
-  when (Text.any (== '\0') txt) (throwError TopicFilterContainsNull)
-  when (len > 65535) (throwError (TopicFilterTooLong len))
-  checkLevels (Text.splitOn (Text.singleton '/') txt)
-  pure TopicFilter { getTopicFilter = txt }
-  where
-    len :: Int
-    len = lengthWord8 txt
-
-    checkLevels :: MonadError TopicFilterError n => [Text] -> n ()
-    checkLevels [] = pure ()
-    checkLevels (level : rest) = do
-      when (Text.any (== '+') level && level /= Text.singleton '+')
-        (throwError TopicFilterPlusNotWholeLevel)
-      when (Text.any (== '#') level && level /= Text.singleton '#')
-        (throwError TopicFilterHashNotWholeLevel)
-      when (level == Text.singleton '#' && not (null rest))
-        (throwError TopicFilterHashNotLast)
-      checkLevels rest
-
--- TopicFilterError ------------------------------------------------------------
-
--- | The reason a 'Text' is not a valid topic filter.
-data TopicFilterError
-  = TopicFilterEmpty
-    -- ^ the filter has no characters
-  | TopicFilterContainsNull
-    -- ^ the filter contains U+0000
-  | TopicFilterTooLong Int
-    -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
-  | TopicFilterPlusNotWholeLevel
-    -- ^ a @+@ shares a level with other characters
-  | TopicFilterHashNotWholeLevel
-    -- ^ a @#@ shares a level with other characters
-  | TopicFilterHashNotLast
-    -- ^ a @#@ level is followed by another level
-  deriving stock (Eq, Show)
 
 -- SharedFilterError -----------------------------------------------------------
 

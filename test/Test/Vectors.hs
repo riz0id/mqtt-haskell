@@ -8,6 +8,9 @@ module Test.Vectors
     goldenDecode,
     failsWith,
     rejects,
+    named,
+    rawTopicName,
+    rawFilter,
     accepts,
     check,
     eq,
@@ -30,7 +33,9 @@ import Data.ByteString qualified as ByteString
 import Data.Char (isAlphaNum, isUpper, ord, toLower, toUpper)
 import Data.Default (Default, def)
 import Data.List (isPrefixOf)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Word (Word8)
 import Hedgehog (PropertyT, annotate, property, (===))
 import Test.Tasty (TestTree)
@@ -51,9 +56,9 @@ import Network.MQTT.Subscription
     SubscribeOptions (..),
     Subscription (..),
     SubscriptionFilter (..),
-    TopicFilter (..),
   )
-import Network.MQTT.Topic (TopicName (..))
+import Network.MQTT.Packet.Publish (PublishTopic (..))
+import Network.MQTT.Topic (FilterLevel (..), TopicFilter (..), TopicLevel (..), TopicName (..))
 import Test.Tree (example, hex, spec)
 
 --------------------------------------------------------------------------------
@@ -181,14 +186,40 @@ pid :: Int -> PacketId
 pid = PacketId . fromIntegral
 
 -- | A message with the default properties.
-msg :: Default p => Text -> ByteString -> QoS -> Bool -> Message p
+msg :: Default p => Text -> ByteString -> QoS -> Bool -> Message TopicName p
 msg t p q r = msgWith t p q r def
 
-msgWith :: Text -> ByteString -> QoS -> Bool -> p -> Message p
-msgWith t p = Message (TopicName t) (Payload p)
+-- | A message whose topic goes on the wire as a plain topic name.
+named :: Message TopicName p -> Message PublishTopic p
+named m = m {messageTopic = Named (messageTopic m)}
+
+msgWith :: Text -> ByteString -> QoS -> Bool -> p -> Message TopicName p
+msgWith t p = Message (rawTopicName t) (Payload p)
+
+-- | A topic name built without validation, so that invalid ones reach the encoder.
+rawTopicName :: Text -> TopicName
+rawTopicName t = TopicName (NonEmpty.fromList (TopicLevel <$> Text.splitOn (Text.singleton '/') t))
+
+-- | A topic filter built without validation, so that invalid ones reach the encoder.
+rawFilter :: Text -> TopicFilter
+rawFilter t = TopicFilter { filterLevels = level <$> body, filterMultiLevel = hash }
+  where
+    hash :: Bool
+    hash = t == Text.singleton '#' || Text.isSuffixOf (Text.pack "/#") t
+
+    body :: [Text]
+    body
+      | t == Text.singleton '#' = []
+      | hash = Text.splitOn (Text.singleton '/') (Text.dropEnd 2 t)
+      | otherwise = Text.splitOn (Text.singleton '/') t
+
+    level :: Text -> FilterLevel
+    level l
+      | l == Text.singleton '+' = AnyLevel
+      | otherwise = Literal (TopicLevel l)
 
 plain :: Text -> SubscriptionFilter
-plain = PlainFilter . TopicFilter
+plain = PlainFilter . rawFilter
 
 -- | A subscription with only a maximum QoS.
 sub :: SubscriptionFilter -> QoS -> Subscription

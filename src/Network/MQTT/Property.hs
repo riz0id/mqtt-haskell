@@ -30,7 +30,7 @@ module Network.MQTT.Property
     mkReceiveMaximum,
     integralToReceiveMaximum,
     -- * SubscriptionIdentifier
-    SubscriptionIdentifier (..),
+    SubscriptionIdentifier (NoSubscriptionIdentifier, ..),
     -- ** Basic Operations
     mkSubscriptionIdentifier,
     integralToSubscriptionIdentifier,
@@ -313,6 +313,15 @@ instance Bounded TopicAlias where
 
   maxBound = TopicAlias { getTopicAlias = 65_535 }
 
+-- | No Topic Alias. Never encoded or decoded: the encoder omits it, and the
+-- decoder rejects a wire value of 0. Outside the range of 'Bounded'.
+--
+-- @since 1.0.0
+pattern NoTopicAlias :: TopicAlias
+pattern NoTopicAlias = TopicAlias { getTopicAlias = 0 }
+
+{-# COMPLETE NoTopicAlias, TopicAlias #-}
+
 -- | Implemented via 'NoTopicAlias'.
 --
 -- @since 1.0.0
@@ -323,11 +332,6 @@ instance Default TopicAlias where
 instance Show TopicAlias where
   showsPrec _ NoTopicAlias = showString "NoTopicAlias"
   showsPrec p (TopicAlias n) = showsConstructor "TopicAlias" p n
-
-pattern NoTopicAlias :: TopicAlias
-pattern NoTopicAlias = TopicAlias { getTopicAlias = 0 }
-
-{-# COMPLETE NoTopicAlias, TopicAlias #-}
 
 -- TopicAliasMaximum -----------------------------------------------------------
 
@@ -429,8 +433,24 @@ instance Enum SubscriptionIdentifier where
 
   enumFromThen = enumFromThenBounded
 
+-- | No Subscription Identifier. Never encoded or decoded: the encoder omits it.
+-- Outside the range of 'Bounded'.
+--
+-- @since 1.0.0
+pattern NoSubscriptionIdentifier :: SubscriptionIdentifier
+pattern NoSubscriptionIdentifier = SubscriptionIdentifier { getSubscriptionIdentifier = 0 }
+
+{-# COMPLETE NoSubscriptionIdentifier, SubscriptionIdentifier #-}
+
+-- | Implemented via 'NoSubscriptionIdentifier'.
+--
+-- @since 1.0.0
+instance Default SubscriptionIdentifier where
+  def = NoSubscriptionIdentifier
+
 -- | @since 1.0.0
 instance Show SubscriptionIdentifier where
+  showsPrec _ NoSubscriptionIdentifier = showString "NoSubscriptionIdentifier"
   showsPrec p (SubscriptionIdentifier n) = showsConstructor "SubscriptionIdentifier" p n
 
 -- SubscriptionIdentifier - Basic Operations -----------------------------------

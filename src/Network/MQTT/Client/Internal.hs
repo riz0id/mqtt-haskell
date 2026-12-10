@@ -43,6 +43,7 @@ import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
 import Data.Word (Word64)
 
+import Network.MQTT.Topic (TopicName)
 import Network.MQTT.Client.ConnectOptions (AuthHandler, ConnectOptions (..), Transport)
 import Network.MQTT.Codec (encodedLength)
 import Network.MQTT.Core (PacketId, ProtocolVersion (..))
@@ -66,7 +67,7 @@ data Client = Client
   , clientEvents :: TQueue Input
   , clientPending :: TVar (Map RequestId (TMVar Outcome))
   , clientNextRequest :: TVar Word64
-  , clientDelivery :: TBQueue (Message PublishProperties)
+  , clientDelivery :: TBQueue (Message TopicName PublishProperties)
   , clientInbox :: Inbox
   , clientOutbox :: TQueue Write
   , clientChallenges :: TQueue Auth
@@ -179,7 +180,7 @@ returnFinalEngine client engine = do
 -- Inbox -----------------------------------------------------------------------
 
 -- | A message the engine has delivered that the application has not yet taken.
-type InboxEntry = (Maybe PacketId, Message PublishProperties)
+type InboxEntry = (Maybe PacketId, Message TopicName PublishProperties)
 
 -- | Unbounded, so the engine thread can always push. The reader bounds it by
 -- pausing (see 'clientInboxLimit').

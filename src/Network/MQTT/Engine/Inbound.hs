@@ -28,7 +28,7 @@ import Network.MQTT.Engine.State
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..))
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..), PublishTopic (..))
 import Network.MQTT.Property (ReceiveMaximum (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Topic (TopicName (..))
@@ -55,35 +55,34 @@ receivePublish publish = do
   where
     message = publishMessage publish
 
-resolveAlias :: Message PublishProperties -> Engine -> Either (ReasonCode, Text) (Message PublishProperties, Engine)
+resolveAlias ::
+  Message PublishTopic PublishProperties ->
+  Engine ->
+  Either (ReasonCode, Text) (Message TopicName PublishProperties, Engine)
 resolveAlias message engine =
-  case propTopicAlias properties of
-    NoTopicAlias
-      | emptyTopic -> Left (ReasonProtocolError, "empty Topic Name without a Topic Alias")
-      | otherwise -> Right (message, engine)
-    TopicAlias alias
-      | alias > negotiatedReceiveAliasMax (engineNegotiated engine) ->
-          Left (ReasonTopicAliasInvalid, "Topic Alias above our Topic Alias Maximum")
-      | emptyTopic ->
-          case Map.lookup alias table of
-            Nothing -> Left (ReasonProtocolError, "unknown Topic Alias with an empty Topic Name")
-            Just topic -> Right (resolved topic, engine)
-      | otherwise ->
-          Right
-            ( resolved (messageTopic message)
-            , engine {engineAliasReceive = Map.insert alias (messageTopic message) table}
-            )
+  case messageTopic message of
+    Named topic -> Right (resolved topic, engine)
+    NamedWithAlias topic alias
+      | tooHigh alias -> Left aliasTooHigh
+      | otherwise -> Right (resolved topic, engine {engineAliasReceive = Map.insert alias topic table})
+    AliasOnly alias
+      | tooHigh alias -> Left aliasTooHigh
+      | otherwise -> case Map.lookup alias table of
+          Nothing -> Left (ReasonProtocolError, "unknown Topic Alias with an empty Topic Name")
+          Just topic -> Right (resolved topic, engine)
   where
-    properties = messageProperties message
     table = engineAliasReceive engine
-    emptyTopic = getTopicName (messageTopic message) == ""
-    resolved topic =
-      message
-        { messageTopic = topic
-        , messageProperties = properties {propTopicAlias = NoTopicAlias}
-        }
 
-acceptPublish :: Maybe PacketId -> Message PublishProperties -> Transition ()
+    tooHigh :: TopicAlias -> Bool
+    tooHigh alias = getTopicAlias alias > negotiatedReceiveAliasMax (engineNegotiated engine)
+
+    aliasTooHigh :: (ReasonCode, Text)
+    aliasTooHigh = (ReasonTopicAliasInvalid, "Topic Alias above our Topic Alias Maximum")
+
+    resolved :: TopicName -> Message TopicName PublishProperties
+    resolved topic = message {messageTopic = topic}
+
+acceptPublish :: Maybe PacketId -> Message TopicName PublishProperties -> Transition ()
 acceptPublish publishId message = do
   engine <- get
 

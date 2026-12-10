@@ -17,6 +17,7 @@ module MQTT.Engine.Outbound
   )
 where
 
+import Test.Vectors (named)
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
 import Data.Foldable (toList)
@@ -48,11 +49,11 @@ import Network.MQTT.Packet.Connect (Connect)
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties (..))
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (MessageExpiryInterval (..), PacketSize (..), ReceiveMaximum (..), SubscriptionIdentifier, TopicAlias (..), TopicAliasMaximum (..))
+import Network.MQTT.Property (MessageExpiryInterval (..), PacketSize (..), ReceiveMaximum (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),
@@ -62,7 +63,7 @@ import Network.MQTT.Subscription
     SubscriptionFilter (..),
     TopicFilter (..),
   )
-import Network.MQTT.Topic (TopicName (..))
+import Network.MQTT.Topic (TopicName, TopicLevel (..), TopicName (..), mkTopicFilter, renderTopicFilter)
 import Test.Engine
   ( Trace (..),
     accepting,
@@ -118,12 +119,10 @@ prop_publishLimits = withTests 1000 $ property do
       properties = messageProperties request
       limits = connAckProperties connAck
       refusals =
-        [TopicAliasNotAllowed | Publish.propTopicAlias properties /= NoTopicAlias]
-          ++ [SubscriptionIdentifierNotAllowed | not (null (Publish.propSubscriptionIdentifiers properties))]
+        [SubscriptionIdentifierNotAllowed | not (null (Publish.propSubscriptionIdentifiers properties))]
           ++ [QoSNotSupported | messageQoS request > ConnAck.propMaximumQoS limits]
           ++ [RetainNotSupported | messageRetain request, not (ConnAck.propRetainAvailable limits)]
   cover 20 "sent" (null refusals)
-  cover 3 "Topic Alias" (TopicAliasNotAllowed `elem` refusals)
   cover 3 "Subscription Identifier" (SubscriptionIdentifierNotAllowed `elem` refusals)
   cover 3 "above Maximum QoS" (QoSNotSupported `elem` refusals)
   cover 3 "retained without Retain Available" (RetainNotSupported `elem` refusals)
@@ -132,26 +131,23 @@ prop_publishLimits = withTests 1000 $ property do
     [t]
       | not (null refusals) -> refuses (`elem` refusals) (RequestId 5) t
       | messageQoS request == AtMostOnce ->
-          traceOutputs t === [Send (PublishPacket (Publish False Nothing request)), Complete (RequestId 5) PublishSent]
-      | otherwise -> traceOutputs t === [Send (PublishPacket (Publish False (Just (PacketId 1)) request))]
+          traceOutputs t === [Send (PublishPacket (Publish False Nothing (named request))), Complete (RequestId 5) PublishSent]
+      | otherwise -> traceOutputs t === [Send (PublishPacket (Publish False (Just (PacketId 1)) (named request)))]
     _ -> failure
   where
     -- No Topic Alias Maximum, so the PUBLISH goes out as requested.
     plain :: (c, ConnAck) -> (c, ConnAck)
     plain (connect, connAck) = (connect, connAck {connAckProperties = (connAckProperties connAck) {ConnAck.propTopicAliasMaximum = TopicAliasMaximum 0}})
 
-    -- On 5.0 a request sometimes carries a Topic Alias or a Subscription
-    -- Identifier. No Message Expiry Interval, which could run out at once.
-    genRequest :: ProtocolVersion -> Gen (Message PublishProperties)
+    -- On 5.0 a request sometimes carries a Subscription Identifier. No Message
+    -- Expiry Interval, which could run out at once.
+    genRequest :: ProtocolVersion -> Gen (Message TopicName PublishProperties)
     genRequest MQTT311 = genMessage (const False) (pure def)
-    genRequest MQTT50 = genMessage Publish.propPayloadFormatIndicator (callerSet <$> genPublishProperties <*> genAlias <*> genIds)
+    genRequest MQTT50 = genMessage Publish.propPayloadFormatIndicator (callerSet <$> genPublishProperties <*> genIds)
 
-    callerSet :: PublishProperties -> TopicAlias -> [SubscriptionIdentifier] -> PublishProperties
-    callerSet properties topicAlias ids =
-      properties {Publish.propMessageExpiryInterval = NoMessageExpiryInterval, Publish.propTopicAlias = topicAlias, Publish.propSubscriptionIdentifiers = ids}
-
-    genAlias :: Gen TopicAlias
-    genAlias = Gen.frequency [(5, pure NoTopicAlias), (1, TopicAlias <$> Gen.word16 (Range.constant 1 maxBound))]
+    callerSet :: PublishProperties -> [SubscriptionIdentifier] -> PublishProperties
+    callerSet properties ids =
+      properties {Publish.propMessageExpiryInterval = NoMessageExpiryInterval, Publish.propSubscriptionIdentifiers = ids}
 
     genIds :: Gen [SubscriptionIdentifier]
     genIds = Gen.frequency [(5, pure []), (1, Gen.list (Range.linear 1 2) genSubscriptionIdentifier)]
@@ -212,7 +208,7 @@ prop_maximumPacketSize = withTests 1000 $ property do
 
 -- | A request of 'prop_maximumPacketSize', whose packet varies in size.
 data Sized
-  = Publishing (Message PublishProperties)
+  = Publishing (Message TopicName PublishProperties)
   | Subscribing Text
   | Unsubscribing Text
   | Disconnecting (Maybe Text)
@@ -235,8 +231,8 @@ genSized =
 command :: Sized -> Command
 command request = case request of
   Publishing m -> CmdPublish r m
-  Subscribing f -> CmdSubscribe r (Subscription (PlainFilter (TopicFilter f)) plainOptions :| []) def
-  Unsubscribing f -> CmdUnsubscribe r (PlainFilter (TopicFilter f) :| []) def
+  Subscribing f -> CmdSubscribe r (Subscription (PlainFilter (filt f)) plainOptions :| []) def
+  Unsubscribing f -> CmdUnsubscribe r (PlainFilter (filt f) :| []) def
   Disconnecting reason -> CmdDisconnect r (Disconnect (ReasonCode 0x00) def {Disconnect.propReasonString = reason})
   Reauthenticating properties -> CmdReauthenticate r (Auth (ReasonCode 0x00) properties)
   where
@@ -247,13 +243,13 @@ command request = case request of
 -- CONNECT's Authentication Method is @M@.
 packet :: Sized -> Packet
 packet request = case request of
-  Publishing m -> PublishPacket (Publish False (PacketId 1 <$ guardQoS m) m)
-  Subscribing f -> SubscribePacket (Subscribe (PacketId 1) def (Subscription (PlainFilter (TopicFilter f)) plainOptions :| []))
-  Unsubscribing f -> UnsubscribePacket (Unsubscribe (PacketId 1) def (PlainFilter (TopicFilter f) :| []))
+  Publishing m -> PublishPacket (Publish False (PacketId 1 <$ guardQoS m) (named m))
+  Subscribing f -> SubscribePacket (Subscribe (PacketId 1) def (Subscription (PlainFilter (filt f)) plainOptions :| []))
+  Unsubscribing f -> UnsubscribePacket (Unsubscribe (PacketId 1) def (PlainFilter (filt f) :| []))
   Disconnecting reason -> DisconnectPacket (Disconnect (ReasonCode 0x00) def {Disconnect.propReasonString = reason})
   Reauthenticating properties -> AuthPacket (Auth (ReasonCode 0x19) properties {Auth.propAuthenticationMethod = "M"})
   where
-    guardQoS :: Message PublishProperties -> Maybe ()
+    guardQoS :: Message TopicName PublishProperties -> Maybe ()
     guardQoS m = if messageQoS m == AtMostOnce then Nothing else Just ()
 
 plainOptions :: SubscribeOptions
@@ -282,7 +278,7 @@ prop_subscribeValidation = withTests 1000 $ property do
   (connect, connAck) <- forAll (unlimited <$> genHandshake version)
   subscribing <- forAll Gen.bool
   subscriptions <- forAll (nonEmpty ((,) <$> genFilter <*> genOptions))
-  identifier <- forAll (Gen.frequency [(2, pure Nothing), (1, Just <$> genSubscriptionIdentifier)])
+  identifier <- forAll (Gen.frequency [(2, pure NoSubscriptionIdentifier), (1, genSubscriptionIdentifier)])
   let limits = connAckProperties connAck
       filters = fmap fst subscriptions
       properties = def {propSubscriptionIdentifier = identifier}
@@ -291,18 +287,18 @@ prop_subscribeValidation = withTests 1000 $ property do
         | subscribing = CmdSubscribe (RequestId 7) requested properties
         | otherwise = CmdUnsubscribe (RequestId 7) (fmap filterValue filters) def
       traces = runFrom (connectedBy connect connAck) (at 0 [Command input])
-      prefixed = [InvalidRequest (SharePrefixInPlainFilter t) | version == MQTT50, f <- toList filters, filterSharePrefix f, PlainFilter (TopicFilter t) <- [filterValue f]]
+      prefixed = [InvalidRequest (SharePrefixInPlainFilter (renderTopicFilter t)) | version == MQTT50, f <- toList filters, filterSharePrefix f, PlainFilter t <- [filterValue f]]
       refusals
         | subscribing =
             [SharedNotSupported | any filterShared filters, not (ConnAck.propSharedSubscriptionAvailable limits)]
               ++ [WildcardNotSupported | any filterWildcard filters, not (ConnAck.propWildcardSubscriptionAvailable limits)]
-              ++ [SubscriptionIdentifierNotSupported | isJust identifier, not (ConnAck.propSubscriptionIdentifierAvailable limits)]
+              ++ [SubscriptionIdentifierNotSupported | identifier /= NoSubscriptionIdentifier, not (ConnAck.propSubscriptionIdentifierAvailable limits)]
               ++ [InvalidRequest NoLocalOnSharedSubscription | version == MQTT50, (f, o) <- toList subscriptions, filterShared f, subOptNoLocal o]
               ++ prefixed
         | otherwise = prefixed
       unencodable
         | version == MQTT50 = False
-        | subscribing = any filterShared filters || any ((/= plainOptions) . withoutQoS . snd) subscriptions || isJust identifier
+        | subscribing = any filterShared filters || any ((/= plainOptions) . withoutQoS . snd) subscriptions || identifier /= NoSubscriptionIdentifier
         | otherwise = any filterShared filters
       allowed err = err `elem` refusals || (unencodable && isInvalid err)
   cover 20 "sent" (null refusals && not unencodable)
@@ -326,12 +322,12 @@ prop_subscribeValidation = withTests 1000 $ property do
     genFilter :: Gen Filter
     genFilter =
       Gen.element
-        [ Filter (PlainFilter (TopicFilter "a")) False False False,
-          Filter (PlainFilter (TopicFilter "a/+")) True False False,
-          Filter (PlainFilter (TopicFilter "a/#")) True False False,
-          Filter (SharedSubscription (SharedFilter "g" (TopicFilter "a"))) False True False,
-          Filter (SharedSubscription (SharedFilter "g" (TopicFilter "a/#"))) True True False,
-          Filter (PlainFilter (TopicFilter "$share/g/a")) False False True
+        [ Filter (PlainFilter "a") False False False,
+          Filter (PlainFilter "a/+") True False False,
+          Filter (PlainFilter "a/#") True False False,
+          Filter (SharedSubscription (SharedFilter "g" "a")) False True False,
+          Filter (SharedSubscription (SharedFilter "g" "a/#")) True True False,
+          Filter (PlainFilter "$share/g/a") False False True
         ]
 
     genOptions :: Gen SubscribeOptions
@@ -367,13 +363,12 @@ prop_outboundAliases = withTests 1000 $ property do
   let traces = runFrom (connectedBy connect connAck) (at 0 (zipWith publishing [10 ..] requests))
       expected = snd (mapAccumL (aliasFor aliasMax) [] (map fst requests))
       final = traceEngine (last traces)
-  cover 10 "alias defined" (any (\(t, a) -> t /= "" && isJust a) expected)
-  cover 5 "alias used alone" (any ((== "") . fst) expected)
-  cover 5 "no alias left" (aliasMax > 0 && any (\(t, a) -> t /= "" && isNothing a) expected)
+  cover 10 "alias defined" (any (\(t, a) -> t /= emptyName && isJust a) expected)
+  cover 5 "alias used alone" (any ((== emptyName) . fst) expected)
+  cover 5 "no alias left" (aliasMax > 0 && any (\(t, a) -> t /= emptyName && isNothing a) expected)
   cover 10 "no aliases" (aliasMax == 0)
   annotate (renderTraces traces)
   map aliases traces === map (: []) expected
-  [alias m | f <- toList (engineInFlight final), Published _ m _ <- [flightStage f]] === [Nothing | f <- toList (engineInFlight final), Published {} <- [flightStage f]]
   where
     -- Quota and QoS enough for every request.
     open :: Word16 -> (c, ConnAck) -> (c, ConnAck)
@@ -394,7 +389,7 @@ prop_outboundAliases = withTests 1000 $ property do
 
     aliasFor :: Word16 -> [(TopicName, Word16)] -> TopicName -> ([(TopicName, Word16)], (TopicName, Maybe Word16))
     aliasFor n table topic = case lookup topic table of
-      Just a -> (table, ("", Just a))
+      Just a -> (table, (emptyName, Just a))
       Nothing
         | length table < fromIntegral n -> (table ++ [(topic, next)], (topic, Just next))
         | otherwise -> (table, (topic, Nothing))
@@ -403,12 +398,20 @@ prop_outboundAliases = withTests 1000 $ property do
         next = fromIntegral (length table) + 1
 
     aliases :: Trace -> [(TopicName, Maybe Word16)]
-    aliases t = [(messageTopic (publishMessage p), alias (publishMessage p)) | PublishPacket p <- sent (traceOutputs t)]
+    aliases t = [(nameOf (messageTopic (publishMessage p)), alias (publishMessage p)) | PublishPacket p <- sent (traceOutputs t)]
 
-alias :: Message PublishProperties -> Maybe Word16
-alias m = case Publish.propTopicAlias (messageProperties m) of
-  NoTopicAlias -> Nothing
-  TopicAlias a -> Just a
+-- | The topic name a PUBLISH's topic goes out under; empty when an alias
+-- stands for it.
+nameOf :: PublishTopic -> TopicName
+nameOf (Named name) = name
+nameOf (NamedWithAlias name _) = name
+nameOf (AliasOnly _) = emptyName
+
+alias :: Message PublishTopic PublishProperties -> Maybe Word16
+alias m = case messageTopic m of
+  Named _ -> Nothing
+  NamedWithAlias _ a -> Just (getTopicAlias a)
+  AliasOnly a -> Just (getTopicAlias a)
 
 --------------------------------------------------------------------------------
 
@@ -429,13 +432,13 @@ prop_freedIdentifierOrder = property do
   length (engineWaitingPublishes queued) === 1
   length (engineWaitingRequests queued) === 1
   [subscribePacketId s | SubscribePacket s <- sent (traceOutputs first)] === [PacketId 1]
-  [p | PublishPacket p <- sent (traceOutputs second)] === [Publish False (Just (PacketId 2)) (outbound AtLeastOnce)]
+  [p | PublishPacket p <- sent (traceOutputs second)] === [Publish False (Just (PacketId 2)) (named (outbound AtLeastOnce))]
   [s | SubscribePacket s <- sent (traceOutputs second)] === []
   length (engineWaitingPublishes (traceEngine second)) === 0
   length (engineWaitingRequests (traceEngine second)) === 0
   where
     subscribing :: Word -> Input
-    subscribing r = Command (CmdSubscribe (RequestId (fromIntegral r)) (Subscription (PlainFilter (TopicFilter "a/#")) plainOptions :| []) def)
+    subscribing r = Command (CmdSubscribe (RequestId (fromIntegral r)) (Subscription (PlainFilter "a/#") plainOptions :| []) def)
 
     subAck :: Word16 -> Input
     subAck p = Received (SubAckPacket (ackOf p 0x00) {ackReason = ReasonCode 0x00 :| []})
@@ -469,7 +472,7 @@ prop_aliasSizeFallback = property do
 
     wire :: Trace -> [(TopicName, Maybe Word16, Int)]
     wire t =
-      [ (messageTopic (publishMessage p), alias (publishMessage p), either (const 0) ByteString.length (encodePacket MQTT50 (PublishPacket p)))
+      [ (nameOf (messageTopic (publishMessage p)), alias (publishMessage p), either (const 0) ByteString.length (encodePacket MQTT50 (PublishPacket p)))
       | PublishPacket p <- sent (traceOutputs t)
       ]
 
@@ -522,7 +525,7 @@ prop_quotaPubcomp = property do
   annotate (renderTraces traces)
   traceOutputs (traces !! 3) === []
   sent (traceOutputs (traces !! 4)) === [PubRelPacket (ackOf 1 0x00)]
-  sent (traceOutputs (traces !! 5)) === [PublishPacket (Publish False (Just (PacketId 1)) (outbound AtLeastOnce))]
+  sent (traceOutputs (traces !! 5)) === [PublishPacket (Publish False (Just (PacketId 1)) (named (outbound AtLeastOnce)))]
 
 -- | PUBCOMP with a reason of 0x80 or more still acknowledges the publish: the
 -- server took the message when it answered with PUBREC, and 0x92 says only
@@ -543,3 +546,11 @@ prop_pubcompErrorAcknowledged = property do
           )
   annotate (renderTraces traces)
   traceOutputs (last traces) === [Complete (RequestId 5) (PublishAcknowledged (ReasonCode 0x92))]
+
+-- | The topic name that stands for an absent topic in an alias.
+emptyName :: TopicName
+emptyName = TopicName (TopicLevel "" :| [])
+
+-- | A plain filter from text that is known to be valid.
+filt :: Text -> TopicFilter
+filt = either (error . show) id . mkTopicFilter

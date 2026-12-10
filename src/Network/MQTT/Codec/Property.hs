@@ -21,6 +21,7 @@ module Network.MQTT.Codec.Property
     willFromEntries,
     connAckFromEntries,
     publishFromEntries,
+    topicAliasFromEntries,
     ackFromEntries,
     subscribeFromEntries,
     unsubscribeFromEntries,
@@ -67,7 +68,7 @@ import Network.MQTT.Codec.Primitive
     parseWord8
   )
 import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId, qosToWord8)
-import Network.MQTT.Topic (TopicName (..), TopicNameError, mkTopicName)
+import Network.MQTT.Topic (TopicName (..), TopicNameError, mkTopicName, renderTopicName)
 import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth qualified as Auth
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
@@ -201,8 +202,8 @@ connAckFields a =
       whenNot True PropSharedSubscriptionAvailable flag (ConnAck.propSharedSubscriptionAvailable a)
     ]
 
-publishFields :: Publish.PublishProperties -> [Field]
-publishFields p =
+publishFields :: Maybe TopicAlias -> Publish.PublishProperties -> [Field]
+publishFields alias p =
   concat
     [ whenNot False PropPayloadFormatIndicator flag (Publish.propPayloadFormatIndicator p),
       whenNot def PropMessageExpiryInterval messageExpiry (Publish.propMessageExpiryInterval p),
@@ -210,7 +211,7 @@ publishFields p =
       whenJust PropResponseTopic topicNameString (Publish.propResponseTopic p),
       whenJust PropCorrelationData encodeBinary (Publish.propCorrelationData p),
       each PropSubscriptionIdentifier subscriptionIdentifier (Publish.propSubscriptionIdentifiers p),
-      whenNot def PropTopicAlias topicAlias (Publish.propTopicAlias p),
+      whenJust PropTopicAlias topicAlias alias,
       each PropUserProperty encodeStringPair (Publish.propUserProperties p)
     ]
 
@@ -221,7 +222,7 @@ ackFields a =
 
 subscribeFields :: Subscribe.SubscribeProperties -> [Field]
 subscribeFields s =
-  whenJust PropSubscriptionIdentifier subscriptionIdentifier (Subscribe.propSubscriptionIdentifier s)
+  whenNot NoSubscriptionIdentifier PropSubscriptionIdentifier subscriptionIdentifier (Subscribe.propSubscriptionIdentifier s)
     ++ each PropUserProperty encodeStringPair (Subscribe.propUserProperties s)
 
 unsubscribeFields :: Unsubscribe.UnsubscribeProperties -> [Field]
@@ -289,7 +290,7 @@ clientIdString :: ClientId -> Maybe ByteString
 clientIdString = encodeString . getClientId
 
 topicNameString :: TopicName -> Maybe ByteString
-topicNameString = encodeString . getTopicName
+topicNameString = encodeString . renderTopicName
 
 data PropertyValue
   = PByte Word8
@@ -548,7 +549,6 @@ publishFromEntries es = do
   responseTopic <- once PropResponseTopic responseTopicValue es
   correlation <- once PropCorrelationData asBinary es
   subIds <- repeated PropSubscriptionIdentifier subscriptionIdentifierValue es
-  alias <- once PropTopicAlias topicAliasValue es
   users <- repeated PropUserProperty asStringPair es
   pure
     Publish.PublishProperties
@@ -558,9 +558,12 @@ publishFromEntries es = do
         Publish.propResponseTopic = responseTopic,
         Publish.propCorrelationData = correlation,
         Publish.propSubscriptionIdentifiers = subIds,
-        Publish.propTopicAlias = fromMaybe NoTopicAlias alias,
         Publish.propUserProperties = users
       }
+
+-- | The Topic Alias of a PUBLISH, which is kept apart from its properties.
+topicAliasFromEntries :: [Entry] -> Either DecodeError (Maybe TopicAlias)
+topicAliasFromEntries = once PropTopicAlias topicAliasValue
 
 ackFromEntries :: [Entry] -> Either DecodeError Ack.AckProperties
 ackFromEntries es = do
@@ -572,7 +575,7 @@ subscribeFromEntries :: [Entry] -> Either DecodeError Subscribe.SubscribePropert
 subscribeFromEntries es = do
   subId <- once PropSubscriptionIdentifier subscriptionIdentifierValue es
   users <- repeated PropUserProperty asStringPair es
-  pure Subscribe.SubscribeProperties {Subscribe.propSubscriptionIdentifier = subId, Subscribe.propUserProperties = users}
+  pure Subscribe.SubscribeProperties {Subscribe.propSubscriptionIdentifier = fromMaybe NoSubscriptionIdentifier subId, Subscribe.propUserProperties = users}
 
 unsubscribeFromEntries :: [Entry] -> Either DecodeError Unsubscribe.UnsubscribeProperties
 unsubscribeFromEntries es = do

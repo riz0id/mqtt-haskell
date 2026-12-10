@@ -61,6 +61,7 @@ import Data.Word (Word64)
 import Nanotime (TimeDelta, timeDeltaFromNanos)
 import System.Timeout (timeout)
 
+import Network.MQTT.Topic (TopicName)
 import Network.MQTT.Client.ConnectOptions
   ( ConnectOptions (..),
     SessionPolicy (..),
@@ -283,7 +284,7 @@ newClient options next = do
       , clientStop = stop
       }
 
-publish :: Client -> Message PublishProperties -> IO (Either LocalError PublishResult)
+publish :: Client -> Message TopicName PublishProperties -> IO (Either LocalError PublishResult)
 publish client message = call client published (`CmdPublish` message)
   where
     published :: Outcome -> Maybe PublishResult
@@ -313,12 +314,12 @@ unsubscribe client filters properties =
 
 -- | The next message. Once the connection has closed and nothing is left to
 -- take, throws 'ConnectionClosed'.
-receive :: Client -> IO (Message PublishProperties)
+receive :: Client -> IO (Message TopicName PublishProperties)
 receive client = do
   next <- atomically ((Right <$> readTBQueue (clientDelivery client)) `orElse` leftover)
   either throwIO pure next
   where
-    leftover :: STM (Either ConnectionClosed (Message PublishProperties))
+    leftover :: STM (Either ConnectionClosed (Message TopicName PublishProperties))
     leftover = do
       phase <- readTVar (clientPhase client)
       reason <- maybe retry pure (phaseReason phase)

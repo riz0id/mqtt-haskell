@@ -49,6 +49,7 @@ module Test.Engine
   )
 where
 
+import Test.Vectors (named)
 import Control.Monad (guard)
 import Data.Default (def)
 import Data.Foldable (toList)
@@ -79,21 +80,20 @@ import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (KeepAlive (..), MessageExpiryInterval (..), SessionExpiryInterval (..), TopicAlias (..))
+import Network.MQTT.Property (KeepAlive (..), MessageExpiryInterval (..), SessionExpiryInterval (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( SharedFilter (..),
     SubscribeOptions (..),
     Subscription (..),
     SubscriptionFilter (..),
-    TopicFilter (..),
   )
-import Network.MQTT.Topic (TopicName (..))
+import Network.MQTT.Topic (TopicName, renderTopicFilter, renderTopicName)
 import Test.Gen.Packet (message)
 
 -- Running ---------------------------------------------------------------------
@@ -232,13 +232,13 @@ ackOf :: Word16 -> Word8 -> SomeAck ReasonCode
 ackOf p rc = SomeAck {ackPacketId = PacketId p, ackReason = ReasonCode rc, ackProperties = def}
 
 -- | A message on topic @t@ with payload @x@ at this QoS.
-outbound :: QoS -> Message PublishProperties
+outbound :: QoS -> Message TopicName PublishProperties
 outbound qos = message "t" "x" qos False
 
 -- | A PUBLISH from the server of 'outbound' with this packet identifier,
 -- which QoS 0 drops.
 inbound :: QoS -> Word16 -> Packet
-inbound qos p = PublishPacket (Publish False (PacketId p <$ guard (qos /= AtMostOnce)) (outbound qos))
+inbound qos p = PublishPacket (Publish False (PacketId p <$ guard (qos /= AtMostOnce)) (named (outbound qos)))
 
 -- Observers -------------------------------------------------------------------
 
@@ -251,7 +251,7 @@ completed outputs = [(r, o) | Complete r o <- outputs]
 closed :: [Output] -> [CloseReason]
 closed outputs = [c | Close c <- outputs]
 
-delivered :: [Output] -> [(Maybe PacketId, Message PublishProperties)]
+delivered :: [Output] -> [(Maybe PacketId, Message TopicName PublishProperties)]
 delivered outputs = [(p, m) | Deliver p m <- outputs]
 
 challenged :: [Output] -> [Auth]
@@ -325,7 +325,7 @@ renderInput input =
     Command (CmdPublish r m) -> "publish " <> req r <> " " <> renderMessage m
     Command (CmdSubscribe r subs props) ->
       "subscribe " <> req r <> " " <> unwords (map renderSubscription (toList subs))
-        <> maybe "" ((" id=" <>) . show) (Subscribe.propSubscriptionIdentifier props)
+        <> (if Subscribe.propSubscriptionIdentifier props == NoSubscriptionIdentifier then "" else " id=" <> show (Subscribe.propSubscriptionIdentifier props))
     Command (CmdUnsubscribe r filters _) -> "unsubscribe " <> req r <> " " <> unwords (map renderFilter (toList filters))
     Command (CmdDisconnect r d) -> "disconnect " <> req r <> " " <> renderDisconnect d
     Command (CmdReauthenticate r a) -> "reauthenticate " <> req r <> " " <> renderAuth a
@@ -393,7 +393,7 @@ renderPacket packet =
         props = connAckProperties ca
     PublishPacket p ->
       "PUBLISH" <> (if publishDup p then " dup" else "") <> " " <> maybe "-" pidText (publishPacketId p)
-        <> " " <> renderMessage (publishMessage p)
+        <> " " <> renderWire (publishMessage p)
     PubAckPacket a -> "PUBACK " <> ack a
     PubRecPacket a -> "PUBREC " <> ack a
     PubRelPacket a -> "PUBREL " <> ack a
@@ -413,11 +413,26 @@ renderPacket packet =
     ack :: SomeAck ReasonCode -> String
     ack a = pidText (ackPacketId a) <> " " <> renderCode (ackReason a)
 
-renderMessage :: Message PublishProperties -> String
-renderMessage m =
-  show (getTopicName (messageTopic m)) <> " qos" <> show (fromEnum (messageQoS m))
+renderMessage :: Message TopicName PublishProperties -> String
+renderMessage m = renderMessageWith (show (renderTopicName (messageTopic m))) "" m
+
+-- | A PUBLISH's message as it goes on the wire, with its Topic Alias.
+renderWire :: Message PublishTopic PublishProperties -> String
+renderWire m = case messageTopic m of
+  Named name -> renderMessageWith (show (renderTopicName name)) "" m
+  NamedWithAlias name alias -> renderMessageWith (show (renderTopicName name)) (aliasText alias) m
+  AliasOnly alias -> renderMessageWith "\"\"" (aliasText alias) m
+  where
+    aliasText :: TopicAlias -> String
+    aliasText alias = " alias=" <> show (getTopicAlias alias)
+
+-- | The message with its topic already rendered, and any alias after the
+-- retain flag.
+renderMessageWith :: String -> String -> Message topic PublishProperties -> String
+renderMessageWith topic alias m =
+  topic <> " qos" <> show (fromEnum (messageQoS m))
     <> (if messageRetain m then " retain" else "")
-    <> (case Publish.propTopicAlias props of NoTopicAlias -> ""; TopicAlias a -> " alias=" <> show a)
+    <> alias
     <> maybe "" ((" expiry=" <>) . show) (getMessageExpiryInterval (Publish.propMessageExpiryInterval props))
   where
     props :: PublishProperties
@@ -431,8 +446,8 @@ renderSubscription (Subscription f o) =
     <> ",rh" <> show (fromEnum (subOptRetainHandling o))
 
 renderFilter :: SubscriptionFilter -> String
-renderFilter (PlainFilter (TopicFilter f)) = show f
-renderFilter (SharedSubscription (SharedFilter g (TopicFilter f))) = show ("$share/" <> g <> "/" <> f)
+renderFilter (PlainFilter f) = show (renderTopicFilter f)
+renderFilter (SharedSubscription (SharedFilter g f)) = show ("$share/" <> g <> "/" <> renderTopicFilter f)
 
 renderDisconnect :: Disconnect -> String
 renderDisconnect d = renderCode (disconnectReason d) <> " " <> show (disconnectProperties d)

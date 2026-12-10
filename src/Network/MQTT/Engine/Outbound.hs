@@ -22,16 +22,15 @@ import Control.Applicative (Alternative (..))
 import Control.Monad (forM_, when)
 import Control.Monad.Trans.RWS.Strict (get)
 import Data.Foldable (find, toList)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Sequence qualified as Seq
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Word (Word16)
 import Nanotime (MonoTime)
 
 import Network.MQTT.Core
@@ -48,11 +47,11 @@ import Network.MQTT.Engine.State
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..), SubAck, UnsubAck)
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..), PublishTopic (..))
 import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..), UnsubscribeProperties)
-import Network.MQTT.Property (TopicAlias (..))
+import Network.MQTT.Property (SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode, reasonIsFailure)
 import Network.MQTT.Subscription
   ( Subscription (..),
@@ -62,7 +61,7 @@ import Network.MQTT.Subscription
   )
 import Network.MQTT.Topic (TopicName (..))
 
-startPublish :: RequestId -> Message PublishProperties -> Transition ()
+startPublish :: RequestId -> Message TopicName PublishProperties -> Transition ()
 startPublish requestId message = do
   engine <- get
 
@@ -88,10 +87,15 @@ startPublish requestId message = do
         update (\e -> e {engineWaitingPublishes = engineWaitingPublishes e Seq.|> WaitingPublish requestId message deadline})
         drainPublishes
 
-publishWith :: Maybe PacketId -> Message PublishProperties -> Publish
-publishWith packetId message = Publish {publishDup = False, publishPacketId = packetId, publishMessage = message}
+publishWith :: Maybe PacketId -> Message TopicName PublishProperties -> Publish
+publishWith packetId message =
+  Publish
+    { publishDup = False
+    , publishPacketId = packetId
+    , publishMessage = message {messageTopic = Named (messageTopic message)}
+    }
 
-sendTracked :: RequestId -> Message PublishProperties -> Maybe MonoTime -> PacketId -> Transition ()
+sendTracked :: RequestId -> Message TopicName PublishProperties -> Maybe MonoTime -> PacketId -> Transition ()
 sendTracked requestId message deadline packetId = do
   engine <- get
   case wirePublish engine deadline publish of
@@ -118,20 +122,19 @@ sendTracked requestId message deadline packetId = do
         ExactlyOnce -> AwaitingRec
         _ -> AwaitingAck
 
-publishRefusal :: Engine -> Message PublishProperties -> Maybe LocalError
+publishRefusal :: Engine -> Message TopicName PublishProperties -> Maybe LocalError
 publishRefusal engine message
-  | propTopicAlias (messageProperties message) /= NoTopicAlias = Just TopicAliasNotAllowed
   | not (null (propSubscriptionIdentifiers (messageProperties message))) = Just SubscriptionIdentifierNotAllowed
   | Just err <- limitRefusal engine message = Just err
   | otherwise = checkOutbound engine (draftPublish message)
 
 -- | The PUBLISH of a message before its packet identifier is chosen, with a
 -- placeholder where it will have one.
-draftPublish :: Message PublishProperties -> Packet
+draftPublish :: Message TopicName PublishProperties -> Packet
 draftPublish message =
   PublishPacket (publishWith (if messageQoS message == AtMostOnce then Nothing else Just (PacketId 1)) message)
 
-limitRefusal :: Engine -> Message PublishProperties -> Maybe LocalError
+limitRefusal :: Engine -> Message TopicName PublishProperties -> Maybe LocalError
 limitRefusal engine message
   | messageQoS message > negotiatedMaxQoS negotiated = Just QoSNotSupported
   | messageRetain message && not (negotiatedRetainAvailable negotiated) = Just RetainNotSupported
@@ -142,47 +145,44 @@ limitRefusal engine message
 -- | The PUBLISH with its message as this ages it, unless the message has
 -- expired.
 agedPublish ::
-  (Message PublishProperties -> Maybe (Message PublishProperties)) -> Publish -> Either LocalError Publish
+  (Message PublishTopic PublishProperties -> Maybe (Message PublishTopic PublishProperties)) -> Publish -> Either LocalError Publish
 agedPublish age publish =
   maybe (Left MessageExpired) (\aged -> Right publish {publishMessage = aged}) (age (publishMessage publish))
 
 -- | The PUBLISH as it first goes on the wire: with the seconds its message
 -- has left, and a topic alias where one fits. The caller has checked that it
 -- can be sent without one.
-wirePublish :: Engine -> Maybe MonoTime -> Publish -> Either LocalError (Publish, Map TopicName Word16)
+wirePublish :: Engine -> Maybe MonoTime -> Publish -> Either LocalError (Publish, Map TopicName TopicAlias)
 wirePublish engine deadline publish =
   aliasFor engine <$> agedPublish (ageMessage (remainingExpiry engine deadline)) publish
 
-aliasFor :: Engine -> Publish -> (Publish, Map TopicName Word16)
+aliasFor :: Engine -> Publish -> (Publish, Map TopicName TopicAlias)
 aliasFor engine publish = fromMaybe (publish, engineAliasSend engine) (aliased engine publish)
 
 -- | The PUBLISH with a topic alias, when the connection has one to give and
 -- the aliased packet can be sent.
-aliased :: Engine -> Publish -> Maybe (Publish, Map TopicName Word16)
+aliased :: Engine -> Publish -> Maybe (Publish, Map TopicName TopicAlias)
 aliased engine publish = find (fits . fst) candidates
   where
     table = engineAliasSend engine
     message = publishMessage publish
-    topic = messageTopic message
     aliasMax = negotiatedSendAliasMax (engineNegotiated engine)
     next = Map.size table + 1
 
     candidates
       | engineVersion engine /= MQTT50 = []
-      | Just alias <- Map.lookup topic table = [(withAlias alias (TopicName ""), table)]
-      | next <= fromIntegral aliasMax =
-          let alias = fromIntegral next
-           in [(withAlias alias topic, Map.insert topic alias table)]
+      | Named topic <- messageTopic message =
+          case Map.lookup topic table of
+            Just alias -> [(withTopic (AliasOnly alias), table)]
+            Nothing
+              | next <= fromIntegral aliasMax ->
+                  let alias = TopicAlias (fromIntegral next)
+                   in [(withTopic (NamedWithAlias topic alias), Map.insert topic alias table)]
+              | otherwise -> []
       | otherwise = []
 
-    withAlias alias name =
-      publish
-        { publishMessage =
-            message
-              { messageTopic = name
-              , messageProperties = (messageProperties message) {propTopicAlias = TopicAlias alias}
-              }
-        }
+    withTopic :: PublishTopic -> Publish
+    withTopic topic = publish {publishMessage = message {messageTopic = topic}}
 
     fits p = isNothing (checkOutbound engine (PublishPacket p))
 
@@ -320,7 +320,7 @@ subscribeRefusal :: Engine -> NonEmpty Subscription -> SubscribeProperties -> Ma
 subscribeRefusal engine subscriptions properties
   | any isShared filters && not (negotiatedSharedAvailable negotiated) = Just SharedNotSupported
   | any hasWildcard filters && not (negotiatedWildcardAvailable negotiated) = Just WildcardNotSupported
-  | isJust (Subscribe.propSubscriptionIdentifier properties) && not (negotiatedSubIdAvailable negotiated) =
+  | Subscribe.propSubscriptionIdentifier properties /= NoSubscriptionIdentifier && not (negotiatedSubIdAvailable negotiated) =
       Just SubscriptionIdentifierNotSupported
   | otherwise = Nothing
   where
@@ -355,7 +355,7 @@ resendPublish index = do
       resend engine flight wait deadline message
     _ -> pure ()
   where
-    resend :: Engine -> InFlight -> PublishWait -> Maybe MonoTime -> Message PublishProperties -> Transition ()
+    resend :: Engine -> InFlight -> PublishWait -> Maybe MonoTime -> Message TopicName PublishProperties -> Transition ()
     resend engine flight wait deadline message =
       case checked of
         Left err -> do
@@ -368,14 +368,14 @@ resendPublish index = do
         resent :: Publish
         resent = (publishWith (Just (flightPacketId flight)) message) {publishDup = True}
 
-        checked :: Either LocalError (Publish, Map TopicName Word16)
+        checked :: Either LocalError (Publish, Map TopicName TopicAlias)
         checked = do
           mapM_ Left (limitRefusal engine message)
           aged <- agedPublish (ageSent wait (remainingExpiry engine deadline)) resent
           wired aged
 
         -- A resend was last checked under another connection's limits.
-        wired :: Publish -> Either LocalError (Publish, Map TopicName Word16)
+        wired :: Publish -> Either LocalError (Publish, Map TopicName TopicAlias)
         wired aged =
           case aliased engine aged of
             Just withAlias -> Right withAlias

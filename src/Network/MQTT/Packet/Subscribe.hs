@@ -34,11 +34,11 @@ data Subscribe = Subscribe
 -- | The properties allowed in a SUBSCRIBE packet (v5 §3.8.2.1, Table 2-4).
 -- MQTT 3.1.1 has no SUBSCRIBE properties (v3 §3.8.2).
 data SubscribeProperties = SubscribeProperties
-  { propSubscriptionIdentifier :: Maybe SubscriptionIdentifier
+  { propSubscriptionIdentifier :: SubscriptionIdentifier
     -- ^ 0x0B, Variable Byte Integer; 1 to 268,435,455. At most one, so a
     -- repeated Subscription Identifier is a Protocol Error (v5 §3.8.2.1.2).
     --
-    -- Default: 'Nothing'.
+    -- Default: 'NoSubscriptionIdentifier'.
   , propUserProperties :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable
     --

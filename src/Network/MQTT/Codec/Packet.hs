@@ -68,6 +68,7 @@ import Network.MQTT.Codec.Property
     parseEntries,
     publishFields,
     publishFromEntries,
+    topicAliasFromEntries,
     subscribeFields,
     subscribeFromEntries,
     unsubscribeFields,
@@ -94,10 +95,9 @@ import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectRet
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
-import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
-import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property (KeepAlive (..), SubscriptionIdentifier (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
@@ -107,7 +107,6 @@ import Network.MQTT.Subscription
     SubscribeOptions (..),
     Subscription (..),
     SubscriptionFilter (..),
-    TopicFilter (..),
     isShared,
     mkSharedFilter,
     mkTopicFilter,
@@ -115,7 +114,7 @@ import Network.MQTT.Subscription
     renderSubscriptionFilter,
     sharePrefix
   )
-import Network.MQTT.Topic (TopicName (..), mkTopicName)
+import Network.MQTT.Topic (TopicName (..), TopicNameError (..), mkTopicName, renderTopicFilter, renderTopicName)
 import Data.Text.Foreign (lengthWord8)
 
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString
@@ -198,11 +197,10 @@ encodeConnect v c = do
     encodeWill m = do
       let wire = messageProperties m
       wprops <- putProperties v "Will Properties" (willFields wire)
+      checkResponseTopic (Connect.propResponseTopic wire)
       checkMessageProperties
-        "Will Properties"
         "Will Payload"
         (getPayload (messagePayload m))
-        (Connect.propResponseTopic wire)
         (Connect.propPayloadFormatIndicator wire)
       topic <- putTopicName "Will Topic" (messageTopic m)
       payload <- putBinary "Will Payload" (getPayload (messagePayload m))
@@ -232,12 +230,11 @@ encodePublish v p = do
   when (any ((== 0) . getSubscriptionIdentifier) (Publish.propSubscriptionIdentifiers props0)) $
     throwError (InvalidProperties "PUBLISH Properties")
   topic <- encodeTopic
-  props <- putProperties v "PUBLISH Properties" (publishFields props0)
+  props <- putProperties v "PUBLISH Properties" (publishFields (aliasOf (messageTopic m)) props0)
+  checkResponseTopic (Publish.propResponseTopic props0)
   checkMessageProperties
-    "PUBLISH Properties"
     "Payload"
     (getPayload (messagePayload m))
-    (Publish.propResponseTopic props0)
     (Publish.propPayloadFormatIndicator props0)
   let header =
         0x30
@@ -249,12 +246,17 @@ encodePublish v p = do
     m = publishMessage p
     qos = messageQoS m
     props0 = messageProperties m
-    encodeTopic
-      | v == MQTT50,
-        Text.null (getTopicName (messageTopic m)),
-        Publish.propTopicAlias props0 /= NoTopicAlias =
-          putString "Topic Name" Text.empty
-      | otherwise = putTopicName "Topic Name" (messageTopic m)
+    encodeTopic = case messageTopic m of
+      Named name -> putTopicName "Topic Name" name
+      NamedWithAlias name _ -> putTopicName "Topic Name" name
+      AliasOnly _
+        | v == MQTT50 -> putString "Topic Name" Text.empty
+        | otherwise -> throwError (InvalidTopicName TopicNameEmpty)
+
+    aliasOf :: PublishTopic -> Maybe TopicAlias
+    aliasOf (Named _) = Nothing
+    aliasOf (NamedWithAlias _ alias) = Just alias
+    aliasOf (AliasOnly alias) = Just alias
 
 encodeAck :: MonadError EncodeError m => ProtocolVersion -> Text -> Ack -> m [ByteString]
 encodeAck v name a = do
@@ -269,9 +271,7 @@ encodeAck v name a = do
 encodeSubscribe :: MonadError EncodeError m => ProtocolVersion -> Subscribe -> m [ByteString]
 encodeSubscribe v s = do
   pid <- putPacketId (subscribePacketId s)
-  let wire = subscribeProperties s
-  when (v == MQTT50 && any ((== 0) . getSubscriptionIdentifier) (Subscribe.propSubscriptionIdentifier wire)) (throwError (InvalidProperties name))
-  props <- putProperties v name (subscribeFields wire)
+  props <- putProperties v name (subscribeFields (subscribeProperties s))
   entries <- traverse entry (toList (subscribeSubscriptions s))
   pure (pid : props : concat entries)
   where
@@ -370,19 +370,21 @@ putPacketId (PacketId 0) = throwError PacketIdZero
 putPacketId (PacketId n) = pure (encodeWord16 n)
 
 putTopicName :: MonadError EncodeError m => Text -> TopicName -> m ByteString
-putTopicName field (TopicName t) = do
+putTopicName field name = do
+  let t = renderTopicName name
   _ <- liftEither (first InvalidTopicName (mkTopicName t))
   putString field t
 
 putSubscriptionFilter :: MonadError EncodeError m => ProtocolVersion -> SubscriptionFilter -> m ByteString
 putSubscriptionFilter v sf = do
   case sf of
-    PlainFilter (TopicFilter f) -> do
+    PlainFilter filt -> do
+      let f = renderTopicFilter filt
       _ <- liftEither (first InvalidTopicFilter (mkTopicFilter f))
       when (v == MQTT50 && sharePrefix `Text.isPrefixOf` f) (throwError (SharePrefixInPlainFilter f))
-    SharedSubscription (SharedFilter g tf@(TopicFilter f)) -> do
+    SharedSubscription (SharedFilter g tf) -> do
       when (v == MQTT311) (throwError (UnsupportedInV311 "Shared Subscription"))
-      _ <- liftEither (first InvalidTopicFilter (mkTopicFilter f))
+      _ <- liftEither (first InvalidTopicFilter (mkTopicFilter (renderTopicFilter tf)))
       _ <- liftEither (first InvalidSharedFilter (mkSharedFilter g tf))
       pure ()
   putString "Topic Filter" (renderSubscriptionFilter sf)
@@ -395,12 +397,19 @@ putProperties MQTT311 name fields
 putProperties MQTT50 name fields =
   maybe (throwError (InvalidProperties name)) pure (encodeFields fields)
 
+-- | A Response Topic is a topic name, so it must be valid (v5 MQTT-3.3.2-14).
+checkResponseTopic :: MonadError EncodeError m => Maybe TopicName -> m ()
+checkResponseTopic = mapM_ check
+  where
+    check :: MonadError EncodeError n => TopicName -> n ()
+    check t = do
+      _ <- liftEither (first InvalidResponseTopic (mkTopicName (renderTopicName t)))
+      pure ()
+
 checkMessageProperties ::
   MonadError EncodeError m =>
-  Text -> Text -> ByteString -> Maybe TopicName -> Bool -> m ()
-checkMessageProperties propsName payloadName payload responseTopic payloadFormat = do
-  when (any (Text.any (`elem` ("+#" :: String)) . getTopicName) responseTopic) $
-    throwError (WildcardInResponseTopic propsName)
+  Text -> ByteString -> Bool -> m ()
+checkMessageProperties payloadName payload payloadFormat =
   when (payloadFormat && not (ByteString.isValidUtf8 payload)) (throwError (PayloadNotUtf8 payloadName))
 
 requireSuccessV311 :: MonadError EncodeError m => Text -> ReasonCode -> m ()
@@ -549,7 +558,8 @@ decodePublish v b0 = do
   pid <- if qos == AtMostOnce then pure Nothing else Just <$> readPacketId
   props <- readProperties v ForPublish
   publishProps <- liftEither (publishFromEntries props)
-  topic <- publishTopic topicText publishProps
+  alias <- liftEither (topicAliasFromEntries props)
+  topic <- publishTopic topicText alias
   payload <- readRest
   pure
     Publish
@@ -565,12 +575,13 @@ decodePublish v b0 = do
             }
       }
   where
-    publishTopic t props
-      | v == MQTT50 && Text.null t =
-          if Publish.propTopicAlias props /= NoTopicAlias
-            then pure (TopicName t)
-            else failWith (protocolError "empty Topic Name without a Topic Alias")
-      | otherwise = toTopicName "Topic Name" t
+    publishTopic t alias
+      | v == MQTT50 && Text.null t = case alias of
+          Just a -> pure (AliasOnly a)
+          Nothing -> failWith (protocolError "empty Topic Name without a Topic Alias")
+      | otherwise = do
+          name <- toTopicName "Topic Name" t
+          pure (maybe (Named name) (NamedWithAlias name) alias)
 
 decodeAck :: ProtocolVersion -> Parser Ack
 decodeAck v = do

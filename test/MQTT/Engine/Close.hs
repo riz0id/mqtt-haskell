@@ -39,7 +39,7 @@ import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
 import Network.MQTT.Property (PacketSize (..), SessionExpiryInterval (..), packetSizeToWord32)
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription (SubscribeOptions (..), Subscription (..), SubscriptionFilter (..), TopicFilter (..), RetainHandling (..))
+import Network.MQTT.Subscription (SubscribeOptions (..), Subscription (..), SubscriptionFilter (..), RetainHandling (..))
 import Test.Engine
   ( Trace (..),
     accepting,
@@ -200,7 +200,7 @@ prop_serverDisconnect = withTests 1000 $ property do
     request :: Pending -> [Input]
     request NoRequest = []
     request Subscribing =
-      [Command (CmdSubscribe (RequestId 7) (Subscription (PlainFilter (TopicFilter "a")) (SubscribeOptions AtMostOnce False False SendRetainedOnSubscribe) :| []) def)]
+      [Command (CmdSubscribe (RequestId 7) (Subscription (PlainFilter "a") (SubscribeOptions AtMostOnce False False SendRetainedOnSubscribe) :| []) def)]
     request Reauthenticating = [Command (CmdReauthenticate (RequestId 7) (Auth (ReasonCode 0x19) def))]
 
 -- | Our DISCONNECT: refused, nothing sent and the connection still open, when

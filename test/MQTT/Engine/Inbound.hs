@@ -12,6 +12,7 @@ module MQTT.Engine.Inbound
   )
 where
 
+import Test.Vectors (named)
 import Control.Monad (when)
 import Data.Bits (shiftR)
 import Data.ByteString qualified as ByteString
@@ -88,7 +89,7 @@ prop_payloadFormat = withTests 1000 $ property do
   utf8 <- forAll Gen.bool
   payload <- forAll (if utf8 then Text.encodeUtf8 <$> genSmallText else (`ByteString.snoc` 0xFF) <$> genSmallBytes)
   let m = (outbound AtMostOnce) {messagePayload = Payload payload, messageProperties = def {Publish.propPayloadFormatIndicator = indicator}}
-      traces = runWith testConfig {configCheckPayloadFormat = check} (connectedBy connect connAck) (at 0 [Received (PublishPacket (Publish False Nothing m))])
+      traces = runWith testConfig {configCheckPayloadFormat = check} (connectedBy connect connAck) (at 0 [Received (PublishPacket (Publish False Nothing (named m)))])
       refused = check && indicator && not utf8
   cover 3 "refused" refused
   cover 2 "not UTF-8, delivered unchecked" (not check && indicator && not utf8)

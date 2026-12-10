@@ -15,6 +15,7 @@ module MQTT.Engine.Auth
   )
 where
 
+import Test.Vectors (named)
 import Data.ByteString (ByteString)
 import Data.Default (def)
 import Data.Maybe (isNothing)
@@ -372,7 +373,7 @@ prop_reauthPacketsFlow = property do
           )
   annotate (renderTraces traces)
   [p | Deliver p _ <- traceOutputs (traces !! 4)] === [Just (PacketId 3)]
-  sent (traceOutputs (traces !! 5)) === [PublishPacket (Publish False (Just (PacketId 1)) (outbound AtLeastOnce))]
+  sent (traceOutputs (traces !! 5)) === [PublishPacket (Publish False (Just (PacketId 1)) (named (outbound AtLeastOnce)))]
   length [a | AuthPacket a <- sent (traceOutputs (traces !! 6))] === 1
   [r | (r, Reauthenticated _) <- completed (traceOutputs (traces !! 7))] === [RequestId 7]
   engineConnState (traceEngine (last traces)) === Connected

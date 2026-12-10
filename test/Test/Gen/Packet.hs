@@ -35,7 +35,7 @@ import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
-import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
@@ -46,7 +46,7 @@ import Network.MQTT.Subscription
     Subscription (..),
     SubscriptionFilter (..),
   )
-import Network.MQTT.Topic (TopicName (..))
+import Network.MQTT.Topic (TopicName, mkTopicName)
 import Test.Gen.Core
   ( genClientId,
     genPacketId,
@@ -180,14 +180,17 @@ nonEmpty g = (:|) <$> g <*> Gen.list (Range.linear 0 3) g
 
 -- | QoS 0 has no packet identifier and no DUP (v5 [MQTT-2.2.1-2],
 -- [MQTT-3.3.1-2]).
-publish :: Bool -> PacketId -> Message Publish.PublishProperties -> Publish
+publish :: Bool -> PacketId -> Message TopicName Publish.PublishProperties -> Publish
 publish dup pid m = case messageQoS m of
-  AtMostOnce -> Publish False Nothing m
-  _ -> Publish dup (Just pid) m
+  AtMostOnce -> Publish False Nothing named
+  _ -> Publish dup (Just pid) named
+  where
+    named :: Message PublishTopic Publish.PublishProperties
+    named = m {messageTopic = Named (messageTopic m)}
 
 -- | A message. When its properties set the Payload Format Indicator the
 -- payload is UTF-8, as the encoder requires (v5 §3.3.2.3.2, §3.1.3.2.3).
-genMessage :: (p -> Bool) -> Gen p -> Gen (Message p)
+genMessage :: (p -> Bool) -> Gen p -> Gen (Message TopicName p)
 genMessage utf8 genProps = do
   m <- Message <$> genTopicName <*> (Payload <$> genSmallBytes) <*> genQoS <*> Gen.bool <*> genProps
   text <- genSmallText
@@ -205,5 +208,5 @@ subscription f@SharedSubscription {} o = Subscription f o {subOptNoLocal = False
 subscription f o = Subscription f o
 
 -- | A message with the default properties.
-message :: Default p => Text -> ByteString -> QoS -> Bool -> Message p
-message topic payload qos retain = Message (TopicName topic) (Payload payload) qos retain def
+message :: Default p => Text -> ByteString -> QoS -> Bool -> Message TopicName p
+message topic payload qos retain = Message (either (error . show) id (mkTopicName topic)) (Payload payload) qos retain def

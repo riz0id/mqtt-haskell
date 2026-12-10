@@ -17,10 +17,10 @@ import Network.MQTT.Property (MessageExpiryInterval (..), getMessageExpiryInterv
 
 --------------------------------------------------------------------------------
 
-expiryInterval :: Message PublishProperties -> Maybe Word32
+expiryInterval :: Message topic PublishProperties -> Maybe Word32
 expiryInterval = getMessageExpiryInterval . propMessageExpiryInterval . messageProperties
 
-withExpiry :: Integer -> Message PublishProperties -> Message PublishProperties
+withExpiry :: Integer -> Message topic PublishProperties -> Message topic PublishProperties
 withExpiry left message =
   message
     { messageProperties =
@@ -30,7 +30,7 @@ withExpiry left message =
 
 -- | When a message requested at this time expires. 'Nothing' when the
 -- message has no Message Expiry Interval.
-expiryDeadline :: MonoTime -> Message PublishProperties -> Maybe MonoTime
+expiryDeadline :: MonoTime -> Message topic PublishProperties -> Maybe MonoTime
 expiryDeadline now message =
   addTime now . seconds <$> expiryInterval message
 
@@ -58,9 +58,9 @@ ageMessage ::
   -- expired.
   (Word32 -> Integer) ->
   -- | The message to age.
-  Message PublishProperties ->
+  Message topic PublishProperties ->
   -- | The aged message, or 'Nothing' when it has expired.
-  Maybe (Message PublishProperties)
+  Maybe (Message topic PublishProperties)
 ageMessage = ageWith id
 
 -- | 'ageMessage' for the message of a PUBLISH that has been sent. One
@@ -69,16 +69,16 @@ ageMessage = ageWith id
 ageSent ::
   PublishWait ->
   (Word32 -> Integer) ->
-  Message PublishProperties ->
-  Maybe (Message PublishProperties)
+  Message topic PublishProperties ->
+  Maybe (Message topic PublishProperties)
 ageSent AwaitingAck = ageWith id
 ageSent AwaitingRec = ageWith (max 1)
 
 ageWith ::
   (Integer -> Integer) ->
   (Word32 -> Integer) ->
-  Message PublishProperties ->
-  Maybe (Message PublishProperties)
+  Message topic PublishProperties ->
+  Maybe (Message topic PublishProperties)
 ageWith kept remaining message =
   case expiryInterval message of
     Nothing -> Just message
