@@ -24,7 +24,7 @@ import Network.MQTT.Topic (TopicNameError)
 
 data ErrorClass
   = MalformedPacket
-  | ProtocolError
+  | ProtocolViolation
   | TopicAliasInvalid
   deriving stock (Bounded, Enum, Eq, Ord, Show)
 
@@ -38,7 +38,7 @@ malformed :: Text -> DecodeError
 malformed = DecodeError MalformedPacket
 
 protocolError :: ProtocolError -> DecodeError
-protocolError err = DecodeError ProtocolError (Text.pack (protocolErrorString err))
+protocolError err = DecodeError ProtocolViolation (Text.pack (protocolErrorString err))
 
 -- | The result of decoding one value from the front of a buffer.
 data Parsed a

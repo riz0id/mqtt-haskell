@@ -142,7 +142,7 @@ onMalformed err = do
   when (live engine) (closeProtocolError (classReason (decodeErrorClass err)) (decodeErrorDetail err))
   where
     classReason MalformedPacket = ReasonMalformedPacket
-    classReason ProtocolError = ReasonProtocolError
+    classReason ProtocolViolation = ReasonProtocolError
     classReason TopicAliasInvalid = ReasonTopicAliasInvalid
 
 onOversized :: Transition ()

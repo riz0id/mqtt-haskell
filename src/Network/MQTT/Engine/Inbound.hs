@@ -19,7 +19,6 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 
-
 import Network.MQTT.Core (PacketId, ProtocolVersion (..), QoS (..))
 import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Close (closeProtocolError, protocolError)

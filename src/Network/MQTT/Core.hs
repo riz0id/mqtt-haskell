@@ -69,14 +69,14 @@ protocolLevel MQTT50 = 5
 
 -- QoS -------------------------------------------------------------------------
 
--- | TODO: docs
+-- | The Quality of Service of a PUBLISH (v3 §4.3; v5 §4.3).
 data QoS
   = AtMostOnce
-    -- ^ TODO: docs
+    -- ^ QoS 0: delivered at most once, with no acknowledgement and no retry.
   | AtLeastOnce
-    -- ^ TODO: docs
+    -- ^ QoS 1: delivered at least once, acknowledged by PUBACK.
   | ExactlyOnce
-    -- ^ TODO: docs
+    -- ^ QoS 2: delivered exactly once, through PUBREC, PUBREL and PUBCOMP.
   deriving stock (Bounded, Enum, Eq, Ord, Show)
 
 -- QoS - Basic Operations ------------------------------------------------------

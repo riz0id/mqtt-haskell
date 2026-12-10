@@ -145,7 +145,7 @@ prop_errorClose = withTests 1000 $ property do
     code :: Trigger -> Maybe ReasonCode
     code Transport = Nothing
     code (BadBytes MalformedPacket) = Just (ReasonCode 0x81)
-    code (BadBytes ProtocolError) = Just (ReasonCode 0x82)
+    code (BadBytes ProtocolViolation) = Just (ReasonCode 0x82)
     code (BadBytes TopicAliasInvalid) = Just (ReasonCode 0x94)
     code TooLarge = Just (ReasonCode 0x95)
     code (Illegal _) = Just (ReasonCode 0x82)

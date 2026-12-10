@@ -96,13 +96,16 @@ genRetainHandling = enumerated
 
 -- | Authentication Data goes only with an Authentication Method (v5
 -- §3.1.2.11.10), so it is dropped when there is no method.
+genAuthData :: Text.Text -> Gen ByteString.ByteString
+genAuthData method = if Text.null method then pure ByteString.empty else genSmallBytes
+
 genConnectProperties :: Gen ConnectProperties
 genConnectProperties = do
   method <- genSmallText
   ConnectProperties
     <$> genSessionExpiry
     <*> pure method
-    <*> (if Text.null method then pure ByteString.empty else genSmallBytes)
+    <*> genAuthData method
     <*> Gen.bool
     <*> Gen.bool
     <*> genReceiveMaximum
@@ -122,13 +125,14 @@ genWillProperties =
     <*> genUserProperties
 
 genConnAckProperties :: Gen ConnAckProperties
-genConnAckProperties =
+genConnAckProperties = do
+  method <- genSmallText
   ConnAckProperties
     <$> Gen.maybe genSessionExpiry
     <*> (ClientId <$> genSmallText)
     <*> Gen.maybe genKeepAlive
-    <*> genSmallText
-    <*> genSmallBytes
+    <*> pure method
+    <*> genAuthData method
     <*> genSmallText
     <*> genSmallText
     <*> (ReasonString <$> Gen.maybe genSmallText)
@@ -173,12 +177,12 @@ genDisconnectProperties =
     <*> genUserProperties
 
 genAuthProperties :: Gen AuthProperties
-genAuthProperties =
-  AuthProperties
-    <$> genSmallText
-    <*> genSmallBytes
+genAuthProperties = do
+  method <- genSmallText
+  AuthProperties method
+    <$> genAuthData method
     <*> (ReasonString <$> Gen.maybe genSmallText)
     <*> genUserProperties
 
 genAckProperties :: Gen AckProperties
-genAckProperties = AckProperties <$> (ReasonString <$> Gen.maybe genSmallText) <*> genUserProperties
+genAckProperties = AckProperties . ReasonString <$> Gen.maybe genSmallText <*> genUserProperties

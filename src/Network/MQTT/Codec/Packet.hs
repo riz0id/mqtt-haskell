@@ -94,6 +94,8 @@ import Network.MQTT.Packet.Ack (Ack, SomeAck (..), SubAck, UnsubAck)
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
+import Network.MQTT.Packet.Auth qualified as Auth
+import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
@@ -213,7 +215,10 @@ encodeConnAck v c = do
     (MQTT311, ConnAckV311 rc) -> pure (getConnectReturnCode rc)
     (MQTT50, ConnAckV50 (ReasonCode rc)) -> pure rc
     _ -> throwError (VersionMismatch "CONNACK result")
-  props <- putProperties v "CONNACK Properties" (connAckFields (connAckProperties c))
+  let properties = connAckProperties c
+  when (Text.null (ConnAck.propAuthenticationMethod properties) && not (ByteString.null (ConnAck.propAuthenticationData properties))) $
+    throwError AuthenticationDataWithoutMethod
+  props <- putProperties v "CONNACK Properties" (connAckFields properties)
   pure
     [ ByteString.singleton (flag 0x01 (connAckSessionPresent c)),
       ByteString.singleton code,
@@ -344,6 +349,9 @@ encodeDisconnect v d = do
 encodeAuth :: MonadError EncodeError m => ProtocolVersion -> Auth -> m [ByteString]
 encodeAuth MQTT311 _ = throwError (UnsupportedInV311 "AUTH packet")
 encodeAuth MQTT50 a = do
+  let properties = authProperties a
+  when (Text.null (Auth.propAuthenticationMethod properties) && not (ByteString.null (Auth.propAuthenticationData properties))) $
+    throwError AuthenticationDataWithoutMethod
   props <- putProperties MQTT50 "AUTH Properties" (authFields (authProperties a))
   pure [ByteString.singleton (getReasonCode (authReason a)), props]
 

@@ -464,6 +464,7 @@ connectFromEntries es = do
   sessionExpiryV <- once PropSessionExpiryInterval sessionExpiryValue es
   authMethod <- once PropAuthenticationMethod asText es
   authData <- once PropAuthenticationData asBinary es
+  requireAuthMethod authMethod authData
   problemInfo <- once PropRequestProblemInformation (flagValue (protocolError RequestProblemInformationInvalid)) es
   responseInfo <- once PropRequestResponseInformation (flagValue (protocolError RequestResponseInformationInvalid)) es
   receiveMax <- once PropReceiveMaximum receiveMaximumValue es
@@ -510,6 +511,7 @@ connAckFromEntries es = do
   serverKeepAlive <- once PropServerKeepAlive keepAliveValue es
   authMethod <- once PropAuthenticationMethod asText es
   authData <- once PropAuthenticationData asBinary es
+  requireAuthMethod authMethod authData
   responseInfo <- once PropResponseInformation asText es
   serverRef <- once PropServerReference asText es
   reasonString <- once PropReasonString asText es
@@ -602,6 +604,7 @@ authFromEntries :: [Entry] -> Either DecodeError Auth.AuthProperties
 authFromEntries es = do
   authMethod <- once PropAuthenticationMethod asText es
   authData <- once PropAuthenticationData asBinary es
+  requireAuthMethod authMethod authData
   reasonString <- once PropReasonString asText es
   users <- repeated PropUserProperty asStringPair es
   pure
@@ -613,7 +616,7 @@ authFromEntries es = do
       }
 
 duplicate :: Property -> DecodeError
-duplicate property = DecodeError ProtocolError (propertyName property <> " included more than once")
+duplicate property = DecodeError ProtocolViolation (propertyName property <> " included more than once")
 
 invalid :: (Text -> DecodeError) -> Property -> DecodeError
 invalid err property = err (propertyName property <> " has an invalid value")
@@ -623,6 +626,11 @@ require err ok v =
   if ok v
     then pure v
     else Left (protocolError err)
+
+requireAuthMethod :: Maybe Text -> Maybe ByteString -> Either DecodeError ()
+requireAuthMethod method authData
+  | maybe True Text.null method, Just _ <- authData = Left (protocolError AuthDataWithoutMethod)
+  | otherwise = pure ()
 
 requireTopicAlias :: Word16 -> Either DecodeError Word16
 requireTopicAlias v =

@@ -23,6 +23,7 @@ data ProtocolError
   | AuthWithoutExchange
   | AuthBeforeConnAckReason
   | AuthReauthenticationReason
+  | AuthDataWithoutMethod
   | Qos0PublishWithPacketId
   | Qos12PublishWithoutPacketId
   | PubAckNotAwaiting
@@ -68,6 +69,7 @@ protocolErrorString err = case err of
   AuthWhileAnswering -> "AUTH while the previous one is still being answered"
   AuthWithoutExchange -> "AUTH with no authentication exchange running"
   AuthBeforeConnAckReason -> "AUTH before CONNACK with a reason other than 0x18"
+  AuthDataWithoutMethod -> "Authentication Data without an Authentication Method"
   AuthReauthenticationReason -> "AUTH during re-authentication with a reason other than 0x00 or 0x18"
   Qos0PublishWithPacketId -> "QoS 0 PUBLISH with a packet identifier"
   Qos12PublishWithoutPacketId -> "QoS 1 or 2 PUBLISH without a packet identifier"

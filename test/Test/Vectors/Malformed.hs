@@ -63,6 +63,15 @@ tests =
         [ -- Fixed header flags are checked by Codec.Packet.reservedFlags.
           -- PUBLISH QoS 3 [MQTT-3.3.1-4].
           bothV "PUBLISH with QoS 3 [MQTT-3.3.1-4]" MalformedPacket ([0x36, 0x07, 0x00, 0x03] ++ str "a/b" ++ [0x00, 0x01]),
+          -- Authentication Data without an Authentication Method is a Protocol
+          -- Error in CONNECT, CONNACK and AUTH (v5 §3.1.2.11.10).
+          [ failsWith "CONNECT with Authentication Data and no method (5.0)" MQTT50 ProtocolViolation
+              (frame 0x10 ([0x00, 0x04] ++ str "MQTT" ++ [0x05, 0x02, 0x00, 0x3C, 0x04, 0x16, 0x00, 0x01, 0x78, 0x00, 0x01, 0x63])),
+            failsWith "CONNACK with Authentication Data and no method (5.0)" MQTT50 ProtocolViolation
+              (frame 0x20 [0x00, 0x00, 0x04, 0x16, 0x00, 0x01, 0x78]),
+            failsWith "AUTH with Authentication Data and no method (5.0)" MQTT50 ProtocolViolation
+              (frame 0xF0 [0x00, 0x04, 0x16, 0x00, 0x01, 0x78])
+          ],
           -- DUP set on a QoS 0 PUBLISH is a sender error ([MQTT-3.3.1-2]). The
           -- receiver accepts the packet and clears the flag.
           [ eq "DUP on a QoS 0 PUBLISH is accepted with DUP cleared (3.1.1)" (publishDupOf MQTT311) (Just False),
@@ -81,16 +90,16 @@ tests =
           forV "U+0000 in client identifier" MalformedPacket (connect 0x02 [0x00, 0x02, 0x61, 0x00]),
           bothV "string length overruns the body" MalformedPacket [0x30, 0x03, 0x00, 0x05, 0x61],
           -- Packet identifiers (v3 [MQTT-2.3.1-1]; v5 [MQTT-2.2.1-3]).
-          bothV "PUBACK with packet identifier 0" ProtocolError [0x40, 0x02, 0x00, 0x00],
-          bothV "PUBREL with packet identifier 0" ProtocolError [0x62, 0x02, 0x00, 0x00],
-          bothV "PUBLISH QoS 1 with packet identifier 0" ProtocolError ([0x32, 0x07, 0x00, 0x03] ++ str "a/b" ++ [0x00, 0x00]),
-          forV "SUBSCRIBE with packet identifier 0" ProtocolError (\v -> frame 0x82 ([0x00, 0x00] ++ emptyProps v ++ [0x00, 0x03] ++ str "a/b" ++ [0x01])),
-          bothV "UNSUBACK with packet identifier 0" ProtocolError [0xB0, 0x02, 0x00, 0x00],
+          bothV "PUBACK with packet identifier 0" ProtocolViolation [0x40, 0x02, 0x00, 0x00],
+          bothV "PUBREL with packet identifier 0" ProtocolViolation [0x62, 0x02, 0x00, 0x00],
+          bothV "PUBLISH QoS 1 with packet identifier 0" ProtocolViolation ([0x32, 0x07, 0x00, 0x03] ++ str "a/b" ++ [0x00, 0x00]),
+          forV "SUBSCRIBE with packet identifier 0" ProtocolViolation (\v -> frame 0x82 ([0x00, 0x00] ++ emptyProps v ++ [0x00, 0x03] ++ str "a/b" ++ [0x01])),
+          bothV "UNSUBACK with packet identifier 0" ProtocolViolation [0xB0, 0x02, 0x00, 0x00],
           -- A Response Topic is a topic name, so a wildcard or an empty one is a
           -- Protocol Error (v5 MQTT-3.3.2-14).
-          [ failsWith "PUBLISH Response Topic with + (5.0)" MQTT50 ProtocolError (frame 0x30 ([0x00, 0x01] ++ str "t" ++ [0x06, 0x08, 0x00, 0x03] ++ str "r/+")),
-            failsWith "PUBLISH Response Topic with # (5.0)" MQTT50 ProtocolError (frame 0x30 ([0x00, 0x01] ++ str "t" ++ [0x06, 0x08, 0x00, 0x03] ++ str "r/#")),
-            failsWith "PUBLISH Response Topic empty (5.0)" MQTT50 ProtocolError (frame 0x30 ([0x00, 0x01] ++ str "t" ++ [0x03, 0x08, 0x00, 0x00]))
+          [ failsWith "PUBLISH Response Topic with + (5.0)" MQTT50 ProtocolViolation (frame 0x30 ([0x00, 0x01] ++ str "t" ++ [0x06, 0x08, 0x00, 0x03] ++ str "r/+")),
+            failsWith "PUBLISH Response Topic with # (5.0)" MQTT50 ProtocolViolation (frame 0x30 ([0x00, 0x01] ++ str "t" ++ [0x06, 0x08, 0x00, 0x03] ++ str "r/#")),
+            failsWith "PUBLISH Response Topic empty (5.0)" MQTT50 ProtocolViolation (frame 0x30 ([0x00, 0x01] ++ str "t" ++ [0x03, 0x08, 0x00, 0x00]))
           ],
           -- Bodies.
           bothV "PINGREQ with a body" MalformedPacket [0xC0, 0x01, 0x00],
@@ -101,7 +110,7 @@ tests =
           forV "CONNECT Will QoS 3 [MQTT-3.1.2-14]" MalformedPacket (connect 0x1E ([0x00, 0x02] ++ str "ab")),
           forV "CONNECT Will QoS 1 without Will Flag [MQTT-3.1.2-13]" MalformedPacket (connect 0x0A ([0x00, 0x02] ++ str "ab")),
           forV "CONNECT Will Retain without Will Flag [MQTT-3.1.2-15]" MalformedPacket (connect 0x22 ([0x00, 0x02] ++ str "ab")),
-          forV "CONNECT wrong Protocol Name" ProtocolError (\v -> frame 0x10 ([0x00, 0x04] ++ str "MQTX" ++ [if v == MQTT311 then 4 else 5, 0x02, 0x00, 0x3C] ++ emptyProps v ++ [0x00, 0x02] ++ str "ab")),
+          forV "CONNECT wrong Protocol Name" ProtocolViolation (\v -> frame 0x10 ([0x00, 0x04] ++ str "MQTX" ++ [if v == MQTT311 then 4 else 5, 0x02, 0x00, 0x3C] ++ emptyProps v ++ [0x00, 0x02] ++ str "ab")),
           [ failsWith "CONNECT password without user name (3.1.1) [MQTT-3.1.2-22]" MQTT311 MalformedPacket
               (connect 0x42 ([0x00, 0x02] ++ str "ab" ++ [0x00, 0x01] ++ str "w") MQTT311)
           ],
@@ -110,23 +119,23 @@ tests =
             failsWith "CONNACK reserved acknowledge flag (5.0)" MQTT50 MalformedPacket [0x20, 0x03, 0x02, 0x00, 0x00]
           ],
           -- SUBSCRIBE (v3 §3.8.3; v5 §3.8.3.1).
-          forV "SUBSCRIBE without a filter [MQTT-3.8.3-3]" ProtocolError (\v -> frame 0x82 ([0x00, 0x0A] ++ emptyProps v)),
+          forV "SUBSCRIBE without a filter [MQTT-3.8.3-3]" ProtocolViolation (\v -> frame 0x82 ([0x00, 0x0A] ++ emptyProps v)),
           [ failsWith "SUBSCRIBE option reserved bits set (3.1.1) [MQTT-3-8.3-4]" MQTT311 MalformedPacket
               ([0x82, 0x08, 0x00, 0x0A, 0x00, 0x03] ++ str "a/b" ++ [0x04]),
             failsWith "SUBSCRIBE Maximum QoS 3 (3.1.1)" MQTT311 MalformedPacket
               ([0x82, 0x08, 0x00, 0x0A, 0x00, 0x03] ++ str "a/b" ++ [0x03]),
             failsWith "SUBSCRIBE option reserved bits set (5.0) [MQTT-3.8.3-5]" MQTT50 MalformedPacket
               ([0x82, 0x09, 0x00, 0x0A, 0x00, 0x00, 0x03] ++ str "a/b" ++ [0x40]),
-            failsWith "SUBSCRIBE Maximum QoS 3 (5.0)" MQTT50 ProtocolError
+            failsWith "SUBSCRIBE Maximum QoS 3 (5.0)" MQTT50 ProtocolViolation
               ([0x82, 0x09, 0x00, 0x0A, 0x00, 0x00, 0x03] ++ str "a/b" ++ [0x03]),
-            failsWith "SUBSCRIBE Retain Handling 3 (5.0)" MQTT50 ProtocolError
+            failsWith "SUBSCRIBE Retain Handling 3 (5.0)" MQTT50 ProtocolViolation
               ([0x82, 0x09, 0x00, 0x0A, 0x00, 0x00, 0x03] ++ str "a/b" ++ [0x30]),
-            failsWith "SUBSCRIBE No Local on a shared subscription [MQTT-3.8.3-4]" MQTT50 ProtocolError
+            failsWith "SUBSCRIBE No Local on a shared subscription [MQTT-3.8.3-4]" MQTT50 ProtocolViolation
               ([0x82, 0x10, 0x00, 0x0A, 0x00, 0x00, 0x0A] ++ str "$share/g/a" ++ [0x04]),
             -- Subscription Identifier (v5 §3.8.2.1.2).
-            failsWith "SUBSCRIBE Subscription Identifier 0" MQTT50 ProtocolError
+            failsWith "SUBSCRIBE Subscription Identifier 0" MQTT50 ProtocolViolation
               ([0x82, 0x0B, 0x00, 0x0A, 0x02, 0x0B, 0x00, 0x00, 0x03] ++ str "a/b" ++ [0x00]),
-            failsWith "SUBSCRIBE Subscription Identifier twice" MQTT50 ProtocolError
+            failsWith "SUBSCRIBE Subscription Identifier twice" MQTT50 ProtocolViolation
               ([0x82, 0x0D, 0x00, 0x0A, 0x04, 0x0B, 0x01, 0x0B, 0x02, 0x00, 0x03] ++ str "a/b" ++ [0x00])
           ],
           -- Properties (v5 §2.2.2).
@@ -134,13 +143,13 @@ tests =
               ([0x30, 0x06, 0x00, 0x01] ++ str "a" ++ [0x02, 0x7F, 0x00]),
             failsWith "property not allowed in PUBLISH" MQTT50 MalformedPacket
               ([0x30, 0x09, 0x00, 0x01] ++ str "a" ++ [0x05, 0x11, 0x00, 0x00, 0x00, 0x01]),
-            failsWith "duplicate Message Expiry Interval" MQTT50 ProtocolError
+            failsWith "duplicate Message Expiry Interval" MQTT50 ProtocolViolation
               ([0x30, 0x0E, 0x00, 0x01] ++ str "a" ++ [0x0A, 0x02, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x01]),
             failsWith "Topic Alias 0 in PUBLISH is Topic Alias invalid, 0x94 (v5 §3.3.2.3.4)" MQTT50 TopicAliasInvalid
               ([0x30, 0x07, 0x00, 0x01] ++ str "a" ++ [0x03, 0x23, 0x00, 0x00]),
             failsWith "property length overruns the body" MQTT50 MalformedPacket
               ([0x30, 0x04, 0x00, 0x01] ++ str "a" ++ [0x05]),
-            failsWith "empty Topic Name without Topic Alias (5.0)" MQTT50 ProtocolError [0x30, 0x03, 0x00, 0x00, 0x00],
+            failsWith "empty Topic Name without Topic Alias (5.0)" MQTT50 ProtocolViolation [0x30, 0x03, 0x00, 0x00, 0x00],
             -- A User Property is a UTF-8 String Pair; either string not
             -- well-formed UTF-8 is a Malformed Packet (v5 [MQTT-1.5.7-1]).
             failsWith "User Property name not UTF-8 [MQTT-1.5.7-1]" MQTT50 MalformedPacket
@@ -150,11 +159,11 @@ tests =
             -- A Byte property other than 0 or 1 is Protocol Error (v5 §3.2.2.3.4,
             -- §3.2.2.3.5, §3.1.2.11.7); Payload Format Indicator other than 0 or 1
             -- is Malformed Packet (v5 §2.2.2.2).
-            failsWith "CONNACK Maximum QoS 2 (5.0)" MQTT50 ProtocolError
+            failsWith "CONNACK Maximum QoS 2 (5.0)" MQTT50 ProtocolViolation
               [0x20, 0x05, 0x00, 0x00, 0x02, 0x24, 0x02],
-            failsWith "CONNACK Retain Available 2 (5.0)" MQTT50 ProtocolError
+            failsWith "CONNACK Retain Available 2 (5.0)" MQTT50 ProtocolViolation
               [0x20, 0x05, 0x00, 0x00, 0x02, 0x25, 0x02],
-            failsWith "CONNECT Request Problem Information 2 (5.0)" MQTT50 ProtocolError
+            failsWith "CONNECT Request Problem Information 2 (5.0)" MQTT50 ProtocolViolation
               (frame 0x10 ([0x00, 0x04] ++ str "MQTT" ++ [0x05, 0x02, 0x00, 0x3C, 0x02, 0x17, 0x02, 0x00, 0x01] ++ str "a")),
             failsWith "PUBLISH Payload Format Indicator 2 (5.0)" MQTT50 MalformedPacket
               ([0x30, 0x06, 0x00, 0x01] ++ str "a" ++ [0x02, 0x01, 0x02])
