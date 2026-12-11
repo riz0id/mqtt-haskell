@@ -133,11 +133,12 @@ reach dense traces =
       [ ("user", 10, \case ClosedByUser -> True; _ -> False),
         ("server", 3, \case ClosedByServer _ -> True; _ -> False),
         ("refused", 8, \case ClosedRefused _ -> True; _ -> False),
-        ("protocol error", 30, \case ClosedProtocolError {} -> True; _ -> False),
+        ("protocol error", 30, \case ClosedMalformedPacket {} -> True; ClosedProtocolError {} -> True; _ -> False),
         ("authentication failed", 2, \case ClosedAuthFailed _ -> True; _ -> False),
         ("ping timeout", 1, \case ClosedPingTimeout -> True; _ -> False),
         ("silent before CONNACK", 1, \case ClosedConnectSilence -> True; _ -> False),
-        ("transport", 12, \case ClosedTransport _ -> True; _ -> False)
+        ("transport", 12, \case ClosedTransport _ -> True; _ -> False),
+        ("encode failure", 1, \case ClosedEncodeFailed _ -> True; _ -> False)
       ]
 
 -- | An AUTH exchange ends well: a re-authentication completes, or a CONNACK

@@ -1,5 +1,4 @@
 {-# LANGUAGE MultiWayIf #-}
-{-# LANGUAGE OverloadedStrings #-}
 
 module Network.MQTT.Engine.Inbound
   ( receivePublish,
@@ -17,11 +16,10 @@ import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Data.Text (Text)
 
 import Network.MQTT.Core (PacketId, ProtocolVersion (..), QoS (..))
 import Network.MQTT.Diagnostics (ProtocolError (..))
-import Network.MQTT.Engine.Close (closeProtocolError, protocolError)
+import Network.MQTT.Engine.Close (protocolError)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Output (Output (..))
 import Network.MQTT.Engine.State
@@ -44,11 +42,9 @@ receivePublish publish = do
     , engineVersion engine == MQTT50
     , propPayloadFormatIndicator (messageProperties message)
     , not (ByteString.isValidUtf8 (getPayload (messagePayload message))) ->
-        closeProtocolError
-          ReasonPayloadFormatInvalid
-          "PUBLISH with Payload Format Indicator 1 and a payload that is not UTF-8"
+        protocolError PayloadFormatInvalid
     | otherwise -> case resolveAlias message engine of
-        Left (code, detail) -> closeProtocolError code detail
+        Left err -> protocolError err
         Right (resolved, engine') -> do
           put engine'
           acceptPublish (publishPacketId publish) resolved
@@ -58,26 +54,23 @@ receivePublish publish = do
 resolveAlias ::
   Message PublishTopic PublishProperties ->
   Engine ->
-  Either (ReasonCode, Text) (Message TopicName PublishProperties, Engine)
+  Either ProtocolError (Message TopicName PublishProperties, Engine)
 resolveAlias message engine =
   case messageTopic message of
     Named topic -> Right (resolved topic, engine)
     NamedWithAlias topic alias
-      | tooHigh alias -> Left aliasTooHigh
+      | tooHigh alias -> Left TopicAliasAboveMaximum
       | otherwise -> Right (resolved topic, engine {engineAliasReceive = Map.insert alias topic table})
     AliasOnly alias
-      | tooHigh alias -> Left aliasTooHigh
+      | tooHigh alias -> Left TopicAliasAboveMaximum
       | otherwise -> case Map.lookup alias table of
-          Nothing -> Left (ReasonProtocolError, "unknown Topic Alias with an empty Topic Name")
+          Nothing -> Left UnknownTopicAlias
           Just topic -> Right (resolved topic, engine)
   where
     table = engineAliasReceive engine
 
     tooHigh :: TopicAlias -> Bool
     tooHigh alias = getTopicAlias alias > negotiatedReceiveAliasMax (engineNegotiated engine)
-
-    aliasTooHigh :: (ReasonCode, Text)
-    aliasTooHigh = (ReasonTopicAliasInvalid, "Topic Alias above our Topic Alias Maximum")
 
     resolved :: TopicName -> Message TopicName PublishProperties
     resolved topic = message {messageTopic = topic}
@@ -96,9 +89,7 @@ acceptPublish publishId message = do
     (qos, Just packetId)
       | Set.member packetId unacked -> accept qos packetId
       | Set.size unacked >= fromIntegral (getReceiveMaximum (negotiatedReceiveQuota (engineNegotiated engine))) ->
-          closeProtocolError
-            ReasonReceiveMaximumExceeded
-            "more QoS 1 and 2 PUBLISHes unacknowledged than our Receive Maximum"
+          protocolError ReceiveMaximumExceeded
       | otherwise -> do
           update (\e -> e {engineInboundUnacked = Set.insert packetId unacked})
           accept qos packetId

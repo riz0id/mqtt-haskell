@@ -117,6 +117,7 @@ test-suite mqtt-haskell-test
     MQTT.Codec.Primitive
     MQTT.Codec.Property
     MQTT.Core
+    MQTT.Diagnostics
     MQTT.Engine
     MQTT.Engine.Auth
     MQTT.Engine.Close

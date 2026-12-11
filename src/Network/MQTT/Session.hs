@@ -3,14 +3,20 @@
 module Network.MQTT.Session
   (
     SessionStore (..),
+    SessionFailure (..),
     Snapshot (..),
     encodeSnapshot,
     decodeSnapshot,
+    SnapshotError (..),
     nowSeconds
   )
 where
 
-import Control.Monad (guard)
+import Control.Exception (SomeException)
+import Control.Monad (replicateM, unless, when)
+import Control.Monad.Except (throwError)
+import Control.Monad.Trans.Class (lift)
+import Control.Monad.Trans.Except (ExceptT, runExceptT)
 import Data.Attoparsec.Binary (anyWord16be, anyWord32be, anyWord64be)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.ByteString (ByteString)
@@ -28,6 +34,8 @@ import Data.ByteString.Lazy qualified as Lazy
 import Data.Either (isRight)
 import Data.Maybe (catMaybes)
 import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word16, Word64, Word8)
@@ -54,6 +62,31 @@ data SessionStore = SessionStore
   , sessionSave :: ClientId -> ByteString -> IO ()
   , sessionDelete :: ClientId -> IO ()
   }
+
+-- | A failure of the session store, or a stored session that cannot be
+-- resumed. The connection goes on without the stored session.
+data SessionFailure
+  = SessionLoadFailed SomeException
+    -- ^ 'sessionLoad' threw
+  | SessionSaveFailed SomeException
+    -- ^ 'sessionSave' threw
+  | SessionDeleteFailed SomeException
+    -- ^ 'sessionDelete' threw
+  | SessionRejected SnapshotError
+    -- ^ what 'sessionLoad' gave is not a snapshot that can be resumed
+  | SessionForOtherClient ClientId
+    -- ^ what 'sessionLoad' gave is the session of this other ClientId
+  deriving stock (Show)
+
+-- | The reason bytes are not a snapshot that can be resumed.
+data SnapshotError
+  = SnapshotExpired
+    -- ^ the session's expiry interval ran out before the snapshot was read
+  | SnapshotVersionMismatch
+    -- ^ the session is of the other protocol version
+  | SnapshotMalformed Text
+    -- ^ the bytes are not a snapshot of this format
+  deriving stock (Eq, Show)
 
 formatVersion :: Word8
 formatVersion = 2
@@ -102,23 +135,33 @@ encodeFlow version now flow =
     SavedRelease packetId ->
       pure (word8 3 <> word16BE (packetIdValue packetId))
 
--- | The snapshot in these bytes, read at this time. 'Nothing' when the bytes
--- are not a snapshot of this version, or the session has expired.
-decodeSnapshot :: Word64 -> ProtocolVersion -> ByteString -> Maybe Snapshot
+-- | The snapshot in these bytes, read at this time.
+decodeSnapshot :: Word64 -> ProtocolVersion -> ByteString -> Either SnapshotError Snapshot
 decodeSnapshot now version bytes =
-  either (const Nothing) Just (AP.parseOnly (snapshotParser now version <* AP.endOfInput) bytes)
+  case AP.parseOnly (runExceptT (snapshotParser now version <* lift AP.endOfInput)) bytes of
+    Left message -> Left (SnapshotMalformed (Text.pack message))
+    Right result -> result
 
 nowSeconds :: IO Word64
 nowSeconds = fromInteger . floor <$> getPOSIXTime
 
-snapshotParser :: Word64 -> ProtocolVersion -> AP.Parser Snapshot
+-- | A decoder of a snapshot, built on attoparsec. A failure inside
+-- attoparsec, such as bytes that end too soon, is 'SnapshotMalformed'.
+type SnapshotParser = ExceptT SnapshotError AP.Parser
+
+malformed :: Text -> SnapshotParser a
+malformed = throwError . SnapshotMalformed
+
+snapshotParser :: Word64 -> ProtocolVersion -> SnapshotParser Snapshot
 snapshotParser now version = do
-  _ <- AP.word8 formatVersion
-  _ <- AP.word8 (protocolLevel version)
-  clientLength <- anyWord16be
-  clientBytes <- AP.take (fromIntegral clientLength)
-  expiry <- SessionExpiryInterval <$> anyWord32be
-  saved <- anyWord64be
+  format <- lift AP.anyWord8
+  unless (format == formatVersion) (malformed "unknown snapshot format")
+  level <- lift AP.anyWord8
+  unless (level == protocolLevel version) (throwError SnapshotVersionMismatch)
+  clientLength <- lift anyWord16be
+  clientBytes <- lift (AP.take (fromIntegral clientLength))
+  expiry <- SessionExpiryInterval <$> lift anyWord32be
+  saved <- lift anyWord64be
 
   let elapsed :: Word64
       elapsed = if now >= saved then now - saved else 0
@@ -126,13 +169,13 @@ snapshotParser now version = do
   let expired :: Bool
       expired = expiry /= SessionNeverExpires && elapsed >= fromIntegral (getSessionExpiryInterval expiry)
 
-  guard (not expired)
-  clientId <- either (const (fail "client id is not UTF-8")) (pure . ClientId) (Text.decodeUtf8' clientBytes)
-  flowCount <- anyWord32be
-  flows <- catMaybes <$> AP.count (fromIntegral flowCount) (flowParser version now)
-  guard (distinct (map flowPacketId flows))
-  inboundCount <- anyWord32be
-  inbound <- AP.count (fromIntegral inboundCount) packetIdParser
+  when expired (throwError SnapshotExpired)
+  clientId <- either (const (malformed "client id is not UTF-8")) (pure . ClientId) (Text.decodeUtf8' clientBytes)
+  flowCount <- lift anyWord32be
+  flows <- catMaybes <$> replicateM (fromIntegral flowCount) (flowParser version now)
+  unless (distinct (map flowPacketId flows)) (malformed "two outbound messages with one packet identifier")
+  inboundCount <- lift anyWord32be
+  inbound <- replicateM (fromIntegral inboundCount) packetIdParser
   pure
     Snapshot
       { snapshotClientId = clientId
@@ -148,41 +191,45 @@ snapshotParser now version = do
     flowPacketId (SavedPublish _ packetId _) = packetId
     flowPacketId (SavedRelease packetId) = packetId
 
-packetIdParser :: AP.Parser PacketId
-packetIdParser = anyWord16be >>= maybe (fail "packet identifier 0") pure . word16ToPacketId
+packetIdParser :: SnapshotParser PacketId
+packetIdParser = lift anyWord16be >>= maybe (malformed "packet identifier 0") pure . word16ToPacketId
 
 -- | A flow is dropped (Nothing) when its message has expired by the time it
 -- is read. A flow fails the whole parse when it is not exactly one PUBLISH
 -- with its own identifier, of the QoS its kind waits for, that the engine
 -- can send again as it is. A message is read with the seconds left before
 -- its stored deadline, and never more than the interval it was stored with.
-flowParser :: ProtocolVersion -> Word64 -> AP.Parser (Maybe SavedFlow)
+flowParser :: ProtocolVersion -> Word64 -> SnapshotParser (Maybe SavedFlow)
 flowParser version now = do
-  kind <- AP.anyWord8
+  kind <- lift AP.anyWord8
   case kind of
     1 -> publishFlow AwaitingAck
     2 -> publishFlow AwaitingRec
     3 -> Just . SavedRelease <$> packetIdParser
-    _ -> fail "unknown kind of outbound message"
+    _ -> malformed "unknown kind of outbound message"
   where
-    publishFlow :: PublishWait -> AP.Parser (Maybe SavedFlow)
+    publishFlow :: PublishWait -> SnapshotParser (Maybe SavedFlow)
     publishFlow wait = do
       packetId <- packetIdParser
-      deadline <- anyWord64be
-      len <- anyWord32be
-      bytes <- AP.take (fromIntegral len)
+      deadline <- lift anyWord64be
+      len <- lift anyWord32be
+      bytes <- lift (AP.take (fromIntegral len))
       case decodePacket version bytes of
         Decoded packet@(PublishPacket publish) rest -> do
-          guard (ByteString.null rest && publishPacketId publish == Just packetId)
-          guard (messageQoS (publishMessage publish) == waitQoS wait)
+          unless (ByteString.null rest && publishPacketId publish == Just packetId) $
+            malformed "outbound PUBLISH is not one packet with its own identifier"
+          unless (messageQoS (publishMessage publish) == waitQoS wait) $
+            malformed "outbound PUBLISH of another QoS than its flow"
           topic <- case messageTopic (publishMessage publish) of
             Named name -> pure name
-            _ -> fail "outbound PUBLISH with a Topic Alias"
+            _ -> malformed "outbound PUBLISH with a Topic Alias"
           let message = (publishMessage publish) {messageTopic = topic}
-          guard (null (propSubscriptionIdentifiers (messageProperties message)))
-          guard (isRight (encodePacket version packet))
+          unless (null (propSubscriptionIdentifiers (messageProperties message))) $
+            malformed "outbound PUBLISH with a Subscription Identifier"
+          unless (isRight (encodePacket version packet)) $
+            malformed "outbound PUBLISH cannot be sent again"
           pure (aged wait packetId deadline message)
-        _ -> fail "outbound PUBLISH does not decode"
+        _ -> malformed "outbound PUBLISH does not decode"
 
     waitQoS :: PublishWait -> QoS
     waitQoS AwaitingAck = AtLeastOnce

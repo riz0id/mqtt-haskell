@@ -18,18 +18,22 @@ module Network.MQTT.Codec.Primitive
     parseVarInt,
     -- * UTF-8 string
     encodeString,
+    putString,
     parseString,
     -- * Binary data
     encodeBinary,
+    putBinary,
     parseBinary,
     -- * String pair
     encodeStringPair,
+    putStringPair,
     parseStringPair
   )
 where
 
 import Control.Applicative (Alternative (..))
 import Control.Monad (guard)
+import Control.Monad.Except (MonadError (..))
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Except (ExceptT, runExceptT)
 
@@ -42,11 +46,12 @@ import Data.List (intercalate)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
+import Data.Text.Foreign (lengthWord8)
 import Data.Word (Word16, Word32, Word8)
 
 import Network.MQTT.Codec.Error
   ( DecodeError (..),
-    ErrorClass (..),
+    EncodeError (..),
     Parsed (..)
   )
 
@@ -71,13 +76,13 @@ parsedWith p bs = case AP.parse (runExceptT p) bs of
 -- ends inside the value, or has bytes left over, is Malformed Packet.
 parseWhole :: Parser a -> ByteString -> Either DecodeError a
 parseWhole p bs = case AP.parseOnly (runExceptT (p <* lift AP.endOfInput)) bs of
-  Left msg -> Left (DecodeError MalformedPacket (Text.pack msg))
+  Left msg -> Left (MalformedPacket (Text.pack msg))
   Right r -> r
 
 -- The error for an attoparsec failure: its labels, then its message.
 attoFailure :: [String] -> String -> DecodeError
 attoFailure ctx msg =
-  DecodeError MalformedPacket (Text.pack (intercalate " > " (ctx ++ [msg])))
+  MalformedPacket (Text.pack (intercalate " > " (ctx ++ [msg])))
 
 -- Fixed-width integers --------------------------------------------------------
 
@@ -160,6 +165,15 @@ encodeString t =
   guard (not (Text.any (== '\0') t))
     *> maybe empty pure (encodeBinary (Text.encodeUtf8 t))
 
+-- | 'encodeString', with the error of a string that cannot be encoded. The
+-- first argument names the field.
+putString :: MonadError EncodeError m => Text -> Text -> m ByteString
+putString field t = case encodeString t of
+  Just b -> pure b
+  Nothing
+    | Text.any (== '\0') t -> throwError (StringContainsNull field)
+    | otherwise -> throwError (StringTooLong field (lengthWord8 t))
+
 -- | A length-prefixed UTF-8 string. Invalid UTF-8, including surrogate code
 -- points, is Malformed Packet ([MQTT-1.5.4-1] in v5; [MQTT-1.5.3-1] in v3).
 -- U+0000 is Malformed Packet ([MQTT-1.5.4-2]; [MQTT-1.5.3-2]). Other control
@@ -185,6 +199,12 @@ encodeBinary b =
     len :: Int
     len = ByteString.length b
 
+-- | 'encodeBinary', with the error of data that cannot be encoded. The first
+-- argument names the field.
+putBinary :: MonadError EncodeError m => Text -> ByteString -> m ByteString
+putBinary field b =
+  maybe (throwError (BinaryTooLong field (ByteString.length b))) pure (encodeBinary b)
+
 -- | Length-prefixed binary data. Run by 'parsedWith', a prefix or data cut short
 -- is 'NeedMore'.
 parseBinary :: Parser ByteString
@@ -198,6 +218,11 @@ parseBinary = do
 -- (v5 §1.5.7). 'Nothing' if either string cannot be encoded.
 encodeStringPair :: Alternative m => (Text, Text) -> m ByteString
 encodeStringPair (k, v) = liftA2 (<>) (encodeString k) (encodeString v)
+
+-- | 'encodeStringPair', with the error of a string that cannot be encoded.
+-- The first argument names the field.
+putStringPair :: MonadError EncodeError m => Text -> (Text, Text) -> m ByteString
+putStringPair field (k, v) = liftA2 (<>) (putString field k) (putString field v)
 
 -- | A UTF-8 string pair. Errors are those of 'parseString'.
 parseStringPair :: Parser (Text, Text)

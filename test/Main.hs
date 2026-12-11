@@ -5,6 +5,7 @@ import Test.Tasty (defaultMain, testGroup)
 import MQTT.Client qualified
 import MQTT.Codec qualified
 import MQTT.Core qualified
+import MQTT.Diagnostics qualified
 import MQTT.Engine qualified
 import MQTT.Mosquitto qualified
 import MQTT.Property qualified
@@ -22,6 +23,7 @@ main = do
         [ MQTT.Core.tests,
           MQTT.Property.tests,
           MQTT.ReasonCode.tests,
+          MQTT.Diagnostics.tests,
           MQTT.Topic.tests,
           MQTT.Subscription.tests,
           MQTT.Codec.tests,

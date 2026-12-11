@@ -3,6 +3,7 @@ module Network.MQTT
     module Network.MQTT.Client.ConnectOptions,
     module Network.MQTT.Codec.Error,
     module Network.MQTT.Core,
+    module Network.MQTT.Diagnostics,
     module Network.MQTT.Engine.Outcome,
     module Network.MQTT.Engine.Output,
     module Network.MQTT.Message,
@@ -32,7 +33,7 @@ where
 
 import Network.MQTT.Client
 import Network.MQTT.Client.ConnectOptions
-import Network.MQTT.Codec.Error hiding (malformed, protocolError)
+import Network.MQTT.Codec.Error
 import Network.MQTT.Core
   ( ClientId (..),
     ClientIdError (..),
@@ -47,6 +48,7 @@ import Network.MQTT.Core
     qosToWord8,
     word8ToQoS
   )
+import Network.MQTT.Diagnostics
 import Network.MQTT.Engine.Outcome
 import Network.MQTT.Engine.Output
 import Network.MQTT.Message

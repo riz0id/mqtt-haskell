@@ -13,6 +13,7 @@ import Test.Tasty (TestTree, testGroup)
 import Data.Default (def)
 import Network.MQTT.Codec
 import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet
 import Network.MQTT.Packet.Ack (SomeAck (..))
@@ -25,7 +26,7 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (KeepAlive (..), ReasonString (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..))
+import Network.MQTT.Property (KeepAlive (..), PropertyIdentifier (..), ReasonString (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
 import Network.MQTT.Topic (TopicName, TopicNameError (..))
@@ -60,13 +61,22 @@ tests =
     [
       rejects "property in 3.1.1 PUBLISH" MQTT311
         (publish (withProps publishProps {Publish.propContentType = Just "x"}))
-        (PropertiesInV311 "PUBLISH Properties"),
+        (UnsupportedInV311 "PUBLISH Properties"),
       rejects "property in 3.1.1 CONNECT" MQTT311
         (ConnectPacket (connectWith MQTT311) {connectProperties = connectProps {Connect.propSessionExpiryInterval = SessionExpiryInterval 1}})
-        (PropertiesInV311 "CONNECT Properties"),
+        (UnsupportedInV311 "CONNECT Properties"),
       rejects "property in 3.1.1 PUBACK" MQTT311
         (PubAckPacket (SomeAck (pid 1) (ReasonCode 0) (def :: Ack.AckProperties) {Ack.propReasonString = ReasonString (Just "r")}))
-        (PropertiesInV311 "PUBACK Properties"),
+        (UnsupportedInV311 "PUBACK Properties"),
+      rejects "PUBLISH with only a Topic Alias in 3.1.1" MQTT311
+        (PublishPacket (Publish False Nothing (msg "t" "" AtMostOnce False) {messageTopic = AliasOnly (TopicAlias 1)}))
+        (UnsupportedInV311 "Topic Alias"),
+      rejects "property string of 65,536 bytes" MQTT50
+        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthenticationMethod = Text.replicate 65536 "a"}}))
+        (StringTooLong "Authentication Method" 65536),
+      rejects "property string with U+0000" MQTT50
+        (publish (withProps publishProps {Publish.propUserProperties = [("k", "a\0b")]}))
+        (StringContainsNull "User Property"),
       rejects "AUTH in 3.1.1" MQTT311 (AuthPacket (Auth (ReasonCode 0) def)) (UnsupportedInV311 "AUTH packet"),
       rejects "non-zero reason code in 3.1.1 PUBACK" MQTT311
         (PubAckPacket (SomeAck (pid 1) (ReasonCode 0x10) def))
@@ -112,26 +122,26 @@ tests =
         (InvalidTopicName TopicNameContainsWildcard),
       rejects "PUBLISH with Subscription Identifier 0" MQTT50
         (publish (withProps publishProps {Publish.propSubscriptionIdentifiers = [SubscriptionIdentifier 0]}))
-        (InvalidProperties "PUBLISH Properties"),
+        (EncodeViolation (InvalidPropertyValue PropSubscriptionIdentifier)),
       rejects "PUBLISH QoS 0 with a packet identifier" MQTT311
         (PublishPacket (Publish False (Just (pid 1)) (named (msg "t" "" AtMostOnce False))))
-        PacketIdQoSMismatch,
+        (EncodeViolation Qos0PublishWithPacketId),
       rejects "PUBLISH QoS 1 without a packet identifier" MQTT50
         (PublishPacket (Publish False Nothing (named (msg "t" "" AtLeastOnce False))))
-        PacketIdQoSMismatch,
+        (EncodeViolation Qos12PublishWithoutPacketId),
       rejects "PUBLISH DUP with QoS 0" MQTT311
         (PublishPacket (Publish True Nothing (named (msg "t" "" AtMostOnce False))))
         DupWithQoS0,
       rejects "5.0 CONNECT with Receive Maximum 0" MQTT50
         (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propReceiveMaximum = ReceiveMaximum 0}}))
-        (InvalidProperties "CONNECT Properties"),
+        (EncodeViolation (InvalidPropertyValue PropReceiveMaximum)),
       rejects "5.0 CONNECT with Authentication Data and no Authentication Method" MQTT50
         (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthenticationData = "x"}}))
-        AuthenticationDataWithoutMethod,
+        (EncodeViolation AuthDataWithoutMethod),
       accepts "5.0 CONNECT with Authentication Data and an Authentication Method" MQTT50
         (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthenticationMethod = "m", Connect.propAuthenticationData = "x"}})),
       rejects "packet identifier 0" MQTT311
-        (PubAckPacket (SomeAck (pid 0) (ReasonCode 0) def)) PacketIdZero,
+        (PubAckPacket (SomeAck (pid 0) (ReasonCode 0) def)) (EncodeViolation PacketIdentifierZero),
       rejects "topic filter with # not last" MQTT311
         (UnsubscribePacket (Unsubscribe (pid 1) def (plain "a/#/b" :| [])))
         (InvalidTopicFilter TopicFilterHashNotLast),
@@ -155,10 +165,10 @@ tests =
         (UnsupportedInV311 "Subscription Options"),
       rejects "shared subscription with No Local" MQTT50
         (SubscribePacket (Subscribe (pid 1) def (Subscription (SharedSubscription (SharedFilter "g" "a")) (SubscribeOptions AtMostOnce True False SendRetainedOnSubscribe) :| [])))
-        NoLocalOnSharedSubscription,
+        (EncodeViolation SharedSubscriptionWithNoLocal),
       rejects "Subscription Identifier above 268,435,455 in SUBSCRIBE" MQTT50
         (SubscribePacket (Subscribe (pid 1) subscribeProps {Subscribe.propSubscriptionIdentifier = SubscriptionIdentifier 268435456} (sub (plain "a") AtMostOnce :| [])))
-        (InvalidProperties "SUBSCRIBE Properties"),
+        (EncodeViolation (InvalidPropertyValue PropSubscriptionIdentifier)),
       rejects "5.0 SUBSCRIBE with a plain $share/ filter" MQTT50
         (SubscribePacket (Subscribe (pid 1) def (sub (plain "$share/g/a") AtMostOnce :| [])))
         (SharePrefixInPlainFilter "$share/g/a"),

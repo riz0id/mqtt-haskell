@@ -66,21 +66,6 @@ data LocalError
   | SubscriptionIdentifierNotAllowed
     -- ^ the message carries a Subscription Identifier, which only a server
     -- puts in a PUBLISH (v5 [MQTT-3.3.4-6]), so nothing was sent
-  | EmptyClientId
-    -- ^ a zero-byte ClientId needs CleanSession 1 (v3 [MQTT-3.1.3-7])
-  | AuthMethodMissing
-    -- ^ an authentication handler was given without an Authentication Method
-    -- in the CONNECT properties, so the server may never send AUTH (v5
-    -- [MQTT-4.12.0-6]) and the handler could never run; nothing was sent
-  | VersionChanged
-    -- ^ a reconnect asked for a protocol version other than the one the
-    -- session was opened with; the session state belongs to that version,
-    -- so nothing was sent
-  | ClientIdChanged
-    -- ^ a reconnect asked for a ClientId other than the one the session was
-    -- opened with; the ClientId identifies the session state (v5 §3.1.3.1,
-    -- [MQTT-3.1.3-2]), so the saved session cannot continue under another,
-    -- and nothing was sent
   | InvalidDisconnectReason ReasonCode
     -- ^ a DISCONNECT with this reason code is one only a server may send
     -- (v5 [MQTT-3.14.2-1]); nothing was sent and the connection stays open

@@ -37,6 +37,7 @@ import Control.Exception
   ( SomeException,
     displayException,
     fromException,
+    throwIO,
     try
   )
 import Control.Exception.Safe (tryAny, withException)
@@ -82,7 +83,7 @@ import Network.MQTT.Engine (Engine (..), forgetInbound, step)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
+import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
@@ -100,9 +101,9 @@ post client = writeTQueue (clientEvents client)
 
 -- | Run the engine, with the other threads running for as long as it does. An
 -- exception that ends one of them is reported to the engine as a transport
--- failure. The authentication thread is the outermost, so a handler that is
--- slow to stop holds up only the end of this thread, after the connection has
--- finished.
+-- failure, or as an encode failure if it is the writer's 'EncodeError'. The
+-- authentication thread is the outermost, so a handler that is slow to stop
+-- holds up only the end of this thread, after the connection has finished.
 engineThread :: Config -> Client -> Engine -> IO ()
 engineThread config client engine = withAuth do
   final <-
@@ -133,10 +134,14 @@ engineThread config client engine = withAuth do
         Just handler -> withAsync (authThread client handler) (const body)
 
     failed :: SomeException -> IO ()
-    failed err = atomically (unGetTQueue (clientEvents client) (TransportFailed (transportError err)))
+    failed err = atomically (unGetTQueue (clientEvents client) (failureInput err))
 
     died :: SomeException -> (CloseReason, Maybe Engine)
     died err = (ClosedTransport (transportError err), Nothing)
+
+-- | What the exception that ended a thread is reported to the engine as.
+failureInput :: SomeException -> Input
+failureInput err = maybe (TransportFailed (transportError err)) EncodeFailed (fromException err)
 
 -- | The exception as the 'IOError' a transport failure is reported with.
 transportError :: SomeException -> IOError
@@ -183,7 +188,7 @@ engineLoop config client = go
         AuthChallenge auth -> do
           atomically
             case clientAuth client of
-              Nothing -> post client (AuthFailed (Text.pack "no authentication handler: optionsAuth is Nothing"))
+              Nothing -> post client (AuthFailed AuthHandlerMissing)
               Just _ -> writeTQueue (clientChallenges client) auth
           perform sending rest
         Close reason -> do
@@ -208,7 +213,7 @@ writeBatch :: Client -> [Write] -> IO ()
 writeBatch client writes = do
   unless (null chunks) (transportSend (clientTransport client) (ByteString.concat chunks))
   mapM_ atomically dones
-  forM_ failure \err -> ioError (userError ("Network.MQTT.Client: cannot encode packet: " ++ show err))
+  forM_ failure throwIO
   where
     chunks :: [ByteString]
     dones :: [STM ()]
@@ -243,8 +248,10 @@ flushable :: CloseReason -> Bool
 flushable ClosedByUser = True
 flushable ClosedByServer {} = True
 flushable ClosedRefused {} = True
+flushable ClosedMalformedPacket {} = True
 flushable ClosedProtocolError {} = True
 flushable ClosedAuthFailed {} = True
+flushable ClosedEncodeFailed {} = False
 flushable ClosedPingTimeout = False
 flushable ClosedConnectSilence = False
 flushable ClosedTransport {} = False
@@ -259,7 +266,7 @@ authThread client handler = forever do
   atomically (post client (either failure AuthAnswer answered))
   where
     failure :: SomeException -> Input
-    failure = AuthFailed . Text.pack . displayException
+    failure = AuthFailed . AuthHandlerFailed . Text.pack . displayException
 
     answer :: Auth -> IO Auth
     answer auth = do

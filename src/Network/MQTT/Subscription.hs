@@ -205,7 +205,7 @@ data SharedFilterError
     -- ^ the group name contains U+0000
   | SharedGroupInvalidChar
     -- ^ the group name contains @/@, @+@ or @#@
-  deriving stock (Eq, Show)
+  deriving stock (Bounded, Enum, Eq, Show)
 
 -- SubscriptionFilterError -----------------------------------------------------
 

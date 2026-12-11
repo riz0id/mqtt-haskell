@@ -8,7 +8,8 @@ module MQTT.Codec.Property
 where
 
 import Data.Default (def)
-import Hedgehog (Gen, Property, PropertyT, annotate, evalEither, evalMaybe, forAll, property, withTests, (===))
+import Data.Text qualified as Text
+import Hedgehog (Gen, Property, PropertyT, annotate, evalEither, forAll, property, withTests, (===))
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Codec.Error (DecodeError)
@@ -50,7 +51,7 @@ prop_fieldsRoundTrip = withTests 1000 $ property do
       PropertyT IO ()
     roundTrip ctx fields fromEntries gen = do
       p <- forAll gen
-      encoded <- evalMaybe (encodeFields (fields p))
+      encoded <- evalEither (encodeFields (Text.pack (show ctx)) (fields p))
       annotate (show ctx <> ": " <> hex encoded)
       entries <- evalEither (parseWhole (parseEntries ctx) encoded)
       fromEntries entries === Right p

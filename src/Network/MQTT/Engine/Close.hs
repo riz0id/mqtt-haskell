@@ -1,16 +1,16 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module Network.MQTT.Engine.Close
   (
     closeWith,
     closeWithDisconnect,
-    closeProtocolError,
+    closeForPacket,
+    closeMalformed,
     closeConnAckError,
     protocolError,
     startDisconnect,
     onMalformed,
     onOversized,
-    onTransportFailed
+    onTransportFailed,
+    onEncodeFailed
   )
 where
 
@@ -18,11 +18,10 @@ import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (get, put, tell)
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
-import Data.Text qualified as Text
 
-import Network.MQTT.Codec (DecodeError (..), ErrorClass (..))
+import Network.MQTT.Codec (DecodeError (..), EncodeError)
 import Network.MQTT.Core (ProtocolVersion (..))
-import Network.MQTT.Diagnostics (ProtocolError, protocolErrorString)
+import Network.MQTT.Diagnostics (ProtocolError (..), protocolErrorReason)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
@@ -46,24 +45,29 @@ closeWithDisconnect sendDisconnect code reason = do
   when sendDisconnect (send (DisconnectPacket (disconnectWith code)))
   closeWith reason
 
-closeProtocolError :: ReasonCode -> Text -> Transition ()
-closeProtocolError code detail = do
+-- | Close for what the server sent. On an open MQTT 5.0 connection a
+-- DISCONNECT with the Reason Code is sent first.
+closeForPacket :: ReasonCode -> CloseReason -> Transition ()
+closeForPacket code reason = do
   engine <- get
   closeWithDisconnect
     (engineVersion engine == MQTT50 && engineConnState engine == Connected)
     code
-    (ClosedProtocolError code detail)
+    reason
 
-closeConnAckError :: Text -> Transition ()
-closeConnAckError detail = do
+closeMalformed :: Text -> Transition ()
+closeMalformed detail = closeForPacket ReasonMalformedPacket (ClosedMalformedPacket detail)
+
+closeConnAckError :: ProtocolError -> Transition ()
+closeConnAckError err = do
   engine <- get
   closeWithDisconnect
     (engineVersion engine == MQTT50)
-    ReasonProtocolError
-    (ClosedProtocolError ReasonProtocolError detail)
+    (protocolErrorReason err)
+    (ClosedProtocolError err)
 
 protocolError :: ProtocolError -> Transition ()
-protocolError err = closeProtocolError ReasonProtocolError (Text.pack (protocolErrorString err))
+protocolError err = closeForPacket (protocolErrorReason err) (ClosedProtocolError err)
 
 -- | Fail the requests that cannot finish on a closed connection: the
 -- subscribes and unsubscribes sent, every request not yet sent, and a
@@ -139,20 +143,21 @@ startDisconnect requestId disconnect = do
 onMalformed :: DecodeError -> Transition ()
 onMalformed err = do
   engine <- get
-  when (live engine) (closeProtocolError (classReason (decodeErrorClass err)) (decodeErrorDetail err))
-  where
-    classReason MalformedPacket = ReasonMalformedPacket
-    classReason ProtocolViolation = ReasonProtocolError
-    classReason TopicAliasInvalid = ReasonTopicAliasInvalid
+  when (live engine) case err of
+    MalformedPacket detail -> closeMalformed detail
+    ProtocolViolation violation -> protocolError violation
 
 onOversized :: Transition ()
 onOversized = do
   engine <- get
-  when
-    (live engine)
-    (closeProtocolError ReasonPacketTooLarge "inbound packet larger than our Maximum Packet Size")
+  when (live engine) (protocolError InboundPacketTooLarge)
 
 onTransportFailed :: IOError -> Transition ()
 onTransportFailed err = do
   engine <- get
   when (live engine) (closeWith (ClosedTransport err))
+
+onEncodeFailed :: EncodeError -> Transition ()
+onEncodeFailed err = do
+  engine <- get
+  when (live engine) (closeWith (ClosedEncodeFailed err))

@@ -1,44 +1,39 @@
 module Network.MQTT.Codec.Error
   (
-    ErrorClass (..),
     DecodeError (..),
+    decodeErrorReason,
     Parsed (..),
     DecodeResult,
-    EncodeError (..),
-    malformed,
-    protocolError
+    EncodeError (..)
   )
 where
 
+import Control.Exception (Exception)
 import Data.ByteString (ByteString)
 import Data.Text (Text)
-import Data.Text qualified as Text
 
-import Network.MQTT.Diagnostics (ProtocolError, protocolErrorString)
+import Network.MQTT.Diagnostics (ProtocolError, protocolErrorReason)
 import Network.MQTT.Packet (Packet)
+import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( SharedFilterError,
     TopicFilterError
   )
 import Network.MQTT.Topic (TopicNameError)
 
-data ErrorClass
-  = MalformedPacket
-  | ProtocolViolation
-  | TopicAliasInvalid
-  deriving stock (Bounded, Enum, Eq, Ord, Show)
-
-data DecodeError = DecodeError
-  { decodeErrorClass :: ErrorClass
-  , decodeErrorDetail :: Text
-  }
+-- | The reason bytes are not a valid packet.
+data DecodeError
+  = MalformedPacket Text
+    -- ^ the bytes cannot be parsed as the specification describes
+  | ProtocolViolation ProtocolError
+    -- ^ the bytes parse, and break this rule
   deriving stock (Eq, Show)
 
-malformed :: Text -> DecodeError
-malformed = DecodeError MalformedPacket
-
-protocolError :: ProtocolError -> DecodeError
-protocolError err = DecodeError ProtocolViolation (Text.pack (protocolErrorString err))
+-- | The Reason Code a connection is closed with for a packet that does not
+-- decode.
+decodeErrorReason :: DecodeError -> ReasonCode
+decodeErrorReason (MalformedPacket _) = ReasonMalformedPacket
+decodeErrorReason (ProtocolViolation err) = protocolErrorReason err
 
 -- | The result of decoding one value from the front of a buffer.
 data Parsed a
@@ -53,24 +48,30 @@ data Parsed a
 -- | The result of decoding one packet.
 type DecodeResult = Parsed Packet
 
+-- | The reason a packet cannot be encoded. A 'Text' names the field or the
+-- property the error is in.
 data EncodeError
-  = PropertiesInV311 Text
-  | UnsupportedInV311 Text
+  = UnsupportedInV311 Text
+    -- ^ MQTT 3.1.1 has no encoding for this
   | VersionMismatch Text
   | StringTooLong Text Int
+    -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
   | StringContainsNull Text
   | BinaryTooLong Text Int
+    -- ^ the data is over 65,535 bytes; carries the actual length
   | RemainingLengthTooLarge Int
+  | PropertiesTooLong Text Int
+    -- ^ the properties are over 268,435,455 bytes; carries the actual length
   | InvalidTopicName TopicNameError
   | InvalidTopicFilter TopicFilterError
   | InvalidSharedFilter SharedFilterError
-  | PacketIdZero
-  | InvalidProperties Text
-  | NoLocalOnSharedSubscription
-  | SharePrefixInPlainFilter Text
   | InvalidResponseTopic TopicNameError
+  | SharePrefixInPlainFilter Text
   | PayloadNotUtf8 Text
-  | AuthenticationDataWithoutMethod
-  | PacketIdQoSMismatch
   | DupWithQoS0
+  | EncodeViolation ProtocolError
+    -- ^ the packet breaks this rule, so a peer would refuse it
   deriving stock (Eq, Show)
+
+-- | @since 1.0.0
+instance Exception EncodeError

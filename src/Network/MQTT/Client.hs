@@ -119,7 +119,7 @@ import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
 
 connect :: ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
 connect options
-  | Just err <- validateConnect options = refuseConnect options (ConnectLocalFailure err)
+  | Just err <- validateConnect options = refuseConnect options err
   | otherwise = do
       initial <- startingEngine options `onException` closeQuietly (optionsTransport options)
       next <- newTVarIO 0
@@ -169,17 +169,17 @@ refuseConnect options err = Left err <$ closeQuietly (optionsTransport options)
 
 -- | The refusals that need nothing sent. Checked before 'startingEngine',
 -- which deletes the stored session of a clean connect.
-validateConnect :: ConnectOptions -> Maybe LocalError
+validateConnect :: ConnectOptions -> Maybe ConnectError
 validateConnect options
   | optionsVersion options == MQTT311
   , nullClientId (optionsClientId options)
   , PersistentSession _ <- optionsSession options =
-      Just EmptyClientId
+      Just ConnectEmptyClientId
   | Just _ <- optionsAuth options
   , Text.null (propAuthenticationMethod (optionsProperties options)) =
-      Just AuthMethodMissing
+      Just ConnectAuthMethodMissing
   | Left err <- encodedLength (optionsVersion options) (ConnectPacket (connectPacket options)) =
-      Just (InvalidRequest err)
+      Just (ConnectLocalFailure (InvalidRequest err))
   | otherwise = Nothing
 
 optionsConfig :: ConnectOptions -> Config
@@ -353,19 +353,19 @@ reconnect :: Client -> ConnectOptions -> IO (Either ConnectError (Client, ConnAc
 reconnect old options = do
   closed <- closeReason old
   case closed of
-    Nothing -> refuse AlreadyConnected
+    Nothing -> refuse (ConnectLocalFailure AlreadyConnected)
     Just _
-      | optionsVersion options /= clientVersion old -> refuse VersionChanged
+      | optionsVersion options /= clientVersion old -> refuse ConnectVersionChanged
       | otherwise -> do
           atomically (awaitFinished old)
           mask \restore -> do
             saved <- atomically (takeFinalEngine old)
             case saved of
-              Nothing -> refuse NotConnected
+              Nothing -> refuse ConnectStateUnavailable
               Just engine
                 | not (sameSession options engine) -> do
                     putBack engine
-                    refuse ClientIdChanged
+                    refuse ConnectClientIdChanged
                 | Just err <- validateConnect (resumedOptions options engine) -> do
                     putBack engine
                     refuse err
@@ -379,8 +379,8 @@ reconnect old options = do
                         pure (Left err)
                       Right connected -> pure (Right connected)
   where
-    refuse :: LocalError -> IO (Either ConnectError (Client, ConnAck))
-    refuse = refuseConnect options . ConnectLocalFailure
+    refuse :: ConnectError -> IO (Either ConnectError (Client, ConnAck))
+    refuse = refuseConnect options
 
     putBack :: Engine -> IO ()
     putBack engine = atomically (returnFinalEngine old engine)
@@ -448,6 +448,26 @@ data ConnectError
     -- ^ the connection closed before it was accepted
   | ConnectLocalFailure LocalError
   | ConnectTimeout
+  | ConnectEmptyClientId
+    -- ^ a zero-byte ClientId needs CleanSession 1 (v3 [MQTT-3.1.3-7]);
+    -- nothing was sent
+  | ConnectAuthMethodMissing
+    -- ^ an authentication handler was given without an Authentication Method
+    -- in the CONNECT properties, so the server may never send AUTH (v5
+    -- [MQTT-4.12.0-6]) and the handler could never run; nothing was sent
+  | ConnectVersionChanged
+    -- ^ a reconnect asked for a protocol version other than the one the
+    -- session was opened with; the session state belongs to that version,
+    -- so nothing was sent
+  | ConnectClientIdChanged
+    -- ^ a reconnect asked for a ClientId other than the one the session was
+    -- opened with; the ClientId identifies the session state (v5 §3.1.3.1,
+    -- [MQTT-3.1.3-2]), so the saved session cannot continue under another,
+    -- and nothing was sent
+  | ConnectStateUnavailable
+    -- ^ a reconnect found nothing of the old connection to resume: an
+    -- earlier reconnect took its state, or it ended without leaving any;
+    -- nothing was sent
   deriving stock (Eq, Show)
 
 -- | What became of a publish that was sent.

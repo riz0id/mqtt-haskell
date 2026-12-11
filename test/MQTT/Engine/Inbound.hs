@@ -6,6 +6,7 @@ module MQTT.Engine.Inbound
   ( tests,
     -- * Properties
     prop_payloadFormat,
+    prop_inboundCauses,
     prop_pubrelAnswered,
     prop_qos2Duplicate,
     prop_acksSuccessNoProperties,
@@ -13,7 +14,7 @@ module MQTT.Engine.Inbound
 where
 
 import Test.Vectors (named)
-import Control.Monad (when)
+import Control.Monad (forM_, when)
 import Data.Bits (shiftR)
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
@@ -26,17 +27,19 @@ import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Codec (encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Diagnostics (ProtocolError (..))
+import Network.MQTT.Engine (Engine)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
-import Network.MQTT.Engine.Output (Output (..))
+import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
-import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
-import Network.MQTT.Property (ReceiveMaximum (..))
+import Network.MQTT.Property (ReceiveMaximum (..), TopicAlias (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Engine
   ( Trace (..),
@@ -69,6 +72,7 @@ tests =
   testGroup
     "Inbound"
     [ prop "payloadFormat" prop_payloadFormat,
+      example "inboundCauses" prop_inboundCauses,
       prop "pubrelAnswered" prop_pubrelAnswered,
       example "qos2Duplicate" prop_qos2Duplicate,
       example "acksSuccessNoProperties" prop_acksSuccessNoProperties
@@ -99,12 +103,44 @@ prop_payloadFormat = withTests 1000 $ property do
     [t]
       | refused -> do
           disconnectsThenCloses (ReasonCode 0x99) (traceOutputs t)
+          closed (traceOutputs t) === [ClosedProtocolError PayloadFormatInvalid]
           delivered (traceOutputs t) === []
       | otherwise -> do
           delivered (traceOutputs t) === [(Nothing, m)]
           sent (traceOutputs t) === []
           closed (traceOutputs t) === []
     _ -> failure
+
+-- | A PUBLISH the server may not send closes with the rule it breaks: a Topic
+-- Alias above our Topic Alias Maximum, an alias no PUBLISH has defined, and
+-- a QoS 1 PUBLISH beyond our Receive Maximum.
+prop_inboundCauses :: Property
+prop_inboundCauses = property do
+  spec "v5 §3.3.2.3.4, v5 §3.3.4"
+  forM_ rows \(name, received, cause) -> do
+    annotate name
+    let traces = runFrom start (at 0 (map Received received))
+    annotate (renderTraces traces)
+    closed (concatMap traceOutputs traces) === [ClosedProtocolError cause]
+  where
+    start :: Engine
+    start = connectedBy connect (accepting MQTT50 False def)
+
+    connect :: Connect
+    connect =
+      (connectFor MQTT50)
+        { connectProperties = def {Connect.propTopicAliasMaximum = TopicAliasMaximum 2, Connect.propReceiveMaximum = ReceiveMaximum 1}
+        }
+
+    rows :: [(String, [Packet], ProtocolError)]
+    rows =
+      [ ("alias above our maximum", [aliased (NamedWithAlias "t" (TopicAlias 3))], TopicAliasAboveMaximum),
+        ("alias never defined", [aliased (AliasOnly (TopicAlias 1))], UnknownTopicAlias),
+        ("beyond our Receive Maximum", [inbound AtLeastOnce 1, inbound AtLeastOnce 2], ReceiveMaximumExceeded)
+      ]
+
+    aliased :: PublishTopic -> Packet
+    aliased topic = PublishPacket (Publish False Nothing (outbound AtMostOnce) {messageTopic = topic})
 
 -- | A PUBREL is answered with PUBCOMP for its identifier: reason 0x00 when a
 -- QoS 2 PUBLISH with that identifier was received and not yet released,

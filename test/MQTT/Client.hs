@@ -67,6 +67,7 @@ import Network.MQTT
     AuthHandler,
     Client (..),
     ClientId (..),
+    ConnectError (..),
     ConnectOptions (..),
     KeepAlive (..),
     LocalError (..),
@@ -241,7 +242,7 @@ failures =
       (answering identifierRejected)
       False
       (\t -> (options MQTT311 t) {optionsClientId = ClientId "", optionsSession = PersistentSession 0xFFFFFFFF})
-      (Local EmptyClientId)
+      (Declined ConnectEmptyClientId)
       [],
     Failing "refused" MQTT311 (answering identifierRejected) False (options MQTT311) (Failed (Refused identifierRejected)) [cleanConnect],
     Failing "sessionPresentAfterClean" MQTT311 (resuming MQTT311 True def) False (options MQTT311) (Failed (ProtocolError ReasonProtocolError)) [cleanConnect],
@@ -263,7 +264,7 @@ failures =
       (authServer True)
       False
       (\t -> (authOptions (Just answer) t) {optionsProperties = def})
-      (Local AuthMethodMissing)
+      (Declined ConnectAuthMethodMissing)
       []
   ]
     ++ [ Failing
@@ -646,7 +647,7 @@ data Refusal = Refusal
     refusalEnd :: Client -> IO (),
     refusalVersion :: ProtocolVersion,
     refusalOptions :: Transport -> ConnectOptions,
-    refusalError :: LocalError,
+    refusalError :: Result,
     -- | Whether the old connection is still open after the refusal.
     refusalOldOpen :: Bool,
     -- | The result of a reconnect with the old connection's options after.
@@ -672,7 +673,7 @@ prop_reconnectRefusals = property do
   forM_ refusals \row -> do
     annotate (refusalName row)
     r <- evalIO (refusing row)
-    observedResult (refusedObserved r) === Local (refusalError row)
+    observedResult (refusedObserved r) === refusalError row
     wire (observedSent (refusedObserved r)) === []
     observedClosed (refusedObserved r) === True
     refusedOldOpen r === refusalOldOpen row
@@ -681,15 +682,15 @@ prop_reconnectRefusals = property do
   where
     refusals :: [Refusal]
     refusals =
-      [ Refusal "reconnectWhileOpen" (const (pure ())) MQTT311 (persistentOptions MQTT311) AlreadyConnected True (Local AlreadyConnected),
-        Refusal "reconnectAfterDeath" killEngine MQTT311 (persistentOptions MQTT311) NotConnected False (Local NotConnected),
-        Refusal "reconnectVersionChanged" disconnect MQTT50 (persistentOptions MQTT50) VersionChanged False (Connected resumed),
+      [ Refusal "reconnectWhileOpen" (const (pure ())) MQTT311 (persistentOptions MQTT311) (Local AlreadyConnected) True (Local AlreadyConnected),
+        Refusal "reconnectAfterDeath" killEngine MQTT311 (persistentOptions MQTT311) (Declined ConnectStateUnavailable) False (Declined ConnectStateUnavailable),
+        Refusal "reconnectVersionChanged" disconnect MQTT50 (persistentOptions MQTT50) (Declined ConnectVersionChanged) False (Connected resumed),
         Refusal
           "reconnectClientIdChanged"
           disconnect
           MQTT311
           (\t -> (persistentOptions MQTT311 t) {optionsClientId = ClientId "other"})
-          ClientIdChanged
+          (Declined ConnectClientIdChanged)
           False
           (Connected resumed)
       ]

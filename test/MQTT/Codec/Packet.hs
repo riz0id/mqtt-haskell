@@ -206,7 +206,7 @@ prop_reservedFlags = withTests 1000 $ property do
       _ -> f == 0x00
 
     headerError :: DecodeResult -> Bool
-    headerError (DecodeFailed (DecodeError MalformedPacket detail)) = detail `elem` headerDetails
+    headerError (DecodeFailed (MalformedPacket detail)) = detail `elem` headerDetails
     headerError _ = False
 
     headerDetails :: [Text]

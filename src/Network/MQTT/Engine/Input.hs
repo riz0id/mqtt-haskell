@@ -6,10 +6,10 @@ module Network.MQTT.Engine.Input
 where
 
 import Data.List.NonEmpty (NonEmpty)
-import Data.Text (Text)
 
-import Network.MQTT.Codec (DecodeError)
+import Network.MQTT.Codec (DecodeError, EncodeError)
 import Network.MQTT.Core (PacketId)
+import Network.MQTT.Engine.Output (AuthFailure)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Topic (TopicName)
@@ -38,9 +38,11 @@ data Input
   | Tick
     -- ^ time has passed: check the timers
   | TransportFailed IOError
+  | EncodeFailed EncodeError
+    -- ^ the runtime could not encode a packet the engine sent
   | Enqueued PacketId
   | AuthAnswer Auth
-  | AuthFailed Text
+  | AuthFailed AuthFailure
   | Oversized
   | ReadPaused
     -- ^ the runtime stopped reading from the transport: the application's

@@ -105,6 +105,7 @@ import Network.MQTT
 import Network.MQTT.Client.Internal (awaitFinished)
 import Network.MQTT.Codec (Parsed (..), decodePacket, encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Diagnostics (protocolErrorReason)
 import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.State (disconnectWith)
 import Network.MQTT.Packet (Packet (..))
@@ -353,7 +354,8 @@ options version transport =
       optionsPayloadFormatCheck = False,
       optionsAuth = Nothing,
       optionsTransport = transport,
-      optionsSessionStore = Nothing
+      optionsSessionStore = Nothing,
+      optionsSessionFailure = \_ -> pure ()
     }
 
 -- | 'options' with a session that lasts 600 seconds.
@@ -442,10 +444,12 @@ data Result
   | Connected ConnAck
   | TimedOut
   | Local LocalError
+  | Declined ConnectError
+    -- ^ refused by the client before anything was sent
   | Failed Reason
   deriving stock (Eq, Show)
 
--- | A 'CloseReason' without its free text and 'IOError'.
+-- | A 'CloseReason' without its details.
 data Reason
   = ByUser
   | ByServer Disconnect
@@ -455,6 +459,7 @@ data Reason
   | PingTimeout
   | ConnectSilence
   | TransportFailed
+  | EncodeFailed
   deriving stock (Eq, Show)
 
 resultOf :: Maybe (Either ConnectError (Client, ConnAck)) -> Result
@@ -463,6 +468,7 @@ resultOf (Just (Right (_, connAck))) = Connected connAck
 resultOf (Just (Left ConnectTimeout)) = TimedOut
 resultOf (Just (Left (ConnectLocalFailure err))) = Local err
 resultOf (Just (Left (ConnectClosed reason))) = Failed (reasonOf reason)
+resultOf (Just (Left err)) = Declined err
 
 reasonOf :: CloseReason -> Reason
 reasonOf reason =
@@ -470,11 +476,13 @@ reasonOf reason =
     ClosedByUser -> ByUser
     ClosedByServer d -> ByServer d
     ClosedRefused connAck -> Refused connAck
-    ClosedProtocolError code _ -> ProtocolError code
+    ClosedMalformedPacket _ -> ProtocolError ReasonMalformedPacket
+    ClosedProtocolError err -> ProtocolError (protocolErrorReason err)
     ClosedAuthFailed _ -> AuthFailed
     ClosedPingTimeout -> PingTimeout
     ClosedConnectSilence -> ConnectSilence
     ClosedTransport _ -> TransportFailed
+    ClosedEncodeFailed _ -> EncodeFailed
 
 -- | Connect with these options over the fake's transport, run the action on
 -- the client if it connected, read the close reason, and disconnect.

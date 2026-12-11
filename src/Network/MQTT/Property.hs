@@ -1,7 +1,12 @@
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms #-}
 
 module Network.MQTT.Property
-  ( -- * PacketSize
+  ( -- * PropertyIdentifier
+    PropertyIdentifier (..),
+    -- ** Query
+    propertyName,
+    -- * PacketSize
     PacketSize (PacketSizeUnspecified, ..),
     -- ** Basic Operations
     packetSizeToWord32,
@@ -69,6 +74,73 @@ word32Limit :: Int
 word32Limit
   | finiteBitSize (0 :: Int) > 32 = 2 ^ (32 :: Int)
   | otherwise = error "word32Limit: Enum for Word32-sized types needs a 64-bit Int"
+
+-- PropertyIdentifier ----------------------------------------------------------
+
+-- | The properties of MQTT 5.0 (v5 §2.2.2.2, Table 2-4).
+data PropertyIdentifier
+  = PropPayloadFormatIndicator
+  | PropMessageExpiryInterval
+  | PropContentType
+  | PropResponseTopic
+  | PropCorrelationData
+  | PropSubscriptionIdentifier
+  | PropSessionExpiryInterval
+  | PropAssignedClientIdentifier
+  | PropServerKeepAlive
+  | PropAuthenticationMethod
+  | PropAuthenticationData
+  | PropRequestProblemInformation
+  | PropWillDelayInterval
+  | PropRequestResponseInformation
+  | PropResponseInformation
+  | PropServerReference
+  | PropReasonString
+  | PropReceiveMaximum
+  | PropTopicAliasMaximum
+  | PropTopicAlias
+  | PropMaximumQoS
+  | PropRetainAvailable
+  | PropUserProperty
+  | PropMaximumPacketSize
+  | PropWildcardSubscriptionAvailable
+  | PropSubscriptionIdentifierAvailable
+  | PropSharedSubscriptionAvailable
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+
+-- PropertyIdentifier - Query --------------------------------------------------
+
+-- | The name of a property, as Table 2-4 gives it.
+propertyName :: PropertyIdentifier -> Text
+propertyName property =
+  case property of
+    PropPayloadFormatIndicator -> "Payload Format Indicator"
+    PropMessageExpiryInterval -> "Message Expiry Interval"
+    PropContentType -> "Content Type"
+    PropResponseTopic -> "Response Topic"
+    PropCorrelationData -> "Correlation Data"
+    PropSubscriptionIdentifier -> "Subscription Identifier"
+    PropSessionExpiryInterval -> "Session Expiry Interval"
+    PropAssignedClientIdentifier -> "Assigned Client Identifier"
+    PropServerKeepAlive -> "Server Keep Alive"
+    PropAuthenticationMethod -> "Authentication Method"
+    PropAuthenticationData -> "Authentication Data"
+    PropRequestProblemInformation -> "Request Problem Information"
+    PropWillDelayInterval -> "Will Delay Interval"
+    PropRequestResponseInformation -> "Request Response Information"
+    PropResponseInformation -> "Response Information"
+    PropServerReference -> "Server Reference"
+    PropReasonString -> "Reason String"
+    PropReceiveMaximum -> "Receive Maximum"
+    PropTopicAliasMaximum -> "Topic Alias Maximum"
+    PropTopicAlias -> "Topic Alias"
+    PropMaximumQoS -> "Maximum QoS"
+    PropRetainAvailable -> "Retain Available"
+    PropUserProperty -> "User Property"
+    PropMaximumPacketSize -> "Maximum Packet Size"
+    PropWildcardSubscriptionAvailable -> "Wildcard Subscription Available"
+    PropSubscriptionIdentifierAvailable -> "Subscription Identifier Available"
+    PropSharedSubscriptionAvailable -> "Shared Subscription Available"
 
 -- PacketSize ------------------------------------------------------------------
 

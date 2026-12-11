@@ -19,9 +19,10 @@ where
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
 import Data.Foldable (toList)
+import Data.Either (isRight)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Word (Word32, Word8)
-import Hedgehog (Property, annotate, cover, evalMaybe, forAll, forAllWith, property, withTests, (===))
+import Hedgehog (Property, annotate, cover, evalEither, evalMaybe, forAll, forAllWith, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Nanotime (MonoTime (..))
@@ -39,7 +40,7 @@ import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Property (MessageExpiryInterval (..), SessionExpiryInterval (..))
-import Network.MQTT.Session (decodeSnapshot, encodeSnapshot)
+import Network.MQTT.Session (SnapshotError (..), decodeSnapshot, encodeSnapshot)
 import Test.Engine (Trace (..), accepting, ackOf, at, fresh, inbound, outbound, persistent, renderTraces, run, runFrom, sent)
 import Test.Gen.Engine (Scenario (..), genScenario, renderScenario, runScenario)
 import Test.Tree (example, prop, requires, spec)
@@ -94,7 +95,7 @@ prop_snapshotRoundTrip = withTests 1000 $ property do
   cover 2 "a PUBREL to resend" (any isRelease (snapshotFlows snap))
   cover 5 "QoS 2 received" (not (null (snapshotInbound snap)))
   bytes <- evalMaybe (encodeSnapshot now version snap)
-  decodeSnapshot now version bytes === Just snap
+  decodeSnapshot now version bytes === Right snap
   snapshot (restoredEngine version (MonoTime 0) snap) === Just snap
   where
     isRelease :: SavedFlow -> Bool
@@ -148,11 +149,11 @@ prop_snapshotAging = withTests 1000 $ property do
   annotate (renderTraces traces)
   snap <- evalMaybe (snapshot (traceEngine (last traces)))
   bytes <- evalMaybe (encodeSnapshot saved MQTT50 snap)
-  decodeSnapshot (saved + waited) MQTT50 bytes === if gone then Nothing else Just expected
+  decodeSnapshot (saved + waited) MQTT50 bytes === if gone then Left SnapshotExpired else Right expected
 
 -- | A snapshot is read only at the version it was written at, in full, and
--- in its format: the other version, every truncation and every other format
--- byte give nothing.
+-- in its format: the other version is a version mismatch, and every
+-- truncation and every other format byte are malformed.
 prop_snapshotRejects :: Property
 prop_snapshotRejects = withTests 1000 $ property do
   scenario <- forAllWith renderScenario genScenario
@@ -162,10 +163,14 @@ prop_snapshotRejects = withTests 1000 $ property do
       other = if version == MQTT50 then MQTT311 else MQTT50
   cover 8 "outbound flows" (not (null (snapshotFlows snap)))
   bytes <- evalMaybe (encodeSnapshot 1000 version snap)
-  decodeSnapshot 1000 version bytes === Just snap
-  decodeSnapshot 1000 other bytes === Nothing
-  [n | n <- [0 .. ByteString.length bytes - 1], isJust (decodeSnapshot 1000 version (ByteString.take n bytes))] === []
-  decodeSnapshot 1000 version (ByteString.cons format (ByteString.drop 1 bytes)) === Nothing
+  decodeSnapshot 1000 version bytes === Right snap
+  decodeSnapshot 1000 other bytes === Left SnapshotVersionMismatch
+  [n | n <- [0 .. ByteString.length bytes - 1], not (malformed (decodeSnapshot 1000 version (ByteString.take n bytes)))] === []
+  decodeSnapshot 1000 version (ByteString.cons format (ByteString.drop 1 bytes)) === Left (SnapshotMalformed "unknown snapshot format")
+  where
+    malformed :: Either SnapshotError a -> Bool
+    malformed (Left (SnapshotMalformed _)) = True
+    malformed _ = False
 
 --------------------------------------------------------------------------------
 
@@ -213,7 +218,7 @@ prop_snapshotFormat = property do
 prop_snapshotFormatLoads :: Property
 prop_snapshotFormatLoads = property do
   decodeSnapshot 1000 MQTT50 (ByteString.pack formatBytes)
-    === Just
+    === Right
       Snapshot
         { snapshotClientId = ClientId "c",
           snapshotExpiry = SessionExpiryInterval 600,
@@ -227,11 +232,11 @@ prop_snapshotFormatLoads = property do
 -- of 1000 has passed, so the message is left out.
 prop_snapshotDeadline :: Property
 prop_snapshotDeadline = property do
-  firstExpiry [0, 0, 0, 0, 0, 0, 3, 236] === Just [Just 4]
-  firstExpiry [0, 0, 0, 0, 0, 0, 7, 208] === Just [Just 10]
-  firstExpiry [0, 0, 0, 0, 0, 0, 3, 232] === Just []
+  firstExpiry [0, 0, 0, 0, 0, 0, 3, 236] === Right [Just 4]
+  firstExpiry [0, 0, 0, 0, 0, 0, 7, 208] === Right [Just 10]
+  firstExpiry [0, 0, 0, 0, 0, 0, 3, 232] === Right []
   where
-    firstExpiry :: [Word8] -> Maybe [Maybe Word32]
+    firstExpiry :: [Word8] -> Either SnapshotError [Maybe Word32]
     firstExpiry deadline =
       fmap
         (\snap -> [expiryOf m | SavedPublish AwaitingAck _ m <- snapshotFlows snap])
@@ -248,7 +253,7 @@ prop_snapshotContent = property do
   [name | (name, bytes) <- cases, loads bytes] === []
   where
     loads :: [Word8] -> Bool
-    loads = isJust . decodeSnapshot 1000 MQTT50 . ByteString.pack
+    loads = isRight . decodeSnapshot 1000 MQTT50 . ByteString.pack
 
     set :: Int -> Word8 -> [Word8]
     set index byte = take index formatBytes ++ [byte] ++ drop (index + 1) formatBytes
@@ -292,7 +297,7 @@ prop_restoredAgesInProcess = property do
               )
           )
   bytes <- evalMaybe (snapshot source >>= encodeSnapshot 1000 MQTT50)
-  snap <- evalMaybe (decodeSnapshot 1000 MQTT50 bytes)
+  snap <- evalEither (decodeSnapshot 1000 MQTT50 bytes)
   let traces =
         runFrom
           (restoredEngine MQTT50 (MonoTime 0) snap)

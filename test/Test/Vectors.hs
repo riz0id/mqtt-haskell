@@ -7,6 +7,7 @@ module Test.Vectors
     golden,
     goldenDecode,
     failsWith,
+    failsAs,
     rejects,
     named,
     rawTopicName,
@@ -41,16 +42,17 @@ import Hedgehog (PropertyT, annotate, property, (===))
 import Test.Tasty (TestTree)
 
 import Network.MQTT.Codec
-  ( DecodeError (..),
+  ( DecodeError,
     EncodeError,
-    ErrorClass,
     Parsed (..),
+    decodeErrorReason,
     decodePacket,
     encodePacket,
   )
 import Network.MQTT.Core (PacketId (..), ProtocolVersion, QoS)
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet)
+import Network.MQTT.ReasonCode (ReasonCode)
 import Network.MQTT.Subscription
   ( RetainHandling (..),
     SubscribeOptions (..),
@@ -78,15 +80,21 @@ goldenDecode name v bs p = check name do
   annotate (hex (bytes bs))
   decodePacket v (bytes bs) === Decoded p mempty
 
--- | The decoder refuses the bytes with this error class.
-failsWith :: String -> ProtocolVersion -> ErrorClass -> [Word8] -> TestTree
-failsWith name v cls bs = check name do
+-- | The decoder refuses the bytes with an error of this Reason Code.
+failsWith :: String -> ProtocolVersion -> ReasonCode -> [Word8] -> TestTree
+failsWith name v reason bs = check name do
   annotate (hex (bytes bs))
-  classOf (decodePacket v (bytes bs)) === Just cls
+  reasonOf (decodePacket v (bytes bs)) === Just reason
   where
-    classOf :: Parsed a -> Maybe ErrorClass
-    classOf (DecodeFailed e) = Just (decodeErrorClass e)
-    classOf _ = Nothing
+    reasonOf :: Parsed a -> Maybe ReasonCode
+    reasonOf (DecodeFailed e) = Just (decodeErrorReason e)
+    reasonOf _ = Nothing
+
+-- | The decoder refuses the bytes with this error.
+failsAs :: String -> ProtocolVersion -> DecodeError -> [Word8] -> TestTree
+failsAs name v err bs = check name do
+  annotate (hex (bytes bs))
+  decodePacket v (bytes bs) === DecodeFailed err
 
 -- | The encoder refuses the packet with this error.
 rejects :: String -> ProtocolVersion -> Packet -> EncodeError -> TestTree

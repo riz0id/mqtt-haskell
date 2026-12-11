@@ -1,5 +1,4 @@
 {-# LANGUAGE MultiWayIf #-}
-{-# LANGUAGE OverloadedStrings #-}
 
 module Network.MQTT.Engine.Auth
   ( startReauth,
@@ -17,7 +16,7 @@ import Data.Text qualified as Text
 
 import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Close (closeWithDisconnect, protocolError)
-import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
+import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..), Output (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.State
@@ -95,19 +94,19 @@ stepAuthAnswer answer = do
     Nothing -> pure ()
     Just kind
       | Just err <- checkOutbound engine packet ->
-          stepAuthFailed ("authentication answer cannot be sent: " <> Text.pack (show err))
+          stepAuthFailed (AuthAnswerRefused err)
       | otherwise -> do
           update (\e -> stamp e {engineAuthExchange = Exchange kind ServerTurn})
           send packet
 
-stepAuthFailed :: Text -> Transition ()
-stepAuthFailed detail = do
+stepAuthFailed :: AuthFailure -> Transition ()
+stepAuthFailed failure = do
   engine <- get
   when (isJust (awaitingAnswer engine)) $
     closeWithDisconnect
       (engineConnState engine == Connected)
       ReasonUnspecifiedError
-      (ClosedAuthFailed detail)
+      (ClosedAuthFailed failure)
 
 -- | The exchange the handler has yet to answer, on an open connection.
 awaitingAnswer :: Engine -> Maybe AuthKind

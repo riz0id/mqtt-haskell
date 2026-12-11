@@ -61,8 +61,9 @@ import Hedgehog (MonadTest, (===))
 import Nanotime (MonoTime (..), timeDeltaFromNanos)
 import Numeric (showHex)
 
-import Network.MQTT.Codec (DecodeError (..))
+import Network.MQTT.Codec (decodeErrorReason)
 import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Diagnostics (protocolErrorReason, protocolErrorText)
 import Network.MQTT.Engine (Engine (..), defaultEngine, step)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
@@ -259,7 +260,8 @@ challenged outputs = [a | AuthChallenge a <- outputs]
 
 -- | The reason code of a close for a protocol error.
 closeCode :: CloseReason -> Maybe ReasonCode
-closeCode (ClosedProtocolError code _) = Just code
+closeCode (ClosedMalformedPacket _) = Just ReasonMalformedPacket
+closeCode (ClosedProtocolError err) = Just (protocolErrorReason err)
 closeCode _ = Nothing
 
 -- Assertions ------------------------------------------------------------------
@@ -330,9 +332,10 @@ renderInput input =
     Command (CmdDisconnect r d) -> "disconnect " <> req r <> " " <> renderDisconnect d
     Command (CmdReauthenticate r a) -> "reauthenticate " <> req r <> " " <> renderAuth a
     Received packet -> "recv " <> renderPacket packet
-    Malformed err -> "malformed " <> show (decodeErrorClass err)
+    Malformed err -> "malformed " <> renderCode (decodeErrorReason err)
     Tick -> "tick"
     TransportFailed _ -> "transport failed"
+    EncodeFailed _ -> "encode failed"
     Enqueued p -> "enqueued " <> pidText p
     AuthAnswer a -> "auth answer " <> renderAuth a
     AuthFailed _ -> "auth failed"
@@ -368,7 +371,8 @@ renderClose reason =
   case reason of
     ClosedByServer d -> "by server " <> renderDisconnect d
     ClosedRefused ca -> "refused " <> show (connAckResult ca)
-    ClosedProtocolError rc detail -> "protocol error " <> renderCode rc <> " " <> show detail
+    ClosedMalformedPacket detail -> "malformed packet " <> show detail
+    ClosedProtocolError err -> "protocol error " <> renderCode (protocolErrorReason err) <> " " <> show (protocolErrorText err)
     ClosedTransport _ -> "transport"
     other -> show other
 

@@ -1,5 +1,4 @@
 {-# LANGUAGE MultiWayIf #-}
-{-# LANGUAGE OverloadedStrings #-}
 
 module Network.MQTT.Engine.Connect
   ( startConnect,
@@ -15,6 +14,7 @@ import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
 
 import Network.MQTT.Core (ProtocolVersion (..), nullClientId)
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Close (closeConnAckError, closeWith)
 import Network.MQTT.Engine.Outbound (resumeSession)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
@@ -107,13 +107,13 @@ receiveConnAck connAck = do
 
   if
     | invalidConnAckCode result ->
-        closeConnAckError "CONNACK reason code from 0x01 to 0x7F"
+        closeConnAckError ConnAckReasonCodeInvalid
     | not (accepted result) ->
         closeWith (ClosedRefused connAck)
     | CA.propAuthenticationMethod properties /= negotiatedAuthMethod (engineNegotiated engine) ->
-        closeConnAckError "CONNACK's Authentication Method is not the CONNECT's"
+        closeConnAckError ConnAckAuthMethodMismatch
     | connAckSessionPresent connAck && not (sessionExists (engineSession engine)) ->
-        closeConnAckError "Session Present 1 but the client has no session state"
+        closeConnAckError SessionPresentWithoutSession
     | connAckSessionPresent connAck -> do
         answer
         put (connectedState connAck engine)

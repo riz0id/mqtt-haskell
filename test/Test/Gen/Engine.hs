@@ -19,6 +19,7 @@ module Test.Gen.Engine
     -- * Handshakes
     genHandshake,
     genCloseReason,
+    genDecodeError,
     withMethod,
     unlimited,
     -- * Steps
@@ -52,7 +53,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Nanotime (MonoTime (..))
 
-import Network.MQTT.Codec (DecodeError (..), ErrorClass (..))
+import Network.MQTT.Codec (DecodeError (..), EncodeError (..))
 import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine
   ( AuthExchange (..),
@@ -70,7 +71,8 @@ import Network.MQTT.Engine
   )
 import Network.MQTT.Engine.Input (Command (..), Input)
 import Network.MQTT.Engine.Input qualified as Input
-import Network.MQTT.Engine.Output (CloseReason (..))
+import Network.MQTT.Engine.Outcome (LocalError (..))
+import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
@@ -230,7 +232,8 @@ data Action
   | ServerAuth AuthMove
   | Enqueued Pick
   | TransportFailed
-  | Malformed ErrorClass
+  | EncodeFailed
+  | Malformed DecodeError
   | Oversized
   | ReadToggle
     -- ^ the reader stops, or starts again when stopped
@@ -301,7 +304,7 @@ resolve :: ProtocolVersion -> Engine -> RequestId -> Step -> Input
 resolve version engine r s =
   case (engineConnState engine, engineAuthExchange engine, stepExchange s) of
     (_, Exchange _ ServerTurn, Just move) -> Input.Received (AuthPacket (serverAuth engine move))
-    (_, Exchange _ HandlerTurn, Just (AuthMove NoMethod _)) -> Input.AuthFailed "handler failed"
+    (_, Exchange _ HandlerTurn, Just (AuthMove NoMethod _)) -> Input.AuthFailed (AuthHandlerFailed "handler failed")
     (_, Exchange _ HandlerTurn, Just move) -> Input.AuthAnswer (authWith 0x18 (method engine move))
     (Connected, NoExchange, Just move)
       | negotiatedAuthMethod (engineNegotiated engine) /= "" -> Input.Command (CmdReauthenticate r (reauth engine move))
@@ -361,13 +364,14 @@ action version engine r a =
     ServerAuth move -> Input.Received (AuthPacket (serverAuth engine move))
     Enqueued p -> Input.Enqueued (pickId [pendingPacketId q | q <- toList (engineAckQueue engine), pendingAwaiting q] p)
     TransportFailed -> Input.TransportFailed (userError "transport")
-    Malformed cls -> Input.Malformed DecodeError {decodeErrorClass = cls, decodeErrorDetail = "generated"}
+    EncodeFailed -> Input.EncodeFailed DupWithQoS0
+    Malformed err -> Input.Malformed err
     Oversized -> Input.Oversized
     ReadToggle
       | any timersReadPaused (engineTimers engine) -> Input.ReadResumed
       | otherwise -> Input.ReadPaused
     AuthAnswer move -> Input.AuthAnswer (authWith 0x18 (method engine move))
-    AuthFailed -> Input.AuthFailed "handler failed"
+    AuthFailed -> Input.AuthFailed (AuthHandlerFailed "handler failed")
   where
     flights :: [InFlight]
     flights = toList (engineInFlight engine)
@@ -583,7 +587,8 @@ genAction version dense =
       (v5 1, ServerAuth <$> genAuthMove),
       (36, Enqueued <$> genPick),
       (4, pure TransportFailed),
-      (1, Malformed <$> enumerated),
+      (1, pure EncodeFailed),
+      (1, Malformed <$> genDecodeError),
       (1, pure Oversized),
       (8, pure ReadToggle),
       (4, Reauthenticate <$> genAuthMove),
@@ -630,7 +635,7 @@ genConnecting version =
       (1, Disconnect <$> genDisconnect version),
       (1, Connect <$> genConnect version),
       (1, pure TransportFailed),
-      (1, Malformed <$> enumerated),
+      (1, Malformed <$> genDecodeError),
       (1, pure Oversized)
     ]
   where
@@ -858,6 +863,10 @@ genAuthMove =
     <$> Gen.frequency [(10, pure Own), (1, pure Other), (1, pure NoMethod)]
     <*> Gen.frequency [(8, pure 0x18), (2, pure 0x00), (1, pure 0x19)]
 
+-- | A packet that does not decode: a Malformed Packet, or any Protocol Error.
+genDecodeError :: Gen DecodeError
+genDecodeError = Gen.choice [pure (MalformedPacket "generated"), ProtocolViolation <$> enumerated]
+
 -- | Any reason a connection closes, with any packet or text it carries.
 -- Shrinks towards 'ClosedByUser'.
 genCloseReason :: Gen CloseReason
@@ -866,8 +875,10 @@ genCloseReason =
     [ pure ClosedByUser,
       ClosedByServer <$> (D.Disconnect <$> genReasonCode <*> genDisconnectProperties),
       ClosedRefused <$> (CA.ConnAck <$> Gen.bool <*> Gen.choice [CA.ConnAckV311 <$> genReturnCode, CA.ConnAckV50 <$> genReasonCode] <*> genConnAckProperties),
-      ClosedProtocolError <$> genReasonCode <*> genSmallText,
-      ClosedAuthFailed <$> genSmallText,
+      ClosedMalformedPacket <$> genSmallText,
+      ClosedProtocolError <$> enumerated,
+      ClosedAuthFailed <$> Gen.choice [AuthHandlerFailed <$> genSmallText, pure AuthHandlerMissing, pure (AuthAnswerRefused PacketTooLarge)],
+      pure (ClosedEncodeFailed DupWithQoS0),
       pure ClosedPingTimeout,
       pure ClosedConnectSilence,
       ClosedTransport . userError . Text.unpack <$> genSmallText

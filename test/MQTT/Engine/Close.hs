@@ -12,6 +12,7 @@ module MQTT.Engine.Close
   )
 where
 
+import Control.Monad (forM_)
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -21,8 +22,9 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Codec (DecodeError (..), ErrorClass (..), encodePacket)
+import Network.MQTT.Codec (DecodeError (..), EncodeError (..), decodeErrorReason, encodePacket)
 import Network.MQTT.Core (ProtocolVersion (..), QoS (..))
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine (ConnState (..), Engine (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
@@ -61,7 +63,7 @@ import Test.Engine
     sent,
   )
 import Test.Gen.Core (enumerated, genSmallText, genVersion)
-import Test.Gen.Engine (genHandshake, unlimited, withMethod)
+import Test.Gen.Engine (genDecodeError, genHandshake, unlimited, withMethod)
 import Test.Gen.Packet (genConnect)
 import Test.Gen.Property (genDisconnectProperties, genReasonCode)
 import Test.Tree (example, prop, spec)
@@ -83,14 +85,16 @@ tests =
 -- | What ends the connection.
 data Trigger
   = Transport
-  | BadBytes ErrorClass
+  | Encode
+  | BadBytes DecodeError
   | TooLarge
   | Illegal Packet
   deriving stock (Eq, Show)
 
 -- | A connection that is opening or open, at either version, ends on a
--- transport failure, a Malformed Packet of each class, a packet above our
--- Maximum Packet Size, or a packet the server may not send. Only an open 5.0
+-- transport failure, a packet the runtime cannot encode, a Malformed Packet
+-- of each class, a packet above our Maximum Packet Size, or a packet the
+-- server may not send. Only an open 5.0
 -- connection sends DISCONNECT with the reason code first; nothing is sent
 -- before CONNACK, on 3.1.1, or with no transport.
 prop_errorClose :: Property
@@ -114,14 +118,13 @@ prop_errorClose = withTests 1000 $ property do
     [t] -> do
       let outputs = traceOutputs t
       case code trigger of
-        Nothing -> do
-          sendsNothing outputs
-          closed outputs === [ClosedTransport (userError "gone")]
+        Nothing -> sendsNothing outputs
         Just rc
           | open && version == MQTT50 -> disconnectsThenCloses rc outputs
           | otherwise -> do
               sendsNothing outputs
               map closeCode (closed outputs) === [Just rc]
+      forM_ (cause trigger) \reason -> closed outputs === [reason]
       completed outputs === [(RequestId 0, LocalFailure NotConnected) | not open]
       engineConnState (traceEngine t) === Idle
     _ -> failure
@@ -130,25 +133,36 @@ prop_errorClose = withTests 1000 $ property do
     genTrigger version open =
       Gen.choice
         [ pure Transport,
-          BadBytes <$> enumerated,
+          pure Encode,
+          BadBytes <$> genDecodeError,
           pure TooLarge,
           Illegal <$> Gen.choice ([pure PingReqPacket, ConnectPacket <$> genConnect version] ++ [pure (ConnAckPacket (accepting version False def)) | open])
         ]
 
     input :: Trigger -> Input
     input Transport = TransportFailed (userError "gone")
-    input (BadBytes cls) = Malformed (DecodeError cls "generated")
+    input Encode = EncodeFailed DupWithQoS0
+    input (BadBytes err) = Malformed err
     input TooLarge = Oversized
     input (Illegal packet) = Received packet
 
     -- v5 Table 2-6.
     code :: Trigger -> Maybe ReasonCode
     code Transport = Nothing
-    code (BadBytes MalformedPacket) = Just (ReasonCode 0x81)
-    code (BadBytes ProtocolViolation) = Just (ReasonCode 0x82)
-    code (BadBytes TopicAliasInvalid) = Just (ReasonCode 0x94)
+    code Encode = Nothing
+    code (BadBytes err) = Just (decodeErrorReason err)
     code TooLarge = Just (ReasonCode 0x95)
     code (Illegal _) = Just (ReasonCode 0x82)
+
+    -- The close carries the failure, the decoder's error, or the rule an
+    -- oversized packet breaks.
+    cause :: Trigger -> Maybe CloseReason
+    cause Transport = Just (ClosedTransport (userError "gone"))
+    cause Encode = Just (ClosedEncodeFailed DupWithQoS0)
+    cause (BadBytes (MalformedPacket detail)) = Just (ClosedMalformedPacket detail)
+    cause (BadBytes (ProtocolViolation err)) = Just (ClosedProtocolError err)
+    cause TooLarge = Just (ClosedProtocolError InboundPacketTooLarge)
+    cause (Illegal _) = Nothing
 
     isMalformed, isIllegal :: Trigger -> Bool
     isMalformed (BadBytes _) = True

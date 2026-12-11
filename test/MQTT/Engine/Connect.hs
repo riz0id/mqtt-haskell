@@ -23,6 +23,7 @@ import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Core (ProtocolVersion (..), QoS (..))
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine (ConnState (..), Engine (..), Negotiated (..), quotaLeft)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
@@ -38,7 +39,6 @@ import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Engine
   ( Trace (..),
     at,
-    closeCode,
     closed,
     completed,
     connectedBy,
@@ -195,6 +195,10 @@ prop_connAckDecision = withTests 1000 $ property do
         | wrongMethod = ConnAckError
         | present = ConnAckError
         | otherwise = Accepted
+      cause
+        | reserved result = ConnAckReasonCodeInvalid
+        | wrongMethod = ConnAckAuthMethodMismatch
+        | otherwise = SessionPresentWithoutSession
   cover 10 "accepted" (verdict == Accepted)
   cover 10 "refused" (verdict == Refused)
   cover 3 "refused with another method" (verdict == Refused && wrongMethod)
@@ -217,7 +221,7 @@ prop_connAckDecision = withTests 1000 $ property do
             MQTT50 -> disconnectsThenCloses ReasonProtocolError outputs
             MQTT311 -> sendsNothing outputs
           completed outputs === [(RequestId 0, LocalFailure NotConnected)]
-          map closeCode (closed outputs) === [Just ReasonProtocolError]
+          closed outputs === [ClosedProtocolError cause]
           engineConnState (traceEngine answer) === Idle
     _ -> failure
   where

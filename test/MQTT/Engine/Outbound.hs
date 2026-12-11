@@ -34,6 +34,7 @@ import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Codec (EncodeError (..), encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine (Engine (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
@@ -293,7 +294,7 @@ prop_subscribeValidation = withTests 1000 $ property do
             [SharedNotSupported | any filterShared filters, not (ConnAck.propSharedSubscriptionAvailable limits)]
               ++ [WildcardNotSupported | any filterWildcard filters, not (ConnAck.propWildcardSubscriptionAvailable limits)]
               ++ [SubscriptionIdentifierNotSupported | identifier /= NoSubscriptionIdentifier, not (ConnAck.propSubscriptionIdentifierAvailable limits)]
-              ++ [InvalidRequest NoLocalOnSharedSubscription | version == MQTT50, (f, o) <- toList subscriptions, filterShared f, subOptNoLocal o]
+              ++ [InvalidRequest (EncodeViolation SharedSubscriptionWithNoLocal) | version == MQTT50, (f, o) <- toList subscriptions, filterShared f, subOptNoLocal o]
               ++ prefixed
         | otherwise = prefixed
       unencodable
@@ -303,7 +304,7 @@ prop_subscribeValidation = withTests 1000 $ property do
       allowed err = err `elem` refusals || (unencodable && isInvalid err)
   cover 20 "sent" (null refusals && not unencodable)
   cover 5 "refused for what the server does not support" (any (`elem` [SharedNotSupported, WildcardNotSupported, SubscriptionIdentifierNotSupported]) refusals)
-  cover 1 "No Local on a shared subscription" (InvalidRequest NoLocalOnSharedSubscription `elem` refusals)
+  cover 1 "No Local on a shared subscription" (InvalidRequest (EncodeViolation SharedSubscriptionWithNoLocal) `elem` refusals)
   cover 3 "a plain filter starting with $share/" (not (null prefixed))
   cover 5 "unencodable on 3.1.1" unencodable
   cover 3 "$share/ plain filter on 3.1.1, sent" (version == MQTT311 && any filterSharePrefix filters && not unencodable)

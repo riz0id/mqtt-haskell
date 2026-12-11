@@ -32,6 +32,7 @@ import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine
   ( ConnState (..),
     Engine (..),
@@ -46,6 +47,7 @@ import Network.MQTT.Engine
   )
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
+import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
@@ -69,7 +71,6 @@ import Test.Engine
     accepting,
     ackOf,
     at,
-    closeCode,
     closed,
     completed,
     connectFor,
@@ -164,7 +165,7 @@ prop_sessionPresentRule = withTests 1000 $ property do
         MQTT50 -> disconnectsThenCloses ReasonProtocolError outputs
         MQTT311 -> sendsNothing outputs
       completed outputs === [(finalRequest, LocalFailure NotConnected)]
-      map closeCode (closed outputs) === [Just ReasonProtocolError]
+      closed outputs === [ClosedProtocolError SessionPresentWithoutSession]
       engineConnState (traceEngine final) === Idle
     (True, True) -> do
       sent outputs === [PublishPacket (Publish True (Just (PacketId 1)) (named (outbound AtLeastOnce)))]

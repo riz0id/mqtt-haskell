@@ -18,7 +18,7 @@ import Network.MQTT.Topic (TopicName)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (ConnectProperties, WillProperties)
 import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum)
-import Network.MQTT.Session (SessionStore (..))
+import Network.MQTT.Session (SessionFailure, SessionStore (..))
 
 data SessionPolicy
   = CleanSession
@@ -27,6 +27,10 @@ data SessionPolicy
 
 type AuthHandler = Auth -> IO Auth
 
+-- | The connection the client reads and writes. An exception from any of the
+-- three ends the connection with 'Network.MQTT.Engine.Output.ClosedTransport'.
+-- That carries an 'IOError': an exception of another type is reported as a
+-- 'userError' with the exception's message.
 data Transport = Transport
   { transportSend :: ByteString -> IO ()
   , transportRecv :: Int -> IO ByteString
@@ -54,4 +58,8 @@ data ConnectOptions = ConnectOptions
   , optionsAuth :: Maybe AuthHandler
   , optionsTransport :: Transport
   , optionsSessionStore :: Maybe SessionStore
+  , optionsSessionFailure :: SessionFailure -> IO ()
+    -- ^ called when 'optionsSessionStore' throws, or holds a session that
+    -- cannot be resumed. The connection goes on without the stored session.
+    -- An exception this throws is dropped.
   }

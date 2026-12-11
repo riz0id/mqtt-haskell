@@ -39,6 +39,7 @@ import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Auth (receiveAuth, startReauth, stepAuthAnswer, stepAuthFailed)
 import Network.MQTT.Engine.Close
   ( closeWith,
+    onEncodeFailed,
     onMalformed,
     onOversized,
     onTransportFailed,
@@ -83,9 +84,10 @@ dispatch (Malformed err) = onMalformed err
 dispatch (Command command) = dispatchCommand command
 dispatch (Received packet) = receivePacket packet
 dispatch (TransportFailed err) = onTransportFailed err
+dispatch (EncodeFailed err) = onEncodeFailed err
 dispatch (Enqueued packetId) = stepEnqueued packetId
 dispatch (AuthAnswer answer) = stepAuthAnswer answer
-dispatch (AuthFailed detail) = stepAuthFailed detail
+dispatch (AuthFailed failure) = stepAuthFailed failure
 dispatch ReadPaused = update (adjustTimers (\timers -> timers {timersReadPaused = True}))
 dispatch ReadResumed = update resumeReading
 dispatch Tick = stepTick

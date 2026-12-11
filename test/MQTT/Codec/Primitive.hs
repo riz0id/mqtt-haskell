@@ -32,8 +32,9 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Codec.Error (DecodeError (..), ErrorClass (..))
+import Network.MQTT.Codec.Error (decodeErrorReason)
 import Network.MQTT.Codec.Primitive
+import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Gen.Core (genBytes, genSmallBytes, genSmallText, genText)
 import Test.Tree (example, hex, prop, spec)
 
@@ -79,9 +80,9 @@ varIntLength n
 decodes :: Parser a -> ByteString -> ByteString -> Parsed a
 decodes parser encoded rest = parsedWith parser (encoded <> rest)
 
-classOf :: Parsed a -> Maybe ErrorClass
-classOf (DecodeFailed e) = Just (decodeErrorClass e)
-classOf _ = Nothing
+reasonOf :: Parsed a -> Maybe ReasonCode
+reasonOf (DecodeFailed e) = Just (decodeErrorReason e)
+reasonOf _ = Nothing
 
 --------------------------------------------------------------------------------
 
@@ -123,7 +124,7 @@ prop_varIntNonMinimal = withTests 1000 $ property do
   encoded <- evalMaybe (encodeVarInt n)
   let padded = ByteString.snoc (continue encoded) 0x00
   annotate (hex padded)
-  classOf (decodeVarInt padded) === Just MalformedPacket
+  reasonOf (decodeVarInt padded) === Just ReasonMalformedPacket
   where
     continue :: ByteString -> ByteString
     continue bs = ByteString.snoc (ByteString.init bs) (ByteString.last bs .|. 0x80)
@@ -133,7 +134,7 @@ prop_varIntTooLong :: Property
 prop_varIntTooLong = withTests 1000 $ property do
   prefix <- forAll (Gen.list (Range.singleton 4) (Gen.word8 (Range.constant 0x80 0xFF)))
   rest <- forAll genSmallBytes
-  classOf (decodeVarInt (ByteString.pack prefix <> rest)) === Just MalformedPacket
+  reasonOf (decodeVarInt (ByteString.pack prefix <> rest)) === Just ReasonMalformedPacket
 
 -- | v5 Table 1-1: the smallest and largest value of each length.
 prop_varIntVectors :: Property
@@ -185,7 +186,7 @@ prop_stringInvalid = withTests 1000 $ property do
   after <- forAll genSmallText
   let raw = Text.encodeUtf8 before <> ByteString.pack bad <> Text.encodeUtf8 after
   encoded <- evalMaybe (encodeBinary raw)
-  classOf (parsedWith parseString encoded) === Just MalformedPacket
+  reasonOf (parsedWith parseString encoded) === Just ReasonMalformedPacket
 
 -- | At most 65,535 bytes, and no U+0000 (v5 [MQTT-1.5.4-2], [MQTT-1.5.4-3]).
 prop_stringLimits :: Property

@@ -71,7 +71,8 @@ options transport =
       optionsPayloadFormatCheck = False,
       optionsAuth = Nothing,
       optionsTransport = transport,
-      optionsSessionStore = Nothing
+      optionsSessionStore = Nothing,
+      optionsSessionFailure = \_ -> pure ()
     }
 
 orFail :: Show e => Either e a -> IO a

@@ -958,8 +958,9 @@ disconnectOnError conn connAckStep t =
               [ (DisconnectOnError, "close for a failed authentication preceded by " ++ show [disconnectReason d | (_, d) <- disconnects])
               | any (\(j, d) -> j < i && d /= disconnectWith (ReasonCode 0x80)) disconnects
               ]
-        ClosedProtocolError rc _
-          | open50 ->
+        _
+          | Just rc <- closeCode reason
+          , open50 ->
               [ (DisconnectOnError, "close with " ++ show rc ++ " not preceded by DISCONNECT with that code (v5 §4.13.1)")
               | [d == disconnectWith rc | (j, d) <- disconnects, j < i] /= [True]
               ]

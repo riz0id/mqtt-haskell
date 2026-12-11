@@ -12,6 +12,7 @@ module MQTT.Client.Threads
     prop_blockedWriteDisconnect,
     prop_disconnectFlushed,
     prop_writeFailureCloses,
+    prop_encodeFailureCloses,
     prop_readerDeathCloses,
   )
 where
@@ -19,6 +20,7 @@ where
 import Test.Vectors (named)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, tryPutMVar)
+import Control.Concurrent.STM (atomically, writeTQueue)
 import Control.Exception (throwIO)
 import Control.Monad (forM_, replicateM, void)
 import Data.ByteString (ByteString)
@@ -34,8 +36,10 @@ import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT
-  ( Client,
+  ( Client (..),
+    CloseReason (..),
     ConnectOptions (..),
+    EncodeError (..),
     KeepAlive (..),
     LocalError (..),
     Message (..),
@@ -49,9 +53,11 @@ import Network.MQTT
     disconnect,
     publish,
   )
+import Network.MQTT.Client.Internal (Write (..))
 import Network.MQTT.Codec (encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Connect (ConnectProperties)
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
@@ -78,6 +84,7 @@ tests =
       example "blockedWriteDisconnect" prop_blockedWriteDisconnect,
       example "disconnectFlushed" prop_disconnectFlushed,
       example "writeFailureCloses" prop_writeFailureCloses,
+      example "encodeFailureCloses" prop_encodeFailureCloses,
       example "readerDeathCloses" prop_readerDeathCloses
     ]
 
@@ -293,6 +300,19 @@ prop_writeFailureCloses = property do
     failing :: Packet -> IO ()
     failing (PublishPacket _) = throwIO (userError "write failed")
     failing _ = pure ()
+
+-- | A packet the writer cannot encode closes the connection with
+-- 'ClosedEncodeFailed' and the encoder's error.
+prop_encodeFailureCloses :: Property
+prop_encodeFailureCloses = property do
+  (result, value) <- evalIO do
+    (transport, _) <- fakeTransport MQTT311 (resuming MQTT311 False def)
+    whileConnected (guarded (options MQTT311 transport)) \client -> do
+      atomically (writeTQueue (clientOutbox client) (WritePacket (AuthPacket (Auth (ReasonCode 0) def))))
+      finished <- waitFinished client
+      (finished,) <$> closeReason client
+  result === Connected (accepting MQTT311 False def)
+  value === Just (True, Just (ClosedEncodeFailed (UnsupportedInV311 "AUTH packet")))
 
 -- | After the CONNACK a read returns a chunk that throws when evaluated, so
 -- the reader thread dies of an exception that is not an 'IOError'. The

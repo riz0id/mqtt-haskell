@@ -7,6 +7,7 @@ module MQTT.Client.Session
     -- * Properties
     prop_storeOnConnect,
     prop_storeFailureCloses,
+    prop_sessionFailuresReported,
     prop_blockedSaveEnds,
     prop_storeStrandedQoS2,
   )
@@ -18,22 +19,28 @@ import Control.Exception (SomeException, throwIO, try)
 import Control.Monad (forM_, void, when)
 import Data.ByteString (ByteString)
 import Data.Default (def)
-import Data.IORef (IORef, readIORef, writeIORef)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust, isNothing)
 import Hedgehog (Property, annotate, evalIO, property, (===))
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT
-  ( ConnectOptions (..),
+  ( ConnectError (..),
+    ConnectOptions (..),
     LocalError (..),
     Message (..),
     Payload (..),
+    SessionExpiryInterval (..),
+    SessionFailure (..),
     SessionPolicy (..),
     PublishResult,
     SessionStore (..),
+    Snapshot (..),
+    SnapshotError (..),
     disconnect,
+    encodeSnapshot,
   )
-import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..))
@@ -51,6 +58,7 @@ tests =
     "Session"
     [ example "storeOnConnect" prop_storeOnConnect,
       example "storeFailureCloses" prop_storeFailureCloses,
+      example "sessionFailuresReported" prop_sessionFailuresReported,
       example "blockedSaveEnds" prop_blockedSaveEnds,
       example "storeStrandedQoS2" prop_storeStrandedQoS2
     ]
@@ -118,7 +126,7 @@ prop_storeOnConnect = property do
       concat [[resumes v, resumesEmpty v, cleanDeletes v] | v <- [minBound .. maxBound]]
         ++ [ StoreCase "storeKeptOnRefusal" MQTT50 Saved (\o -> o {optionsSession = PersistentSession 0}) (answering refusal) (Failed (Refused refusal)) Unchanged [],
              StoreCase "storeUnreadKeptOnRefusal" MQTT50 Unreadable id (answering refusal) (Failed (Refused refusal)) Unchanged [],
-             StoreCase "refusedCleanKeepsStore" MQTT50 Unreadable withoutMethod (authServer True) (Local AuthMethodMissing) Unchanged []
+             StoreCase "refusedCleanKeepsStore" MQTT50 Unreadable withoutMethod (authServer True) (Declined ConnectAuthMethodMissing) Unchanged []
            ]
 
     resumes, resumesEmpty, cleanDeletes :: ProtocolVersion -> StoreCase
@@ -166,7 +174,7 @@ prop_storeOnConnect = property do
       void (waitFinished old)
 
 -- | A store that throws on load, or on delete for a clean connect, does not
--- leave the transport open, whatever 'connect' makes of the exception.
+-- fail the connect, and the transport is closed once the connection ends.
 prop_storeFailureCloses :: Property
 prop_storeFailureCloses = property do
   forM_ [PersistentSession 600, CleanSession] \policy -> do
@@ -176,6 +184,7 @@ prop_storeFailureCloses = property do
       outcome <- try (whileConnected (guarded (storedOptions MQTT50 throwing transport) {optionsSession = policy}) (const (pure ())))
       (either (\e -> "threw " <> show (e :: SomeException)) (show . fst) outcome,) <$> transportClosed fake
     annotate outcome
+    outcome === show (Connected (accepting MQTT50 False def))
     closed === True
   where
     throwing :: SessionStore
@@ -183,6 +192,50 @@ prop_storeFailureCloses = property do
 
     unavailable :: IO a
     unavailable = throwIO (userError "store unavailable")
+
+-- | A store that throws, and a stored session that cannot be resumed, do not
+-- fail the connect: it goes on with a fresh session, and each failure reaches
+-- 'optionsSessionFailure', at the connect and when the connection ends.
+prop_sessionFailuresReported :: Property
+prop_sessionFailuresReported = property do
+  forM_ rows \(name, policy, store, expected) -> do
+    annotate name
+    (result, reported) <- evalIO do
+      seen <- newIORef []
+      (transport, _) <- fakeTransport MQTT50 (resuming MQTT50 False def)
+      (result, _) <-
+        whileConnected
+          (guarded (storedOptions MQTT50 store transport) {optionsSession = policy, optionsSessionFailure = \failure -> modifyIORef' seen (label failure :)})
+          (const (pure ()))
+      (result,) . reverse <$> readIORef seen
+    result === Connected (accepting MQTT50 False def)
+    reported === expected
+  where
+    rows :: [(String, SessionPolicy, SessionStore, [String])]
+    rows =
+      [ ("persistent, store throws", PersistentSession 600, throwing, ["load", "save"]),
+        ("clean, store throws", CleanSession, throwing, ["delete", "delete"]),
+        ("bytes that are not a session", PersistentSession 600, holding (Just "not a session"), ["malformed"]),
+        ("session of another client", PersistentSession 600, holding (encodeSnapshot 0 MQTT50 (Snapshot (ClientId "other") SessionNeverExpires [] [])), ["other client"])
+      ]
+
+    throwing :: SessionStore
+    throwing = SessionStore {sessionLoad = const unavailable, sessionSave = \_ _ -> unavailable, sessionDelete = const unavailable}
+
+    holding :: Maybe ByteString -> SessionStore
+    holding stored = SessionStore {sessionLoad = const (pure stored), sessionSave = \_ _ -> pure (), sessionDelete = const (pure ())}
+
+    unavailable :: IO a
+    unavailable = throwIO (userError "store unavailable")
+
+    label :: SessionFailure -> String
+    label (SessionLoadFailed _) = "load"
+    label (SessionSaveFailed _) = "save"
+    label (SessionDeleteFailed _) = "delete"
+    label (SessionRejected SnapshotExpired) = "expired"
+    label (SessionRejected SnapshotVersionMismatch) = "version"
+    label (SessionRejected (SnapshotMalformed _)) = "malformed"
+    label (SessionForOtherClient _) = "other client"
 
 -- | What 'prop_blockedSaveEnds' saw.
 data BlockedSave = BlockedSave

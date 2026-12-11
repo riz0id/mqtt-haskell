@@ -32,7 +32,7 @@ import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
+import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Engine.State (disconnectWith)
 import Network.MQTT.Packet (Packet (..))
@@ -199,7 +199,7 @@ prop_authFailed = withTests 1000 $ property do
   handshake <- forAll (limited fault . unlimited <$> genHandshake MQTT50)
   let start = reach handshake (Stage open True Handler)
       input = case fault of
-        Failed text -> AuthFailed text
+        Failed text -> AuthFailed (AuthHandlerFailed text)
         TooLarge -> AuthAnswer (Auth (ReasonCode 0x18) def {Auth.propUserProperties = [("k", Text.replicate 50 "r")]})
       traces = runFrom start (at 0 [input])
   cover 20 "before CONNACK" (not open)
@@ -212,18 +212,14 @@ prop_authFailed = withTests 1000 $ property do
       sent outputs === [DisconnectPacket (disconnectWith (ReasonCode 0x80)) | open]
       completed outputs === [if open then (RequestId 7, LocalFailure NotConnected) else (RequestId 0, LocalFailure NotConnected)]
       case fault of
-        Failed text -> closed outputs === [ClosedAuthFailed text]
-        TooLarge -> map isAuthFailed (closed outputs) === [True]
+        Failed text -> closed outputs === [ClosedAuthFailed (AuthHandlerFailed text)]
+        TooLarge -> closed outputs === [ClosedAuthFailed (AuthAnswerRefused PacketTooLarge)]
       engineConnState (traceEngine t) === Idle
     _ -> failure
   where
     limited :: Fault -> (Connect, ConnAck) -> (Connect, ConnAck)
     limited TooLarge (connect, connAck) = (connect, connAck {connAckProperties = (connAckProperties connAck) {ConnAck.propMaximumPacketSize = PacketSize 40}})
     limited _ handshake = handshake
-
-    isAuthFailed :: CloseReason -> Bool
-    isAuthFailed (ClosedAuthFailed _) = True
-    isAuthFailed _ = False
 
 -- | Where an answer can come with no challenge pending.
 data Stray
@@ -243,7 +239,7 @@ prop_strayAuthAnswer = withTests 1000 $ property do
   spec "v5 §4.12"
   handshake <- forAll (unlimited <$> genHandshake MQTT50)
   stray <- forAll Gen.enumBounded
-  input <- forAll (Gen.choice [AuthAnswer . Auth (ReasonCode 0x18) <$> genAuthProperties, AuthFailed <$> genSmallText])
+  input <- forAll (Gen.choice [AuthAnswer . Auth (ReasonCode 0x18) <$> genAuthProperties, AuthFailed <$> Gen.element [AuthHandlerFailed "handler failed", AuthHandlerMissing]])
   let start = case stray of
         NoConnection -> fresh MQTT50
         OpeningWithout -> reach handshake (Stage False False Quiet)

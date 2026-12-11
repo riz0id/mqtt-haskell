@@ -10,7 +10,7 @@ module MQTT.Property
 where
 
 import Data.Word (Word32)
-import Hedgehog (Property, forAll, property, withTests, (===))
+import Hedgehog (Gen, Property, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
@@ -18,6 +18,7 @@ import Test.Tasty (TestTree, testGroup)
 import Network.MQTT.Property
   ( MessageExpiryInterval (..),
     PacketSize (..),
+    PropertyIdentifier,
     ReceiveMaximum (..),
     SubscriptionIdentifier (..),
     integralToMessageExpiryInterval,
@@ -28,7 +29,7 @@ import Network.MQTT.Property
     packetSizeToWord32,
     word32ToPacketSize,
   )
-import Test.Gen.Core (genAround)
+import Test.Gen.Core (enumerated, genAround)
 import Test.Gen.Property
   ( genKeepAlive,
     genMessageExpiry,
@@ -47,7 +48,8 @@ tests :: TestTree
 tests =
   testGroup
     "Property"
-    [ laws "PacketSize" genPacketSize,
+    [ laws "PropertyIdentifier" (enumerated :: Gen PropertyIdentifier),
+      laws "PacketSize" genPacketSize,
       laws "SessionExpiryInterval" genSessionExpiry,
       laws "KeepAlive" genKeepAlive,
       laws "MessageExpiryInterval" genMessageExpiry,
