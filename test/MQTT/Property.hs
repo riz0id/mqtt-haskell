@@ -1,3 +1,6 @@
+{- HLINT ignore "Monoid law, left identity" -}
+{- HLINT ignore "Monoid law, right identity" -}
+
 -- | Tests for "Network.MQTT.Property".
 module MQTT.Property
   ( tests,
@@ -6,6 +9,7 @@ module MQTT.Property
     prop_messageExpiryRange,
     prop_receiveMaximumRange,
     prop_subscriptionIdentifierRange,
+    prop_reasonStringMonoid,
   )
 where
 
@@ -19,6 +23,7 @@ import Network.MQTT.Property
   ( MessageExpiryInterval (..),
     PacketSize (..),
     PropertyIdentifier,
+    ReasonString (..),
     ReceiveMaximum (..),
     SubscriptionIdentifier (..),
     integralToMessageExpiryInterval,
@@ -29,7 +34,7 @@ import Network.MQTT.Property
     packetSizeToWord32,
     word32ToPacketSize,
   )
-import Test.Gen.Core (enumerated, genAround)
+import Test.Gen.Core (enumerated, genAround, genSmallText)
 import Test.Gen.Property
   ( genKeepAlive,
     genMessageExpiry,
@@ -59,7 +64,8 @@ tests =
       prop "packetSizeWire" prop_packetSizeWire,
       prop "messageExpiryRange" prop_messageExpiryRange,
       prop "receiveMaximumRange" prop_receiveMaximumRange,
-      prop "subscriptionIdentifierRange" prop_subscriptionIdentifierRange
+      prop "subscriptionIdentifierRange" prop_subscriptionIdentifierRange,
+      prop "reasonStringMonoid" prop_reasonStringMonoid
     ]
 
 -- | On the wire 0 means no Maximum Packet Size; every other value is one.
@@ -96,3 +102,17 @@ prop_subscriptionIdentifierRange = withTests 1000 $ property do
   w <- forAll (Gen.word32 (Range.exponential 0 maxBound))
   mkSubscriptionIdentifier w
     === if 1 <= w && w <= 268435455 then Just (SubscriptionIdentifier w) else Nothing
+
+-- | 'NoReasonString' is the identity of joining reasons, and joining is
+-- associative.
+prop_reasonStringMonoid :: Property
+prop_reasonStringMonoid = withTests 1000 $ property do
+  a <- forAll genReason
+  b <- forAll genReason
+  c <- forAll genReason
+  mempty <> a === a
+  a <> mempty === a
+  (a <> b) <> c === a <> (b <> c)
+  where
+    genReason :: Gen ReasonString
+    genReason = ReasonString <$> Gen.maybe genSmallText

@@ -56,6 +56,7 @@ module Network.MQTT.ReasonCode
   )
 where
 
+import Data.Hashable (Hashable)
 import Data.Word (Word8)
 
 -- ReasonCode ------------------------------------------------------------------
@@ -66,7 +67,7 @@ import Data.Word (Word8)
 newtype ReasonCode = ReasonCode
   { getReasonCode :: Word8 }
   deriving stock (Eq, Ord, Show)
-  deriving newtype (Bounded, Enum)
+  deriving newtype (Bounded, Enum, Hashable)
 
 -- | Reason code 0x00, Success (v5 Table 2-6).
 pattern ReasonSuccess :: ReasonCode

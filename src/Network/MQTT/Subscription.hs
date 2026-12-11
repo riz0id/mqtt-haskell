@@ -37,9 +37,11 @@ import Control.Monad.Except (MonadError (..), liftEither, modifyError)
 
 import Data.Attoparsec.Text qualified as AP
 import Data.Bifunctor (first)
+import Data.Hashable (Hashable)
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Generics (Generic)
 
 import Network.MQTT.Core (QoS (..))
 import Network.MQTT.Topic (FilterLevel (..), TopicFilter (..), TopicFilterError (..), mkTopicFilter, renderTopicFilter)
@@ -53,7 +55,10 @@ data Subscription = Subscription
   , subscriptionOptions :: SubscribeOptions
     -- ^ options for this filter
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+
+-- | @since 1.0.0
+instance Hashable Subscription
 
 -- SubscribeOptions ------------------------------------------------------------
 
@@ -68,7 +73,10 @@ data SubscribeOptions = SubscribeOptions
   , subOptRetainHandling :: RetainHandling
     -- ^ when retained messages are sent (MQTT 5.0)
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+
+-- | @since 1.0.0
+instance Hashable SubscribeOptions
 
 -- RetainHandling --------------------------------------------------------------
 
@@ -81,7 +89,10 @@ data RetainHandling
     -- ^ wire value 1
   | DoNotSendRetained
     -- ^ wire value 2
-  deriving stock (Bounded, Enum, Eq, Ord, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+
+-- | @since 1.0.0
+instance Hashable RetainHandling
 
 -- SubscriptionFilter ----------------------------------------------------------
 
@@ -89,7 +100,10 @@ data RetainHandling
 data SubscriptionFilter
   = PlainFilter TopicFilter
   | SharedSubscription SharedFilter
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+
+-- | @since 1.0.0
+instance Hashable SubscriptionFilter
 
 -- SubscriptionFilter - Basic Operations ---------------------------------------
 
@@ -170,7 +184,10 @@ data SharedFilter = SharedFilter
   , sharedFilter :: TopicFilter
     -- ^ the filter the group subscribes to
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+
+-- | @since 1.0.0
+instance Hashable SharedFilter
 
 -- SharedFilter - Basic Operations ---------------------------------------------
 

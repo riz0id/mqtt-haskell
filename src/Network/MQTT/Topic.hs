@@ -9,15 +9,20 @@ module Network.MQTT.Topic
     mkTopicName,
     renderTopicName,
     childTopic,
+    (</>),
+    topicLast,
+    topicParent,
     exactFilter,
     -- ** Query
     topicNameBytes,
+    stripTopicPrefix,
     isDollarTopic,
     -- * TopicFilter
     TopicFilter (..),
     FilterLevel (..),
     -- ** Basic Operations
     mkTopicFilter,
+    childFilter,
     renderTopicFilter,
     -- ** Query
     matches,
@@ -32,12 +37,14 @@ import Control.Monad (when)
 import Control.Monad.Except (MonadError (..))
 
 import Data.Bifunctor (first)
+import Data.Hashable (Hashable)
 import Data.List.NonEmpty (NonEmpty (..), (<|))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.String (IsString (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Foreign (lengthWord8)
+import GHC.Generics (Generic)
 
 -- TopicLevel ------------------------------------------------------------------
 
@@ -45,7 +52,7 @@ import Data.Text.Foreign (lengthWord8)
 -- characters. A level may be empty, and it contains no @/@, @+@, @#@ or U+0000.
 newtype TopicLevel = TopicLevel
   { getTopicLevel :: Text }
-  deriving newtype (Eq, Ord, Show)
+  deriving newtype (Eq, Hashable, Ord, Show)
 
 -- TopicLevel - Basic Operations -----------------------------------------------
 
@@ -62,13 +69,25 @@ mkTopicLevel text = do
 -- | Topic name: a non-empty sequence of levels, with no wildcards (v3 §4.7.3).
 newtype TopicName = TopicName
   { topicLevels :: NonEmpty TopicLevel }
-  deriving newtype (Eq, Ord)
+  deriving newtype (Eq, Hashable, Ord)
+
+-- | Join two topic names, the levels of the second after those of the first.
+-- The result is not checked against the 65,535-byte limit, which the encoder
+-- checks when the topic is sent.
+--
+-- @since 1.0.0
+instance Semigroup TopicName where
+  TopicName a <> TopicName b = TopicName (a <> b)
+
+-- | Parse a literal. An invalid literal is an 'error', since 'fromString' cannot
+-- report one; use 'mkTopicName' to check text at run time.
+--
+-- @since 1.0.0
+instance IsString TopicName where
+  fromString = either (error . show) id . mkTopicName . Text.pack
 
 instance Show TopicName where
   showsPrec d = showsPrec d . renderTopicName
-
-instance IsString TopicName where
-  fromString = either (error . show) id . mkTopicName . Text.pack
 
 -- TopicName - Basic Operations ------------------------------------------------
 
@@ -102,10 +121,30 @@ childTopic parent level = do
   pure child
   where
     child :: TopicName
-    child = TopicName { topicLevels = topicLevels parent <> (level :| []) }
+    child = parent </> level
 
     bytes :: Int
     bytes = topicNameBytes child
+
+-- | Append a level to a topic name. The result is not checked against the
+-- 65,535-byte limit of 'mkTopicName'; 'childTopic' does check it.
+infixl 5 </>
+
+(</>) :: TopicName -> TopicLevel -> TopicName
+parent </> level = parent <> TopicName (level :| [])
+
+-- | The last level of a topic name.
+--
+-- @since 1.0.0
+topicLast :: TopicName -> TopicLevel
+topicLast = NonEmpty.last . topicLevels
+
+-- | The topic name without its last level, or 'Nothing' for a name of one
+-- level.
+--
+-- @since 1.0.0
+topicParent :: TopicName -> Maybe TopicName
+topicParent name = TopicName <$> NonEmpty.nonEmpty (NonEmpty.init (topicLevels name))
 
 -- | The filter that matches exactly the given topic name, and no other.
 exactFilter :: TopicName -> TopicFilter
@@ -115,6 +154,19 @@ exactFilter name = TopicFilter
   }
 
 -- TopicName - Query -----------------------------------------------------------
+
+-- | Strip the levels of the first name from the front of the second, level by
+-- level, as 'Data.List.stripPrefix' does. 'Nothing' if the first name is not a
+-- prefix of the second; otherwise the levels left over, empty when the names
+-- are equal.
+stripTopicPrefix :: TopicName -> TopicName -> Maybe [TopicLevel]
+stripTopicPrefix prefix name = go (NonEmpty.toList (topicLevels prefix)) (NonEmpty.toList (topicLevels name))
+  where
+    go :: [TopicLevel] -> [TopicLevel] -> Maybe [TopicLevel]
+    go [] rest = Just rest
+    go (p : ps) (r : rs)
+      | p == r = go ps rs
+    go _ _ = Nothing
 
 -- | The length of the topic name's UTF-8 encoding, in bytes.
 topicNameBytes :: TopicName -> Int
@@ -133,7 +185,10 @@ data FilterLevel
     -- ^ a level that must match exactly
   | AnyLevel
     -- ^ @+@, which matches any one level
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+
+-- | @since 1.0.0
+instance Hashable FilterLevel
 
 -- | Topic filter, which may contain @+@ and @#@ (v3 §4.7.1). The @#@, when
 -- present, is the last level and is stored as 'filterMultiLevel'.
@@ -143,11 +198,18 @@ data TopicFilter = TopicFilter
   , filterMultiLevel :: Bool
     -- ^ whether the filter ends with @#@
   }
-  deriving stock (Eq, Ord)
+  deriving stock (Eq, Generic, Ord)
+
+-- | @since 1.0.0
+instance Hashable TopicFilter
 
 instance Show TopicFilter where
   showsPrec d = showsPrec d . renderTopicFilter
 
+-- | Parse a literal. An invalid literal is an 'error', since 'fromString' cannot
+-- report one; use 'mkTopicFilter' to check text at run time.
+--
+-- @since 1.0.0
 instance IsString TopicFilter where
   fromString = either (error . show) id . mkTopicFilter . Text.pack
 
@@ -193,6 +255,15 @@ mkTopicFilter txt = do
     levelOf level
       | level == Text.singleton '+' = AnyLevel
       | otherwise = Literal (TopicLevel level)
+
+-- | Append a level to a topic filter. 'Nothing' if the filter ends in @#@,
+-- since nothing may follow a multi-level wildcard.
+--
+-- @since 1.0.0
+childFilter :: TopicFilter -> FilterLevel -> Maybe TopicFilter
+childFilter filt level
+  | filterMultiLevel filt = Nothing
+  | otherwise = Just filt {filterLevels = filterLevels filt <> [level]}
 
 -- | The text of a topic filter, with its levels joined by @/@.
 renderTopicFilter :: TopicFilter -> Text

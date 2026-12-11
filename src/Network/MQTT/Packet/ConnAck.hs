@@ -25,6 +25,7 @@ where
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Default (Default (..))
+import Data.Hashable (Hashable)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word8)
@@ -60,7 +61,7 @@ data ConnAckResult
 -- the wire. The codes from 0x06 to 0xFF are reserved.
 newtype ConnectReturnCode = ConnectReturnCode
   { getConnectReturnCode :: Word8 }
-  deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
 
 instance Show ConnectReturnCode where
   showsPrec _ ReturnAccepted = showString "ReturnAccepted"

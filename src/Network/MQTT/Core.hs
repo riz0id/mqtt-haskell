@@ -34,12 +34,14 @@ import Control.Monad.Except (MonadError (..))
 import Data.Bits (Bits, toIntegralSized)
 import Data.Coerce (coerce)
 import Data.Default (Default (..))
+import Data.Hashable (Hashable)
 import Data.Maybe (fromMaybe)
 import Data.String (IsString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word8)
 import Data.Text.Foreign (lengthWord8)
+import GHC.Generics (Generic)
 
 -- ProtocolVersion -------------------------------------------------------------
 
@@ -49,7 +51,10 @@ data ProtocolVersion
     -- ^ MQTT protocol 3.1.1
   | MQTT50
     -- ^ MQTT protocol 5.0
-  deriving stock (Bounded, Enum, Eq, Ord, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+
+-- | @since 1.0.0
+instance Hashable ProtocolVersion
 
 -- | Implemented via 'ProtocolVersion'
 --
@@ -77,7 +82,10 @@ data QoS
     -- ^ QoS 1: delivered at least once, acknowledged by PUBACK.
   | ExactlyOnce
     -- ^ QoS 2: delivered exactly once, through PUBREC, PUBREL and PUBCOMP.
-  deriving stock (Bounded, Enum, Eq, Ord, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+
+-- | @since 1.0.0
+instance Hashable QoS
 
 -- QoS - Basic Operations ------------------------------------------------------
 
@@ -98,7 +106,7 @@ word8ToQoS _ = empty
 -- assign one.
 newtype ClientId = ClientId
   { getClientId :: Text }
-  deriving newtype (Eq, IsString, Monoid, Ord, Semigroup, Show)
+  deriving newtype (Eq, Hashable, IsString, Monoid, Ord, Semigroup, Show)
 
 -- | Implemented via 'emptyClientId'.
 --
@@ -150,6 +158,7 @@ data ClientIdError
 newtype PacketId = PacketId
   { getPacketId :: Word16 }
   deriving stock (Eq, Ord, Show)
+  deriving newtype (Hashable)
 
 -- | @since 1.0.0
 instance Bounded PacketId where

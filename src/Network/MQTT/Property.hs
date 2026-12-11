@@ -52,6 +52,7 @@ import Data.Bits (Bits, finiteBitSize, toIntegralSized)
 import Data.Coerce (coerce)
 import Data.Data (Data)
 import Data.Default (Default (..))
+import Data.Hashable (Hashable)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text.Foreign (lengthWord8)
@@ -108,6 +109,9 @@ data PropertyIdentifier
   | PropSharedSubscriptionAvailable
   deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
 
+-- | @since 1.0.0
+instance Hashable PropertyIdentifier
+
 -- PropertyIdentifier - Query --------------------------------------------------
 
 -- | The name of a property, as Table 2-4 gives it.
@@ -146,7 +150,7 @@ propertyName property =
 
 newtype PacketSize = PacketSize
   { getPacketSize :: Word32 }
-  deriving newtype (Eq)
+  deriving newtype (Eq, Hashable)
   deriving stock (Data, Generic, Lift)
 
 -- | @since 1.0.0
@@ -217,7 +221,7 @@ word32ToPacketSize = mkPacketSize
 
 newtype SessionExpiryInterval = SessionExpiryInterval
   { getSessionExpiryInterval :: Word32 }
-  deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
 
 -- | Implemented via 'SessionEndsOnClose'.
@@ -254,7 +258,7 @@ defaultSessionExpiryInterval = SessionEndsOnClose
 -- @since 1.0.0
 newtype WillDelayInterval = WillDelayInterval
   { getWillDelayInterval :: Word32 }
-  deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
 
 -- | Implemented via @'WillDelayInterval' 0@, which publishes at once.
@@ -271,7 +275,7 @@ instance Show WillDelayInterval where
 
 newtype KeepAlive = KeepAlive
   { getKeepAlive :: Word16 }
-  deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
 
 -- | Implemented via 'KeepAliveDisabled'.
@@ -303,7 +307,7 @@ pattern KeepAliveDisabled = KeepAlive { getKeepAlive = 0 }
 -- @since 1.0.0
 newtype MessageExpiryInterval = MkMessageExpiryInterval
   { getMessageExpiryInterval :: Maybe Word32 }
-  deriving newtype (Eq)
+  deriving newtype (Eq, Hashable)
   deriving stock (Data, Generic, Lift)
 
 -- | The message never expires; the property is absent on the wire.
@@ -382,7 +386,7 @@ integralToMessageExpiryInterval = maybe empty (pure . mkMessageExpiryInterval) .
 
 newtype TopicAlias = TopicAlias
   { getTopicAlias :: Word16 }
-  deriving newtype (Enum, Eq, Ord)
+  deriving newtype (Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
 
 -- | @since 1.0.0
@@ -422,7 +426,7 @@ instance Show TopicAlias where
 -- @since 1.0.0
 newtype TopicAliasMaximum = TopicAliasMaximum
   { getTopicAliasMaximum :: Word16 }
-  deriving newtype (Bounded, Enum, Eq, Ord)
+  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
 
 -- | No Topic Aliases.
@@ -448,7 +452,7 @@ instance Show TopicAliasMaximum where
 
 newtype ReceiveMaximum = ReceiveMaximum
   { getReceiveMaximum :: Word16 }
-  deriving newtype (Eq, Ord)
+  deriving newtype (Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
 
 -- | @since 1.0.0
@@ -492,7 +496,7 @@ mkReceiveMaximum n = pure ReceiveMaximum { getReceiveMaximum = n }
 
 newtype ReasonString = ReasonString
   { getReasonString :: Maybe Text }
-  deriving newtype (Eq, Ord)
+  deriving newtype (Eq, Hashable, Monoid, Ord, Semigroup)
   deriving stock (Data, Generic, Lift)
 
 -- | No Reason String. The property is absent on the wire.
@@ -529,7 +533,7 @@ textToReasonString txt
 
 newtype SubscriptionIdentifier = SubscriptionIdentifier
   { getSubscriptionIdentifier :: Word32 }
-  deriving newtype (Eq, Ord)
+  deriving newtype (Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
 
 -- | @since 1.0.0

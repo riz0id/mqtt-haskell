@@ -4,10 +4,12 @@ module Network.MQTT.Client.ConnectOptions
     AuthHandler,
     Transport (..),
     ConnectOptions (..),
+    connectOptions,
   )
 where
 
 import Data.ByteString (ByteString)
+import Data.Default (def)
 import Data.Text (Text)
 import Data.Time.Clock (DiffTime)
 import Data.Word (Word32)
@@ -63,3 +65,29 @@ data ConnectOptions = ConnectOptions
     -- cannot be resumed. The connection goes on without the stored session.
     -- An exception this throws is dropped.
   }
+
+-- | Options with the defaults of a clean session with no Will, no
+-- authentication and no session store, for this protocol version, ClientId
+-- and transport. Record update sets anything else.
+--
+-- @since 1.0.0
+connectOptions :: ProtocolVersion -> ClientId -> Transport -> ConnectOptions
+connectOptions version clientId transport =
+  ConnectOptions
+    { optionsVersion = version,
+      optionsClientId = clientId,
+      optionsKeepAlive = KeepAliveDisabled,
+      optionsSession = CleanSession,
+      optionsWill = Nothing,
+      optionsUserName = Nothing,
+      optionsPassword = Nothing,
+      optionsProperties = def,
+      optionsDeliveryCapacity = def,
+      optionsPingTimeout = Nothing,
+      optionsConnectTimeout = Nothing,
+      optionsPayloadFormatCheck = False,
+      optionsAuth = Nothing,
+      optionsTransport = transport,
+      optionsSessionStore = Nothing,
+      optionsSessionFailure = const (pure ())
+    }

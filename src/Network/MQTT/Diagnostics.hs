@@ -10,7 +10,9 @@ module Network.MQTT.Diagnostics
 where
 
 import Data.Data (Data, DataType, constrIndex, dataTypeConstrs, dataTypeOf, fromConstr, indexConstr, toConstr)
+import Data.Hashable (Hashable)
 import Data.Text (Text)
+import GHC.Generics (Generic)
 
 import Network.MQTT.Property (PropertyIdentifier, propertyName)
 import Network.MQTT.ReasonCode (ReasonCode (..))
@@ -67,7 +69,10 @@ data ProtocolError
     -- ^ closes with 0x99, Payload format invalid
   | InvalidPropertyValue PropertyIdentifier
   | DuplicateProperty PropertyIdentifier
-  deriving stock (Data, Eq, Ord, Show)
+  deriving stock (Data, Eq, Generic, Ord, Show)
+
+-- | @since 1.0.0
+instance Hashable ProtocolError
 
 -- | @since 1.0.0
 instance Bounded ProtocolError where
