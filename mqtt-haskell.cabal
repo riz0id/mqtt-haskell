@@ -102,6 +102,8 @@ library
     Network.MQTT.Session
     Network.MQTT.Subscription
     Network.MQTT.Topic
+    Network.MQTT.Topic.TH
+    Network.MQTT.Topic.Template
 
 test-suite mqtt-haskell-test
   import:           shared
@@ -133,6 +135,8 @@ test-suite mqtt-haskell-test
     MQTT.Session
     MQTT.Subscription
     MQTT.Topic
+    MQTT.Topic.TH
+    MQTT.Topic.Template
     Test.Client
     Test.Engine
     Test.Engine.Model

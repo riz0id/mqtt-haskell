@@ -13,6 +13,8 @@ import MQTT.ReasonCode qualified
 import MQTT.Session qualified
 import MQTT.Subscription qualified
 import MQTT.Topic qualified
+import MQTT.Topic.TH qualified
+import MQTT.Topic.Template qualified
 
 main :: IO ()
 main = do
@@ -25,6 +27,8 @@ main = do
           MQTT.ReasonCode.tests,
           MQTT.Diagnostics.tests,
           MQTT.Topic.tests,
+          MQTT.Topic.Template.tests,
+          MQTT.Topic.TH.tests,
           MQTT.Subscription.tests,
           MQTT.Codec.tests,
           MQTT.Session.tests,

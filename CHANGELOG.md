@@ -14,6 +14,8 @@
 - `PropertyIdentifier` is exported from `Network.MQTT.Property`.
 - `Bounded` and `Enum` for `ProtocolError` and `SharedFilterError`.
 - `ClosedMalformedPacket`, `ClosedEncodeFailed`, and the `ConnectError` constructors `ConnectEmptyClientId`, `ConnectAuthMethodMissing`, `ConnectVersionChanged`, `ConnectClientIdChanged` and `ConnectStateUnavailable`.
+- `Network.MQTT.Topic.TH`, with the `topic` quasi-quoter for topic names with holes. In a pattern, `+name` binds one level and `#name` binds the levels after it; in an expression, the same text builds a topic name from `TopicLevel` values. Literal levels are checked when the program compiles.
+- `Network.MQTT.Topic.Template`, the template type behind `topic`, with its parser and its matching and filling functions.
 
 ### Changed
 
