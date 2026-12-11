@@ -37,6 +37,7 @@ import Control.Monad.Trans.Class (lift)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Default (def)
 import Data.IntMap.Strict (IntMap)
 import Data.IntMap.Strict qualified as IntMap
@@ -46,6 +47,7 @@ import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word8)
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
 import Network.MQTT.Codec.Primitive
   ( Parser,
@@ -103,7 +105,7 @@ data PropertyContext
   | ForUnsubscribe
   | ForDisconnect
   | ForAuth
-  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | A property to encode, and its value, or the reason the value cannot be
@@ -290,7 +292,7 @@ data PropertyValue
   | PString Text
   | PBinary ByteString
   | PStringPair Text Text
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 type Entry = (Word8, PropertyValue)

@@ -18,7 +18,9 @@ module MQTT.Engine.Outbound
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Vectors (named)
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
@@ -216,7 +218,7 @@ data Sized
   | Unsubscribing Text
   | Disconnecting (Maybe Text)
   | Reauthenticating Auth.AuthProperties
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 genSized :: Gen Sized
@@ -266,7 +268,7 @@ data Filter = Filter
     filterShared :: Bool,
     filterSharePrefix :: Bool
   }
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | A SUBSCRIBE is refused, nothing sent, when it uses what the server's

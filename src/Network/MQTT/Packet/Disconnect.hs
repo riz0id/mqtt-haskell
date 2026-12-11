@@ -9,11 +9,13 @@ module Network.MQTT.Packet.Disconnect
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Property (ReasonString (..), SessionExpiryInterval)
 import Network.MQTT.ReasonCode (ReasonCode)
 
@@ -26,7 +28,7 @@ data Disconnect = Disconnect
   , disconnectProperties :: DisconnectProperties
     -- ^ MQTT 5.0 properties
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- DisconnectProperties --------------------------------------------------------
@@ -51,7 +53,7 @@ data DisconnectProperties = DisconnectProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultDisconnectProperties'.

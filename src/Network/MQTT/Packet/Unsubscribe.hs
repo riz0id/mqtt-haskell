@@ -9,11 +9,13 @@ module Network.MQTT.Packet.Unsubscribe
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Subscription (SubscriptionFilter)
 
@@ -28,7 +30,7 @@ data Unsubscribe = Unsubscribe
   , unsubscribeFilters :: NonEmpty SubscriptionFilter
     -- ^ at least one filter to remove
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- UnsubscribeProperties -------------------------------------------------------
@@ -38,7 +40,7 @@ data Unsubscribe = Unsubscribe
 newtype UnsubscribeProperties = UnsubscribeProperties
   { propUserProperties :: [(Text, Text)] }
   deriving newtype (Eq, Monoid, Ord, Semigroup, Show)
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultUnsubscribeProperties'

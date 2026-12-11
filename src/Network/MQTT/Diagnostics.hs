@@ -15,6 +15,7 @@ import Data.Hashable (Hashable)
 import Data.Text (Text)
 import GHC.Generics (Generic)
 
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Property (PropertyIdentifier, propertyName)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 
@@ -70,7 +71,7 @@ data ProtocolError
     -- ^ closes with 0x99, Payload format invalid
   | InvalidPropertyValue PropertyIdentifier
   | DuplicateProperty PropertyIdentifier
-  deriving stock (Data, Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0

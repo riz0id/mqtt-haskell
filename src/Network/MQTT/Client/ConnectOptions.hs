@@ -10,12 +10,14 @@ where
 
 import Control.DeepSeq (NFData (..), rwhnf)
 import Data.ByteString (ByteString)
+import Data.Data (Data)
 import Data.Default (def)
 import Data.Text (Text)
 import Data.Time.Clock (DiffTime)
 import Data.Word (Word32)
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Topic (Topic)
@@ -27,7 +29,7 @@ import Network.MQTT.Session (SessionFailure, SessionStore (..))
 data SessionPolicy
   = CleanSession
   | PersistentSession Word32
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 type AuthHandler = Auth -> IO Auth

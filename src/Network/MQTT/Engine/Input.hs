@@ -6,9 +6,11 @@ module Network.MQTT.Engine.Input
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import Data.List.NonEmpty (NonEmpty)
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec (DecodeError, EncodeError)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Engine.Output (AuthFailure)
@@ -32,7 +34,7 @@ data Command
   | CmdUnsubscribe RequestId (NonEmpty SubscriptionFilter) UnsubscribeProperties
   | CmdDisconnect RequestId Disconnect
   | CmdReauthenticate RequestId Auth
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 data Input

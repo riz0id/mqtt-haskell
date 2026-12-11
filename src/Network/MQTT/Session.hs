@@ -32,6 +32,7 @@ import Data.ByteString.Builder
     word8,
   )
 import Data.ByteString.Lazy qualified as Lazy
+import Data.Data (Data)
 import Data.Either (isRight)
 import Data.Maybe (catMaybes)
 import Data.Set qualified as Set
@@ -42,6 +43,7 @@ import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word16, Word64, Word8)
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Topic (Topic)
 import Network.MQTT.Codec (Parsed (..), decodePacket, encodePacket)
 import Network.MQTT.Core
@@ -95,7 +97,7 @@ data SnapshotError
     -- ^ the session is of the other protocol version
   | SnapshotMalformed Text
     -- ^ the bytes are not a snapshot of this format
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 formatVersion :: Word8

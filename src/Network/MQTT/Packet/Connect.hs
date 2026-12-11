@@ -17,11 +17,13 @@ where
 import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval, TopicAliasMaximum (NoTopicAliasMaximum), WillDelayInterval)
@@ -48,7 +50,7 @@ data Connect = Connect
   , connectProperties :: ConnectProperties
     -- ^ MQTT 5.0 properties; must be empty for MQTT 3.1.1
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- ConnectProperties -----------------------------------------------------------
@@ -92,7 +94,7 @@ data ConnectProperties = ConnectProperties
     --
     -- Default: @PacketSizeUnspecified@, no limit beyond the protocol's own.
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultConnectProperties'
@@ -144,7 +146,7 @@ data WillProperties = WillProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultWillProperties'

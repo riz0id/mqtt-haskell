@@ -7,9 +7,11 @@ module Network.MQTT.Engine.Output
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import Data.Text (Text)
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Error (EncodeError)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Diagnostics (ProtocolError)
@@ -58,5 +60,5 @@ data AuthFailure
     -- ^ the server sent a challenge, and there is no handler to answer it
   | AuthAnswerRefused LocalError
     -- ^ the handler's answer cannot be sent
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)

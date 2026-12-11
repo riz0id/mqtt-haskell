@@ -11,9 +11,11 @@ where
 import Control.DeepSeq (NFData)
 import Control.Exception (Exception)
 import Data.ByteString (ByteString)
+import Data.Data (Data)
 import Data.Text (Text)
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Diagnostics (ProtocolError, protocolErrorReason)
 import Network.MQTT.Packet (Packet)
 import Network.MQTT.ReasonCode (ReasonCode (..))
@@ -29,7 +31,7 @@ data DecodeError
     -- ^ the bytes cannot be parsed as the specification describes
   | ProtocolViolation ProtocolError
     -- ^ the bytes parse, and break this rule
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | The Reason Code a connection is closed with for a packet that does not
@@ -46,7 +48,7 @@ data Parsed a
     -- ^ the value, and the bytes after it
   | DecodeFailed DecodeError
     -- ^ the bytes cannot be a valid value
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | The result of decoding one packet.
@@ -75,7 +77,7 @@ data EncodeError
   | DupWithQoS0
   | EncodeViolation ProtocolError
     -- ^ the packet breaks this rule, so a peer would refuse it
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0

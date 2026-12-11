@@ -62,7 +62,9 @@ module Test.Client
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Vectors (named)
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.Chan (newChan, readChan, writeChan)
@@ -132,7 +134,7 @@ type Script = Packet -> [Packet]
 data Event
   = Wrote ByteString
   | Closed
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | The server side of a fake transport.
@@ -468,7 +470,7 @@ data Reason
   | ConnectSilence
   | TransportFailed
   | EncodeFailed
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 resultOf :: Maybe (Either ConnectError (Client, ConnAck)) -> Result

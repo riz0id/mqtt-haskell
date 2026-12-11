@@ -18,7 +18,9 @@ module MQTT.Client.Threads
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Vectors (named)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, tryPutMVar)
@@ -161,7 +163,7 @@ data InboundError = InboundError
     inboundAnswer :: [Packet],
     inboundCode :: ReasonCode
   }
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | A PUBLISH the server may not send closes the connection: DISCONNECT with
@@ -209,7 +211,7 @@ data Paused = Paused
     pausedMessages :: [Maybe (Either Reason Payload)],
     pausedDrained :: Maybe Reason
   }
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | With a delivery capacity of 1 and an application that does not call

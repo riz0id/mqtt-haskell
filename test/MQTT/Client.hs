@@ -39,7 +39,9 @@ module MQTT.Client
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Vectors (named)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, tryPutMVar)
@@ -481,7 +483,7 @@ data OnWire = OnWire
     onWireSent :: [Payload],
     onWireResults :: [Maybe (Either LocalError PublishResult)]
   }
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | With the server's Receive Maximum 2 and no acknowledgement yet, of three
@@ -530,7 +532,7 @@ data ServerClose = ServerClose
     serverCloseOnPublish :: Bool,
     serverCloseReference :: Maybe Text.Text
   }
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | The server's DISCONNECT, right after the CONNACK or in answer to a
@@ -899,7 +901,7 @@ data NoLoss = NoLoss
     noLossOldSent :: [Packet],
     noLossNewSent :: [Packet]
   }
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | No loss and no duplicate of a QoS 2 message across a close and a resumed

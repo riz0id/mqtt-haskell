@@ -57,9 +57,11 @@ module Network.MQTT.ReasonCode
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import Data.Hashable (Hashable)
 import Data.Word (Word8)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 
 -- ReasonCode ------------------------------------------------------------------
 
@@ -68,7 +70,7 @@ import GHC.Generics (Generic)
 -- of the named patterns stand for the same byte.
 newtype ReasonCode = ReasonCode
   { getReasonCode :: Word8 }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
   deriving newtype (Bounded, Enum, Hashable)
 

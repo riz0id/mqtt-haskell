@@ -39,6 +39,7 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
+import Data.Data (Data)
 import Data.Default (def)
 import Data.Foldable (toList)
 import Data.List (mapAccumL)
@@ -53,6 +54,7 @@ import GHC.Generics (Generic)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Language.Haskell.TH.Syntax (Lift)
 import Nanotime (MonoTime (..))
 
 import Network.MQTT.Codec (DecodeError (..), EncodeError (..))
@@ -121,7 +123,7 @@ data Scenario = Scenario
     scenarioDense :: Bool,
     scenarioSteps :: [Step]
   }
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | Up to 200 steps. Half the scenarios are dense.
@@ -212,7 +214,7 @@ data Step = Step
     -- connection with an Authentication Method and no exchange, a
     -- re-authentication
   }
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 data Action
@@ -243,7 +245,7 @@ data Action
     -- ^ the reader stops, or starts again when stopped
   | AuthAnswer AuthMove
   | AuthFailed
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | An identifier the engine holds now (the nth of the candidates, round
@@ -251,7 +253,7 @@ data Action
 data Pick
   = Held Int
   | Stray Word16
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | The number of reason codes against the number of filters answered.
@@ -259,7 +261,7 @@ data Skew
   = Exact
   | Fewer
   | More
-  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | A CONNACK: accepted, or refused with this code; Session Present agreeing
@@ -271,13 +273,13 @@ data ConnAckMove = ConnAckMove
     connAckEchoes :: Bool,
     connAckLimits :: ConnAckProperties
   }
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | A PUBLISH from the server: the message, its Topic Alias, the topic an
 -- aliased one carries, DUP, and its identifier.
 data InboundMove = InboundMove (Message Topic PublishProperties) InboundAlias AliasTopic Bool Pick
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | No alias, one within our Topic Alias Maximum (the nth, round robin; none
@@ -286,7 +288,7 @@ data InboundAlias
   = NoAlias
   | InRange Word16
   | AboveMax
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | An aliased PUBLISH carries its topic, leaves it empty when the server
@@ -295,12 +297,12 @@ data AliasTopic
   = WithTopic
   | Reused
   | Empty
-  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | An AUTH with this Authentication Method and reason code.
 data AuthMove = AuthMove Method Word8
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | The CONNECT's Authentication Method (@M@ when it had none), another one,
@@ -309,7 +311,7 @@ data Method
   = Own
   | Other
   | NoMethod
-  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | The input for a step, against the engine as it is now.

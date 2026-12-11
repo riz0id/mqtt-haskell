@@ -25,6 +25,7 @@ where
 import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Hashable (Hashable)
 import Data.Text (Text)
@@ -32,6 +33,7 @@ import Data.Text qualified as Text
 import Data.Word (Word8)
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (ClientId, QoS (..))
 import Network.MQTT.Property (PacketSize (..), ReasonString (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive, TopicAliasMaximum)
 import Network.MQTT.ReasonCode (ReasonCode)
@@ -47,7 +49,7 @@ data ConnAck = ConnAck
   , connAckProperties :: ConnAckProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- ConnAckResult ---------------------------------------------------------------
@@ -56,7 +58,7 @@ data ConnAck = ConnAck
 data ConnAckResult
   = ConnAckV311 ConnectReturnCode
   | ConnAckV50 ReasonCode
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- ConnectReturnCode -----------------------------------------------------------
@@ -66,7 +68,7 @@ data ConnAckResult
 newtype ConnectReturnCode = ConnectReturnCode
   { getConnectReturnCode :: Word8 }
   deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 instance Show ConnectReturnCode where
@@ -197,7 +199,7 @@ data ConnAckProperties = ConnAckProperties
     --
     -- Default: 'True', Shared Subscriptions are supported.
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultConnAckProperties'

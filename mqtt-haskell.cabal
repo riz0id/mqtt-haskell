@@ -171,6 +171,7 @@ test-suite mqtt-haskell-test
     stm >=2.5 && <2.6,
     tasty >=1.5.4 && <1.6,
     tasty-hedgehog >=1.4.0.2 && <1.5,
+    template-haskell >=2.21 && <2.24,
     text >=2.0 && <2.2
 
 benchmark mqtt-haskell-bench

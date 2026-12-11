@@ -20,6 +20,7 @@ module Test.Gen.Topic
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -28,6 +29,7 @@ import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Subscription (SharedFilter (..), SubscriptionFilter (..))
 import Network.MQTT.Topic
@@ -124,7 +126,7 @@ data MatchPair = MatchPair
   { pairFilter :: TopicFilter,
     pairTopic :: Topic
   }
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | How a filter level is derived from a topic level.
@@ -132,7 +134,7 @@ data Edit
   = Keep
   | Plus
   | Change Text
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | Levels from a small alphabet, including empty and @$@ levels.

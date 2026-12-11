@@ -17,6 +17,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Property (ReasonString (..))
 import Network.MQTT.ReasonCode (ReasonCode)
 
@@ -29,7 +30,7 @@ data Auth = Auth
   , authProperties :: AuthProperties
     -- ^ authentication method and data, plus other MQTT 5.0 properties
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- AuthProperties --------------------------------------------------------------
@@ -51,7 +52,7 @@ data AuthProperties = AuthProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Data, Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultAuthProperties'

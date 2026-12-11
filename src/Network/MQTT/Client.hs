@@ -52,6 +52,7 @@ import Control.DeepSeq (NFData)
 import Control.Exception (Exception, mask, onException, throwIO)
 import Control.Monad (void, when)
 import Data.Bifunctor (first)
+import Data.Data (Data)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
@@ -60,6 +61,7 @@ import Data.Text qualified as Text
 import Data.Time.Clock (DiffTime, diffTimeToPicoseconds)
 import Data.Word (Word64)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Nanotime (TimeDelta, timeDeltaFromNanos)
 import System.Timeout (timeout)
 
@@ -481,7 +483,7 @@ data PublishResult
     -- ^ QoS 1 PUBACK with a reason code below 0x80, or QoS 2 PUBCOMP
   | Rejected ReasonCode
     -- ^ PUBACK or PUBREC with a reason code of 0x80 or more
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | What 'receive' throws once the connection has closed and nothing is left.

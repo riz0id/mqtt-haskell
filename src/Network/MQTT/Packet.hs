@@ -10,7 +10,9 @@ module Network.MQTT.Packet
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Packet.Ack (Ack, SubAck, UnsubAck)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.ConnAck (ConnAck)
@@ -40,5 +42,5 @@ data Packet
   | PingRespPacket
   | DisconnectPacket Disconnect
   | AuthPacket Auth
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)

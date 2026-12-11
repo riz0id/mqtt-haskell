@@ -12,10 +12,12 @@ import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified  as ByteString
 import Data.Coerce (coerce)
+import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.String (IsString (..))
 
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (QoS)
 
 -- Payload ---------------------------------------------------------------------
@@ -24,7 +26,7 @@ import Network.MQTT.Core (QoS)
 newtype Payload = Payload
   { getPayload :: ByteString }
   deriving newtype (Eq, IsString, Monoid, Ord, Semigroup, Show)
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultPayload'.
@@ -56,6 +58,6 @@ data Message topic props = Message
   , messageProperties :: props
     -- ^ the properties of the packet the message travels in
   }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 

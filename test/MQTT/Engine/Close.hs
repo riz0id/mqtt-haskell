@@ -15,6 +15,7 @@ where
 import Control.DeepSeq (NFData)
 import Control.Monad (forM_)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Default (def)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Word (Word8)
@@ -22,6 +23,7 @@ import GHC.Generics (Generic)
 import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Codec (DecodeError (..), EncodeError (..), decodeErrorReason, encodePacket)
@@ -91,7 +93,7 @@ data Trigger
   | BadBytes DecodeError
   | TooLarge
   | Illegal Packet
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | A connection that is opening or open, at either version, ends on a
@@ -178,7 +180,7 @@ data Pending
   = NoRequest
   | Subscribing
   | Reauthenticating
-  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | On an open 5.0 connection the server's DISCONNECT, whatever its reason

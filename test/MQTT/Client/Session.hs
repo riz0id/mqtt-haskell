@@ -19,11 +19,13 @@ import Control.DeepSeq (NFData)
 import Control.Exception (SomeException, throwIO, try)
 import Control.Monad (forM_, void, when)
 import Data.ByteString (ByteString)
+import Data.Data (Data)
 import Data.Default (def)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust, isNothing)
 import GHC.Generics (Generic)
 import Hedgehog (Property, annotate, evalIO, property, (===))
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT
@@ -75,7 +77,7 @@ data Seed
     InFlight
   | -- | bytes that are not a session
     Unreadable
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | What a connect did to the stored bytes.
@@ -83,7 +85,7 @@ data Effect
   = Unchanged
   | Emptied
   | Rewritten
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | A connect over a store: what the store holds, the options, the server,
@@ -252,7 +254,7 @@ data BlockedSave = BlockedSave
     blockedReturned :: Bool,
     blockedReleased :: Bool
   }
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | A 'sessionSave' that blocks holds up nothing that waits on the
@@ -295,7 +297,7 @@ data Stranded = Stranded
     strandedOld :: Maybe (Either Reason Payload),
     strandedSent :: [Packet]
   }
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | A QoS 2 message with no PUBREC sent when its connection closed is not in

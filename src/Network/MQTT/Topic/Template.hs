@@ -30,6 +30,7 @@ import Control.DeepSeq (NFData)
 import Control.Monad (guard, unless, when)
 import Data.Bifunctor (first)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.Data (Data)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -48,7 +49,7 @@ data Template = Template
   , templateMulti :: Maybe (Multi, [Level])
     -- ^ the @#@ and the levels after it
   }
-  deriving stock (Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | One level of a template.
@@ -59,7 +60,7 @@ data Level
     -- ^ @+name@, which takes one level and binds it to @name@
   | Wildcard
     -- ^ @+@, which takes one level and binds nothing
-  deriving stock (Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | The @#@ of a template, which takes any number of levels, possibly none.
@@ -68,7 +69,7 @@ data Multi
     -- ^ @#name@, which binds the levels it takes to @name@
   | MultiAny
     -- ^ @#@, which binds nothing
-  deriving stock (Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- TemplateError ---------------------------------------------------------------
@@ -91,7 +92,7 @@ data TemplateError
     -- ^ a bare @+@ or @#@ in an expression, which has no value to supply
   | TemplateExpressionNoLevel
     -- ^ an expression with no level besides its @#@, which could be empty
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | Parse the text of a template. The text is split on @/@; each piece is a

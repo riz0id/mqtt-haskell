@@ -7,7 +7,9 @@ module Network.MQTT.Engine.Outcome
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Error (EncodeError)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.ConnAck (ConnAck)
@@ -31,7 +33,7 @@ data Outcome
   | Reauthenticated Auth
     -- ^ re-authentication finished with this final AUTH
   | LocalFailure LocalError
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- LocalError ------------------------------------------------------------------
@@ -76,5 +78,5 @@ data LocalError
     -- ^ the DISCONNECT sets a non-zero Session Expiry Interval, and the
     -- CONNECT's was 0 (v5 §3.14.2.2.2); nothing was sent and the connection
     -- stays open
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)

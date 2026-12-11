@@ -34,6 +34,7 @@ import Control.Monad.Except (MonadError (..))
 
 import Data.Bits (Bits, toIntegralSized)
 import Data.Coerce (coerce)
+import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Hashable (Hashable)
 import Data.Maybe (fromMaybe)
@@ -43,6 +44,7 @@ import Data.Text qualified as Text
 import Data.Word (Word16, Word8)
 import Data.Text.Foreign (lengthWord8)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 
 -- ProtocolVersion -------------------------------------------------------------
 
@@ -52,7 +54,7 @@ data ProtocolVersion
     -- ^ MQTT protocol 3.1.1
   | MQTT50
     -- ^ MQTT protocol 5.0
-  deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -84,7 +86,7 @@ data QoS
     -- ^ QoS 1: delivered at least once, acknowledged by PUBACK.
   | ExactlyOnce
     -- ^ QoS 2: delivered exactly once, through PUBREC, PUBREL and PUBCOMP.
-  deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -110,7 +112,7 @@ word8ToQoS _ = empty
 newtype ClientId = ClientId
   { getClientId :: Text }
   deriving newtype (Eq, Hashable, IsString, Monoid, Ord, Semigroup, Show)
-  deriving stock (Generic)
+  deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
 -- | Implemented via 'emptyClientId'.
@@ -156,14 +158,14 @@ data ClientIdError
     -- ^ the identifier contains U+0000
   | ClientIdTooLong Int
     -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- PacketId --------------------------------------------------------------------
 
 newtype PacketId = PacketId
   { getPacketId :: Word16 }
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
   deriving newtype (Hashable)
 

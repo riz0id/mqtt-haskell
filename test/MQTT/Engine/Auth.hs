@@ -16,7 +16,9 @@ module MQTT.Engine.Auth
 where
 
 import Control.DeepSeq (NFData)
+import Data.Data (Data)
 import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Vectors (named)
 import Data.ByteString (ByteString)
 import Data.Default (def)
@@ -93,7 +95,7 @@ data Turn
   = Quiet
   | Server
   | Handler
-  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | The engine at a turn of an exchange, before CONNACK or on an open
@@ -105,7 +107,7 @@ data Stage = Stage
     stageMethod :: Bool,
     stageTurn :: Turn
   }
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | A stage, its turn drawn with these weights.
@@ -189,7 +191,7 @@ prop_serverAuthDecision = withTests 1000 $ property do
 data Fault
   = Failed Text
   | TooLarge
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | A handler that fails on its turn ends the connection: before CONNACK
@@ -234,7 +236,7 @@ data Stray
   | OpenQuiet
   | OpenServerTurn
   | AnsweredByConnAck
-  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- | The handler's answer or failure with no challenge pending changes

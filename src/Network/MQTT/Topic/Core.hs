@@ -115,7 +115,7 @@ data FilterLevel
     -- ^ a level that must match exactly
   | AnyLevel
     -- ^ @+@, which matches any one level
-  deriving stock (Eq, Generic, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -129,7 +129,7 @@ data TopicFilter = TopicFilter
   , filterMultiLevel :: Bool
     -- ^ whether the filter ends with @#@
   }
-  deriving stock (Eq, Generic, Ord)
+  deriving stock (Data, Eq, Generic, Lift, Ord)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -227,7 +227,7 @@ data TopicNameError
     -- ^ the name contains @+@ or @#@
   | TopicNameContainsSeparator
     -- ^ a level contains @/@
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 -- TopicFilterError ------------------------------------------------------------
@@ -246,5 +246,5 @@ data TopicFilterError
     -- ^ a @#@ shares a level with other characters
   | TopicFilterHashNotLast
     -- ^ a @#@ level is followed by another level
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)

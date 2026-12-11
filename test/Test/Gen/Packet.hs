@@ -19,6 +19,7 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
+import Data.Data (Data)
 import Data.Default (Default, def)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
@@ -28,6 +29,7 @@ import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 
+import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (PacketId, ProtocolVersion (..), QoS (..))
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
@@ -64,7 +66,7 @@ import Test.Gen.Topic (genSubscriptionFilter, genTopicName)
 
 -- | A packet that is valid for the protocol version it travels with.
 data Versioned = Versioned ProtocolVersion Packet
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
 
 genVersioned :: Gen Versioned
