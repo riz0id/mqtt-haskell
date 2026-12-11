@@ -10,13 +10,19 @@
 --
 -- sensorTopic :: TopicLevel -> TopicName
 -- sensorTopic room = [topic|sensors/+room/temp|]
+--
+-- controlTopic :: TopicName -> TopicLevel -> TopicName
+-- controlTopic base session = [topic|#base/session/+session/control|]
 -- @
 --
--- A level @+name@ binds or takes one level, and @#name@ binds or takes the
--- levels after it, as a list. A bare @+@ or @#@ matches without binding, and
--- is not allowed in an expression. Literal levels are checked when the program
--- compiles, and a quote that is wrong is a compile error. See
--- "Network.MQTT.Topic.Template" for the rules.
+-- A level @+name@ binds or takes one level, and @#name@ binds or takes any
+-- number of levels, possibly none. A quote has at most one @#@, which may come
+-- anywhere in it. In a pattern, @#name@ binds a list of levels; in an
+-- expression it takes a list of levels or a topic name (see
+-- 'Network.MQTT.Topic.Template.ToTopicLevels'). A bare @+@ or @#@ matches
+-- without binding, and is not allowed in an expression. Literal levels are
+-- checked when the program compiles, and a quote that is wrong is a compile
+-- error. See "Network.MQTT.Topic.Template" for the rules.
 --
 -- A pattern compiles to a view pattern, so the module that uses it needs
 -- @ViewPatterns@ as well as @QuasiQuotes@.
@@ -35,10 +41,11 @@ import Language.Haskell.TH.Syntax (lift, mkName)
 
 import Network.MQTT.Topic (TopicName, TopicNameError, mkTopicName)
 import Network.MQTT.Topic.Template
-  ( Template (..),
+  ( Level (..),
+    Multi (..),
+    Template (..),
     TemplateError,
-    Tail (..),
-    Level (..),
+    ToTopicLevels (..),
     checkExpression,
     checkPattern,
     fillTemplate,
@@ -62,7 +69,10 @@ expression text = do
   template <- parsed text
   check (checkExpression template)
   when (literalOnly template) (checkLiteral template)
-  [| fromMaybe (error "topic: missing hole value") (fillTemplate $(lift template) $(listE (map valueOf (holeNames template))) $(maybe (listE []) valueOf (tailName template))) |]
+  [| fromMaybe (error "topic: missing hole value") (fillTemplate $(lift template) $(listE (map valueOf (holeNames template))) $(maybe (listE []) levelsOf (multiName template))) |]
+  where
+    levelsOf :: Text -> Q Exp
+    levelsOf name = [| toTopicLevels $(valueOf name) |]
 
 pattern' :: String -> Q Pat
 pattern' text = do
@@ -70,7 +80,7 @@ pattern' text = do
   check (checkPattern template)
   viewP
     (appE (varE 'matchTemplate) (lift template))
-    (conP 'Just [tupP [listP (map bindOf (holeNames template)), maybe wildP bindOf (tailName template)]])
+    (conP 'Just [tupP [listP (map bindOf (holeNames template)), maybe wildP bindOf (multiName template)]])
   where
     bindOf :: Text -> Q Pat
     bindOf name = varP (mkName (Text.unpack name))
@@ -87,16 +97,16 @@ check = either (fail . show) pure
 -- A template with no hole has a fixed name, which is checked for the byte
 -- limit when the program compiles.
 literalOnly :: Template -> Bool
-literalOnly template = null (holeNames template) && isNothing (tailName template)
+literalOnly template = null (holeNames template) && isNothing (multiName template)
 
 checkLiteral :: Template -> Q ()
 checkLiteral template =
   either (fail . show) (const (pure ())) (mkTopicName (renderTemplate template) :: Either TopicNameError TopicName)
 
 holeNames :: Template -> [Text]
-holeNames template = [name | Hole name <- templateLevels template]
+holeNames template = [name | Hole name <- templateLevels template <> maybe [] snd (templateMulti template)]
 
-tailName :: Template -> Maybe Text
-tailName template = case templateTail template of
-  Just (TailBind name) -> Just name
+multiName :: Template -> Maybe Text
+multiName template = case templateMulti template of
+  Just (MultiBind name, _) -> Just name
   _ -> Nothing

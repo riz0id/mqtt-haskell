@@ -9,13 +9,17 @@ module MQTT.Topic.TH
     -- * Properties
     prop_expressionRoundTrip,
     prop_patternMatchesReference,
+    prop_hashExpressionRoundTrip,
+    prop_hashPatternMatchesReference,
     prop_literalQuote,
   )
 where
 
+import Data.Foldable (toList)
 import Data.Maybe (isJust)
 import Hedgehog (Property, cover, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree)
 
 import Network.MQTT.Topic
@@ -23,6 +27,7 @@ import Network.MQTT.Topic
     TopicName,
     renderTopicName,
     stripTopicPrefix,
+    topicLevels,
     (</>),
   )
 import Network.MQTT.Topic.TH (topic)
@@ -39,6 +44,8 @@ tests =
     "Topic.TH"
     [ prop "expressionRoundTrip" prop_expressionRoundTrip,
       prop "patternMatchesReference" prop_patternMatchesReference,
+      prop "hashExpressionRoundTrip" prop_hashExpressionRoundTrip,
+      prop "hashPatternMatchesReference" prop_hashPatternMatchesReference,
       example "literalQuote" prop_literalQuote
     ]
 
@@ -52,6 +59,16 @@ devicePath _ = Nothing
 
 sensorTopic :: TopicLevel -> TopicName
 sensorTopic room = [topic|sensors/+room/temp|]
+
+deviceTopic :: TopicLevel -> [TopicLevel] -> TopicName
+deviceTopic dev rest = [topic|devices/+dev/#rest|]
+
+controlSession :: TopicName -> Maybe ([TopicLevel], TopicLevel)
+controlSession [topic|#base/session/+sid/control|] = Just (base, sid)
+controlSession _ = Nothing
+
+controlTopic :: TopicName -> TopicLevel -> TopicName
+controlTopic base sid = [topic|#base/session/+sid/control|]
 
 -- | A name built by the expression is matched by the pattern, and its text is
 -- the levels around the hole.
@@ -91,6 +108,33 @@ prop_patternMatchesReference = withTests 1000 $ property do
     sensorsReference :: TopicName -> Maybe TopicLevel
     sensorsReference name = case stripTopicPrefix "sensors" name of
       Just [room, suffix] | getTopicLevel suffix == "temp" -> Just room
+      _ -> Nothing
+
+-- | A @#@ in an expression takes a topic name or a list of levels, and the
+-- pattern with the same text gives them back as a list.
+prop_hashExpressionRoundTrip :: Property
+prop_hashExpressionRoundTrip = withTests 1000 $ property do
+  base <- forAll genTopicName
+  sid <- forAll genTopicLevel
+  controlSession (controlTopic base sid) === Just (toList (topicLevels base), sid)
+  renderTopicName (controlTopic base sid)
+    === renderTopicName base <> "/session/" <> getTopicLevel sid <> "/control"
+  dev <- forAll genTopicLevel
+  rest <- forAll (Gen.list (Range.linear 0 3) genTopicLevel)
+  devicePath (deviceTopic dev rest) === Just (dev, rest)
+
+-- | A pattern with a @#@ before other levels matches the levels after it at
+-- the end of the name, and binds the levels before them.
+prop_hashPatternMatchesReference :: Property
+prop_hashPatternMatchesReference = withTests 1000 $ property do
+  name <- forAll (Gen.choice [genTopicName, controlTopic <$> genTopicName <*> genTopicLevel])
+  cover 10 "control" (isJust (controlSession name))
+  controlSession name === reference name
+  where
+    reference :: TopicName -> Maybe ([TopicLevel], TopicLevel)
+    reference name = case reverse (toList (topicLevels name)) of
+      control : sid : session : base
+        | getTopicLevel control == "control", getTopicLevel session == "session" -> Just (reverse base, sid)
       _ -> Nothing
 
 -- | A literal quote is the topic name of its text.
