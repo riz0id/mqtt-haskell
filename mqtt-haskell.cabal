@@ -51,6 +51,7 @@ library
     nanotime >=0.3.3 && <0.4,
     network >=3.2 && <3.3,
     safe-exceptions >=0.1.7 && <0.2,
+    seq,
     stm >=2.5 && <2.6,
     template-haskell >=2.21 && <2.24,
     text >=2.0 && <2.2,
@@ -102,6 +103,7 @@ library
     Network.MQTT.Session
     Network.MQTT.Subscription
     Network.MQTT.Topic
+    Network.MQTT.Topic.Core
     Network.MQTT.Topic.TH
     Network.MQTT.Topic.Template
 

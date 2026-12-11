@@ -107,7 +107,7 @@ import Network.MQTT.Property
   )
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 import Data.Default (Default (..))
 
 -- Engine ----------------------------------------------------------------------
@@ -123,8 +123,8 @@ data Engine = Engine
   , engineInboundQoS2 :: Set PacketId
   , engineInboundUnacked :: Set PacketId
   , engineAckQueue :: Seq PendingAck
-  , engineAliasSend :: Map TopicName TopicAlias
-  , engineAliasReceive :: Map TopicAlias TopicName
+  , engineAliasSend :: Map Topic TopicAlias
+  , engineAliasReceive :: Map TopicAlias Topic
   , engineTimers :: Maybe Timers
     -- ^ the keep-alive times of the connection, while one is open or opening
   , engineConnectRequest :: Maybe RequestId
@@ -336,7 +336,7 @@ data Hold
 -- | What an in-flight request waits for. A publish keeps its message as
 -- requested and the time the message expires, if it does.
 data Stage
-  = Published PublishWait (Message TopicName PublishProperties) (Maybe MonoTime)
+  = Published PublishWait (Message Topic PublishProperties) (Maybe MonoTime)
   | AwaitingPubcomp
   | AwaitingSuback Int
   | AwaitingUnsuback Int
@@ -434,7 +434,7 @@ quotaLeft engine = limit - fromIntegral (min (fromIntegral limit) held)
     held = totalsHeld (engineFlightTotals engine)
 
 -- | A publish not yet sent, with the time its message expires, if it does.
-data WaitingPublish = WaitingPublish RequestId (Message TopicName PublishProperties) (Maybe MonoTime)
+data WaitingPublish = WaitingPublish RequestId (Message Topic PublishProperties) (Maybe MonoTime)
   deriving stock (Eq, Ord, Show)
 
 waitingPublishId :: WaitingPublish -> RequestId

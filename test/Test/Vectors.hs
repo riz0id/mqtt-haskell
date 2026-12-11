@@ -60,7 +60,7 @@ import Network.MQTT.Subscription
     SubscriptionFilter (..),
   )
 import Network.MQTT.Packet.Publish (PublishTopic (..))
-import Network.MQTT.Topic (FilterLevel (..), TopicFilter (..), TopicLevel (..), TopicName (..))
+import Network.MQTT.Topic (FilterLevel (..), TopicFilter (..), TopicLevel (..), Topic (..))
 import Test.Tree (example, hex, spec)
 
 --------------------------------------------------------------------------------
@@ -194,19 +194,19 @@ pid :: Int -> PacketId
 pid = PacketId . fromIntegral
 
 -- | A message with the default properties.
-msg :: Default p => Text -> ByteString -> QoS -> Bool -> Message TopicName p
+msg :: Default p => Text -> ByteString -> QoS -> Bool -> Message Topic p
 msg t p q r = msgWith t p q r def
 
 -- | A message whose topic goes on the wire as a plain topic name.
-named :: Message TopicName p -> Message PublishTopic p
+named :: Message Topic p -> Message PublishTopic p
 named m = m {messageTopic = Named (messageTopic m)}
 
-msgWith :: Text -> ByteString -> QoS -> Bool -> p -> Message TopicName p
+msgWith :: Text -> ByteString -> QoS -> Bool -> p -> Message Topic p
 msgWith t p = Message (rawTopicName t) (Payload p)
 
 -- | A topic name built without validation, so that invalid ones reach the encoder.
-rawTopicName :: Text -> TopicName
-rawTopicName t = TopicName (NonEmpty.fromList (TopicLevel <$> Text.splitOn (Text.singleton '/') t))
+rawTopicName :: Text -> Topic
+rawTopicName t = Topic (NonEmpty.fromList (TopicLevel <$> Text.splitOn (Text.singleton '/') t))
 
 -- | A topic filter built without validation, so that invalid ones reach the encoder.
 rawFilter :: Text -> TopicFilter

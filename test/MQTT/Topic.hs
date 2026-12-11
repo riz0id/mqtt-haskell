@@ -37,14 +37,14 @@ import Network.MQTT.Topic
   ( FilterLevel (..),
     TopicFilter (..),
     TopicLevel (..),
-    TopicName,
+    Topic,
     TopicNameError (..),
     childFilter,
     childTopic,
     exactFilter,
     matches,
     mkTopicFilter,
-    mkTopicLevel,
+    textToTopicLevel,
     mkTopicName,
     renderTopicFilter,
     renderTopicName,
@@ -136,7 +136,7 @@ specExamples =
 validFilter :: Text -> TopicFilter
 validFilter = either (error . show) id . mkTopicFilter
 
-validName :: Text -> TopicName
+validName :: Text -> Topic
 validName = either (error . show) id . mkTopicName
 
 -- | The reference and the library both give the spec's answer on every spec
@@ -202,8 +202,8 @@ prop_exactFilterMatchesOnlyItself = withTests 1000 $ property do
 prop_childTopicLimit :: Property
 prop_childTopicLimit = property do
   let parent = validName (Text.replicate 65530 "a")
-  level4 <- either (error . show) pure (mkTopicLevel "abcd" :: Either TopicNameError TopicLevel)
-  level5 <- either (error . show) pure (mkTopicLevel "abcde" :: Either TopicNameError TopicLevel)
+  level4 <- either (error . show) pure (textToTopicLevel "abcd" :: Either TopicNameError TopicLevel)
+  level5 <- either (error . show) pure (textToTopicLevel "abcde" :: Either TopicNameError TopicLevel)
   fmap topicNameBytes (childTopic parent level4) === Right 65535
   childTopic parent level5 === Left (TopicNameTooLong 65536)
 
@@ -217,7 +217,7 @@ prop_mkTopicLevelRejects = property do
   levelOf "a\0b" === Left TopicNameContainsNull
   where
     levelOf :: Text -> Either TopicNameError TopicLevel
-    levelOf = mkTopicLevel
+    levelOf = textToTopicLevel
 
 -- | Appending topics is associative, and appending a level makes it the last
 -- level.

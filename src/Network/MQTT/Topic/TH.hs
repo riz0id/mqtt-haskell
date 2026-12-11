@@ -4,14 +4,14 @@
 -- an expression:
 --
 -- @
--- sensorRoom :: TopicName -> Maybe TopicLevel
+-- sensorRoom :: Topic -> Maybe TopicLevel
 -- sensorRoom [topic|sensors/+room/temp|] = Just room
 -- sensorRoom _ = Nothing
 --
--- sensorTopic :: TopicLevel -> TopicName
+-- sensorTopic :: TopicLevel -> Topic
 -- sensorTopic room = [topic|sensors/+room/temp|]
 --
--- controlTopic :: TopicName -> TopicLevel -> TopicName
+-- controlTopic :: Topic -> TopicLevel -> Topic
 -- controlTopic base session = [topic|#base/session/+session/control|]
 -- @
 --
@@ -39,7 +39,7 @@ import Language.Haskell.TH (Exp, Pat, Q, appE, conP, listE, listP, tupP, varE, v
 import Language.Haskell.TH.Quote (QuasiQuoter (..))
 import Language.Haskell.TH.Syntax (lift, mkName)
 
-import Network.MQTT.Topic (TopicName, TopicNameError, mkTopicName)
+import Network.MQTT.Topic (Topic, TopicNameError, mkTopicName)
 import Network.MQTT.Topic.Template
   ( Level (..),
     Multi (..),
@@ -101,7 +101,7 @@ literalOnly template = null (holeNames template) && isNothing (multiName templat
 
 checkLiteral :: Template -> Q ()
 checkLiteral template =
-  either (fail . show) (const (pure ())) (mkTopicName (renderTemplate template) :: Either TopicNameError TopicName)
+  either (fail . show) (const (pure ())) (mkTopicName (renderTemplate template) :: Either TopicNameError Topic)
 
 holeNames :: Template -> [Text]
 holeNames template = [name | Hole name <- templateLevels template <> maybe [] snd (templateMulti template)]

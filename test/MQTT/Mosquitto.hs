@@ -77,7 +77,7 @@ import Network.MQTT
     SessionPolicy (..),
     SubscriptionIdentifier,
     TopicAlias (..),
-    TopicName (..),
+    Topic (..),
     Transport (..),
     clientTransport,
     disconnect,
@@ -192,7 +192,7 @@ under :: Text -> Text -> Text
 under prefix rest = prefix <> "/" <> rest
 
 -- | A topic name or filter from text that is known to be valid.
-topicOf :: Text -> TopicName
+topicOf :: Text -> Topic
 topicOf = either (error . show) id . mkTopicName
 
 filterOf :: Text -> TopicFilter
@@ -246,7 +246,7 @@ cleanUp :: ProtocolVersion -> Text -> IO ()
 cleanUp version name = withClient (clientOf version name) (const (pure ()))
 
 -- | 'message' with these properties.
-messageWith :: p -> Text -> ByteString -> QoS -> Bool -> Message TopicName p
+messageWith :: p -> Text -> ByteString -> QoS -> Bool -> Message Topic p
 messageWith properties topic payload qos retain = Message (topicOf topic) (Payload payload) qos retain properties
 
 -- | A plain filter with these options.
@@ -261,7 +261,7 @@ plain topicFilter qos = optioned topicFilter (SubscribeOptions qos False False S
 subscribeTo :: Client -> NonEmpty Subscription -> IO (Maybe (Either LocalError [ReasonCode]))
 subscribeTo client subscriptions = within (subscribe client subscriptions def)
 
-publishTo :: Client -> Message TopicName PublishProperties -> IO (Maybe (Either LocalError PublishResult))
+publishTo :: Client -> Message Topic PublishProperties -> IO (Maybe (Either LocalError PublishResult))
 publishTo client = within . publish client
 
 -- | Clear the retained message on a topic with an empty retained message (v5
@@ -417,7 +417,7 @@ prop_wildcardDelivery version = withTests 100 $ property do
 
 -- | The topics of the messages received before the one on this topic, or
 -- 'Nothing' if a receive failed or found nothing within five seconds.
-topicsBefore :: Text -> Client -> IO (Maybe [TopicName])
+topicsBefore :: Text -> Client -> IO (Maybe [Topic])
 topicsBefore sentinel client = do
   next <- receiveNext client
   case next of
@@ -683,7 +683,7 @@ prop_sharedDeliversOnce = property do
     payloads :: [ByteString]
     payloads = map ByteString.singleton [0x61 .. 0x66]
 
-    drain :: Client -> IO [Message TopicName PublishProperties]
+    drain :: Client -> IO [Message Topic PublishProperties]
     drain client = timeout 500000 (receive client) >>= maybe (pure []) \m -> (m :) <$> drain client
 
 -- | No Local: the client's own PUBLISH is not delivered to its own
@@ -829,14 +829,14 @@ prop_retainedExpiry = property do
     long = under prefix "long"
     marker = under prefix "marker"
 
-    expiring :: Text -> Word32 -> Message TopicName PublishProperties
+    expiring :: Text -> Word32 -> Message Topic PublishProperties
     expiring topic seconds =
       messageWith def {Publish.propMessageExpiryInterval = MessageExpiryInterval seconds} topic (fromString (show seconds)) AtLeastOnce True
 
-    expiryOf :: Message TopicName PublishProperties -> Maybe Word32
+    expiryOf :: Message Topic PublishProperties -> Maybe Word32
     expiryOf = getMessageExpiryInterval . Publish.propMessageExpiryInterval . messageProperties
 
-    withoutExpiry :: Message TopicName PublishProperties -> Message TopicName PublishProperties
+    withoutExpiry :: Message Topic PublishProperties -> Message Topic PublishProperties
     withoutExpiry m = m {messageProperties = (messageProperties m) {Publish.propMessageExpiryInterval = def}}
 
 -- | The broker's Topic Alias Maximum lets the publisher alias its topic: the
@@ -891,7 +891,7 @@ prop_propertiesRoundTrip = property do
     topic :: Text
     topic = scoped MQTT50 "props/t"
 
-    sent :: Message TopicName PublishProperties
+    sent :: Message Topic PublishProperties
     sent = messageWith properties topic "{}" AtLeastOnce False
 
     properties :: PublishProperties

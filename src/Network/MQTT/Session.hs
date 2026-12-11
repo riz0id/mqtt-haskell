@@ -40,7 +40,7 @@ import Data.Text.Encoding qualified as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word16, Word64, Word8)
 
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 import Network.MQTT.Codec (Parsed (..), decodePacket, encodePacket)
 import Network.MQTT.Core
   ( ClientId (..),
@@ -235,7 +235,7 @@ flowParser version now = do
     waitQoS AwaitingAck = AtLeastOnce
     waitQoS AwaitingRec = ExactlyOnce
 
-    aged :: PublishWait -> PacketId -> Word64 -> Message TopicName PublishProperties -> Maybe SavedFlow
+    aged :: PublishWait -> PacketId -> Word64 -> Message Topic PublishProperties -> Maybe SavedFlow
     aged wait packetId deadline message =
       SavedPublish wait packetId
         <$> ageSent wait (\interval -> min (toInteger interval) (toInteger deadline - toInteger now)) message

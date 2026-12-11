@@ -24,7 +24,7 @@ import Test.Tasty (TestTree)
 
 import Network.MQTT.Topic
   ( TopicLevel (..),
-    TopicName,
+    Topic,
     renderTopicName,
     stripTopicPrefix,
     topicLevels,
@@ -49,25 +49,25 @@ tests =
       example "literalQuote" prop_literalQuote
     ]
 
-sensorRoom :: TopicName -> Maybe TopicLevel
+sensorRoom :: Topic -> Maybe TopicLevel
 sensorRoom [topic|sensors/+room/temp|] = Just room
 sensorRoom _ = Nothing
 
-devicePath :: TopicName -> Maybe (TopicLevel, [TopicLevel])
+devicePath :: Topic -> Maybe (TopicLevel, [TopicLevel])
 devicePath [topic|devices/+dev/#rest|] = Just (dev, rest)
 devicePath _ = Nothing
 
-sensorTopic :: TopicLevel -> TopicName
+sensorTopic :: TopicLevel -> Topic
 sensorTopic room = [topic|sensors/+room/temp|]
 
-deviceTopic :: TopicLevel -> [TopicLevel] -> TopicName
+deviceTopic :: TopicLevel -> [TopicLevel] -> Topic
 deviceTopic dev rest = [topic|devices/+dev/#rest|]
 
-controlSession :: TopicName -> Maybe ([TopicLevel], TopicLevel)
+controlSession :: Topic -> Maybe ([TopicLevel], TopicLevel)
 controlSession [topic|#base/session/+sid/control|] = Just (base, sid)
 controlSession _ = Nothing
 
-controlTopic :: TopicName -> TopicLevel -> TopicName
+controlTopic :: Topic -> TopicLevel -> Topic
 controlTopic base sid = [topic|#base/session/+sid/control|]
 
 -- | A name built by the expression is matched by the pattern, and its text is
@@ -94,18 +94,18 @@ prop_patternMatchesReference = withTests 1000 $ property do
   devicePath name === devicesReference name
   sensorRoom name === sensorsReference name
   where
-    devicesName :: TopicLevel -> TopicName -> TopicName
+    devicesName :: TopicLevel -> Topic -> Topic
     devicesName dev rest = ("devices" </> dev) <> rest
 
-    sensorsName :: TopicLevel -> TopicLevel -> TopicName
+    sensorsName :: TopicLevel -> TopicLevel -> Topic
     sensorsName room suffix = ("sensors" </> room) </> suffix
 
-    devicesReference :: TopicName -> Maybe (TopicLevel, [TopicLevel])
+    devicesReference :: Topic -> Maybe (TopicLevel, [TopicLevel])
     devicesReference name = case stripTopicPrefix "devices" name of
       Just (dev : rest) -> Just (dev, rest)
       _ -> Nothing
 
-    sensorsReference :: TopicName -> Maybe TopicLevel
+    sensorsReference :: Topic -> Maybe TopicLevel
     sensorsReference name = case stripTopicPrefix "sensors" name of
       Just [room, suffix] | getTopicLevel suffix == "temp" -> Just room
       _ -> Nothing
@@ -131,7 +131,7 @@ prop_hashPatternMatchesReference = withTests 1000 $ property do
   cover 10 "control" (isJust (controlSession name))
   controlSession name === reference name
   where
-    reference :: TopicName -> Maybe ([TopicLevel], TopicLevel)
+    reference :: Topic -> Maybe ([TopicLevel], TopicLevel)
     reference name = case reverse (toList (topicLevels name)) of
       control : sid : session : base
         | getTopicLevel control == "control", getTopicLevel session == "session" -> Just (reverse base, sid)

@@ -5,7 +5,7 @@
 ### Added
 
 - `Hashable` instances for the property, topic, subscription and core types, and for `ProtocolError`.
-- `Semigroup TopicName`, and `(</>)` to append a level. Neither checks the 65,535-byte topic limit; the encoder does, when the topic is sent.
+- `Semigroup Topic`, and `(</>)` to append a level. Neither checks the 65,535-byte topic limit; the encoder does, when the topic is sent.
 - `topicParent`, `topicLast` and `stripTopicPrefix` for topic names, and `childFilter` for topic filters.
 - `Semigroup` and `Monoid` for `ReasonString`.
 - `connectOptions`, which builds `ConnectOptions` with defaults for the other fields.
@@ -14,7 +14,7 @@
 - `PropertyIdentifier` is exported from `Network.MQTT.Property`.
 - `Bounded` and `Enum` for `ProtocolError` and `SharedFilterError`.
 - `ClosedMalformedPacket`, `ClosedEncodeFailed`, and the `ConnectError` constructors `ConnectEmptyClientId`, `ConnectAuthMethodMissing`, `ConnectVersionChanged`, `ConnectClientIdChanged` and `ConnectStateUnavailable`.
-- `Network.MQTT.Topic.TH`, with the `topic` quasi-quoter for topic names with holes. In a pattern, `+name` binds one level and `#name` binds any number of levels, possibly none; in an expression, the same text builds a topic name, `+name` taking a `TopicLevel` and `#name` a list of levels or a `TopicName`. A quote has at most one `#`, which may come anywhere in it, so `[topic|#base/session/+sid|]` builds or matches a name under any base. Literal levels are checked when the program compiles.
+- `Network.MQTT.Topic.TH`, with the `topic` quasi-quoter for topic names with holes. In a pattern, `+name` binds one level and `#name` binds any number of levels, possibly none; in an expression, the same text builds a topic name, `+name` taking a `TopicLevel` and `#name` a list of levels or a `Topic`. A quote has at most one `#`, which may come anywhere in it, so `[topic|#base/session/+sid|]` builds or matches a name under any base. Literal levels are checked when the program compiles.
 - `Network.MQTT.Topic.Template`, the template type behind `topic`, with its parser and its matching and filling functions, and `ToTopicLevels` for the values a `#` takes in an expression.
 
 ### Changed

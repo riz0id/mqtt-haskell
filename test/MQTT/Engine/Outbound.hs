@@ -64,7 +64,7 @@ import Network.MQTT.Subscription
     SubscriptionFilter (..),
     TopicFilter (..),
   )
-import Network.MQTT.Topic (TopicName, TopicLevel (..), TopicName (..), mkTopicFilter, renderTopicFilter)
+import Network.MQTT.Topic (Topic, TopicLevel (..), Topic (..), mkTopicFilter, renderTopicFilter)
 import Test.Engine
   ( Trace (..),
     accepting,
@@ -142,7 +142,7 @@ prop_publishLimits = withTests 1000 $ property do
 
     -- On 5.0 a request sometimes carries a Subscription Identifier. No Message
     -- Expiry Interval, which could run out at once.
-    genRequest :: ProtocolVersion -> Gen (Message TopicName PublishProperties)
+    genRequest :: ProtocolVersion -> Gen (Message Topic PublishProperties)
     genRequest MQTT311 = genMessage (const False) (pure def)
     genRequest MQTT50 = genMessage Publish.propPayloadFormatIndicator (callerSet <$> genPublishProperties <*> genIds)
 
@@ -209,7 +209,7 @@ prop_maximumPacketSize = withTests 1000 $ property do
 
 -- | A request of 'prop_maximumPacketSize', whose packet varies in size.
 data Sized
-  = Publishing (Message TopicName PublishProperties)
+  = Publishing (Message Topic PublishProperties)
   | Subscribing Text
   | Unsubscribing Text
   | Disconnecting (Maybe Text)
@@ -250,7 +250,7 @@ packet request = case request of
   Disconnecting reason -> DisconnectPacket (Disconnect (ReasonCode 0x00) def {Disconnect.propReasonString = ReasonString reason})
   Reauthenticating properties -> AuthPacket (Auth (ReasonCode 0x19) properties {Auth.propAuthenticationMethod = "M"})
   where
-    guardQoS :: Message TopicName PublishProperties -> Maybe ()
+    guardQoS :: Message Topic PublishProperties -> Maybe ()
     guardQoS m = if messageQoS m == AtMostOnce then Nothing else Just ()
 
 plainOptions :: SubscribeOptions
@@ -384,10 +384,10 @@ prop_outboundAliases = withTests 1000 $ property do
           }
       )
 
-    publishing :: Word -> (TopicName, QoS) -> Input
+    publishing :: Word -> (Topic, QoS) -> Input
     publishing r (topic, qos) = Command (CmdPublish (RequestId (fromIntegral r)) (outbound qos) {messageTopic = topic})
 
-    aliasFor :: Word16 -> [(TopicName, Word16)] -> TopicName -> ([(TopicName, Word16)], (TopicName, Maybe Word16))
+    aliasFor :: Word16 -> [(Topic, Word16)] -> Topic -> ([(Topic, Word16)], (Topic, Maybe Word16))
     aliasFor n table topic = case lookup topic table of
       Just a -> (table, (emptyName, Just a))
       Nothing
@@ -397,12 +397,12 @@ prop_outboundAliases = withTests 1000 $ property do
         next :: Word16
         next = fromIntegral (length table) + 1
 
-    aliases :: Trace -> [(TopicName, Maybe Word16)]
+    aliases :: Trace -> [(Topic, Maybe Word16)]
     aliases t = [(nameOf (messageTopic (publishMessage p)), alias (publishMessage p)) | PublishPacket p <- sent (traceOutputs t)]
 
 -- | The topic name a PUBLISH's topic goes out under; empty when an alias
 -- stands for it.
-nameOf :: PublishTopic -> TopicName
+nameOf :: PublishTopic -> Topic
 nameOf (Named name) = name
 nameOf (NamedWithAlias name _) = name
 nameOf (AliasOnly _) = emptyName
@@ -470,7 +470,7 @@ prop_aliasSizeFallback = property do
     publishing :: Word -> ByteString.ByteString -> Input
     publishing r payload = Command (CmdPublish (RequestId (fromIntegral r)) (outbound AtLeastOnce) {messagePayload = Payload payload})
 
-    wire :: Trace -> [(TopicName, Maybe Word16, Int)]
+    wire :: Trace -> [(Topic, Maybe Word16, Int)]
     wire t =
       [ (nameOf (messageTopic (publishMessage p)), alias (publishMessage p), either (const 0) ByteString.length (encodePacket MQTT50 (PublishPacket p)))
       | PublishPacket p <- sent (traceOutputs t)
@@ -548,8 +548,8 @@ prop_pubcompErrorAcknowledged = property do
   traceOutputs (last traces) === [Complete (RequestId 5) (PublishAcknowledged (ReasonCode 0x92))]
 
 -- | The topic name that stands for an absent topic in an alias.
-emptyName :: TopicName
-emptyName = TopicName (TopicLevel "" :| [])
+emptyName :: Topic
+emptyName = Topic (TopicLevel "" :| [])
 
 -- | A plain filter from text that is known to be valid.
 filt :: Text -> TopicFilter

@@ -32,7 +32,7 @@ import Network.MQTT.Topic
   ( FilterLevel (..),
     TopicFilter (..),
     TopicLevel (..),
-    TopicName (..),
+    Topic (..),
     mkTopicFilter,
     renderTopicFilter
   )
@@ -61,17 +61,17 @@ genTopicLevel = TopicLevel <$> genLevel
 -- | A valid topic name: one to four levels of any characters but @+@, @#@ and
 -- U+0000. A name that would be a single empty level becomes @a@, since a name
 -- has at least one character.
-genTopicName :: Gen TopicName
+genTopicName :: Gen Topic
 genTopicName = do
   levels <- Gen.list (Range.linear 1 4) genLevel
-  pure (TopicName (NonEmpty.fromList (TopicLevel <$> noLoneEmpty levels)))
+  pure (Topic (NonEmpty.fromList (TopicLevel <$> noLoneEmpty levels)))
   where
     noLoneEmpty :: [Text] -> [Text]
     noLoneEmpty [""] = ["a"]
     noLoneEmpty levels = levels
 
 -- | A Response Topic has no wildcards (v5 [MQTT-3.3.2-14]).
-genResponseTopic :: Gen TopicName
+genResponseTopic :: Gen Topic
 genResponseTopic = genTopicName
 
 -- | A valid topic filter: levels, some of them @+@, and perhaps a final @#@.
@@ -120,7 +120,7 @@ genPlainFilter = notShare <$> genTopicFilter
 -- time.
 data MatchPair = MatchPair
   { pairFilter :: TopicFilter,
-    pairTopic :: TopicName
+    pairTopic :: Topic
   }
   deriving stock (Eq, Show)
 
@@ -147,7 +147,7 @@ genMatchPair = do
       filt = case hashAt of
         Nothing -> TopicFilter (levels <> (Literal . TopicLevel <$> extra)) False
         Just k -> TopicFilter (take k levels) True
-  pure MatchPair {pairFilter = filt, pairTopic = TopicName (NonEmpty.fromList (TopicLevel <$> topic))}
+  pure MatchPair {pairFilter = filt, pairTopic = Topic (NonEmpty.fromList (TopicLevel <$> topic))}
   where
     genEdit :: Gen Edit
     genEdit = Gen.frequency [(3, pure Keep), (2, pure Plus), (2, Change <$> genSmallLevel)]

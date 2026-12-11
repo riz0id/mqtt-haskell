@@ -64,7 +64,7 @@ import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Property (TopicAliasMaximum (..), MessageExpiryInterval (..), ReceiveMaximum (..), SessionExpiryInterval (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (SubscribeOptions (..), Subscription (..), SubscriptionFilter (..), RetainHandling (..))
-import Network.MQTT.Topic (TopicName, TopicLevel (..), TopicName (..))
+import Network.MQTT.Topic (Topic, TopicLevel (..), Topic (..))
 import Test.Engine
   ( Timed,
     Trace (..),
@@ -413,9 +413,9 @@ prop_outboundAliasReconnect = property do
           )
   annotate (renderTraces traces)
   sentAliases (traces !! 2) === [("t", Just 1)]
-  sentAliases (traces !! 3) === [(TopicName (TopicLevel "" :| []), Just 1)]
+  sentAliases (traces !! 3) === [(Topic (TopicLevel "" :| []), Just 1)]
   length (engineAliasSend (traceEngine (traces !! 5))) === 0
-  sentAliases (traces !! 6) === [("t", Just 1), (TopicName (TopicLevel "" :| []), Just 1)]
+  sentAliases (traces !! 6) === [("t", Just 1), (Topic (TopicLevel "" :| []), Just 1)]
   where
     aliasMax :: ConnAckProperties
     aliasMax = def {ConnAck.propTopicAliasMaximum = TopicAliasMaximum 3}
@@ -605,7 +605,7 @@ receiveMaximum :: Word16 -> ConnAckProperties
 receiveMaximum n = def {ConnAck.propReceiveMaximum = ReceiveMaximum n}
 
 -- | 'outbound' with this Message Expiry Interval.
-expiring :: QoS -> Word32 -> Message TopicName PublishProperties
+expiring :: QoS -> Word32 -> Message Topic PublishProperties
 expiring qos n = (outbound qos) {messageProperties = def {Publish.propMessageExpiryInterval = MessageExpiryInterval n}}
 
 -- | The outbound packet identifiers in use.
@@ -617,17 +617,17 @@ heldIds :: Engine -> [PacketId]
 heldIds engine = [flightPacketId f | f <- toList (engineInFlight engine), flightHold f == Holding]
 
 -- | The topics and Topic Aliases of the PUBLISHes a step sent.
-sentAliases :: Trace -> [(TopicName, Maybe Word16)]
+sentAliases :: Trace -> [(Topic, Maybe Word16)]
 sentAliases t =
   [ (name topic, alias topic)
   | PublishPacket p <- sent (traceOutputs t),
     let topic = messageTopic (publishMessage p)
   ]
   where
-    name :: PublishTopic -> TopicName
+    name :: PublishTopic -> Topic
     name (Named n) = n
     name (NamedWithAlias n _) = n
-    name (AliasOnly _) = TopicName (TopicLevel "" :| [])
+    name (AliasOnly _) = Topic (TopicLevel "" :| [])
 
     alias :: PublishTopic -> Maybe Word16
     alias (Named _) = Nothing

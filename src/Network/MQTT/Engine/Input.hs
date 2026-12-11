@@ -12,7 +12,7 @@ import Network.MQTT.Core (PacketId)
 import Network.MQTT.Engine.Output (AuthFailure)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 import Network.MQTT.Packet (Packet)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (Connect)
@@ -24,7 +24,7 @@ import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
 
 data Command
   = CmdConnect RequestId Connect
-  | CmdPublish RequestId (Message TopicName PublishProperties)
+  | CmdPublish RequestId (Message Topic PublishProperties)
   | CmdSubscribe RequestId (NonEmpty Subscription) SubscribeProperties
   | CmdUnsubscribe RequestId (NonEmpty SubscriptionFilter) UnsubscribeProperties
   | CmdDisconnect RequestId Disconnect

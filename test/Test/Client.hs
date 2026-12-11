@@ -77,7 +77,7 @@ import Data.Maybe (isJust)
 import Data.Word (Word16, Word8)
 import System.Timeout (timeout)
 
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 import Network.MQTT
   ( AuthHandler,
     Client (..),
@@ -418,7 +418,7 @@ waitSent fake condition = isJust <$> within poll
       unless (condition packets) (threadDelay 10000 >> poll)
 
 -- | Publish in another thread; the outcome lands in the MVar.
-forkPublish :: Client -> Message TopicName PublishProperties -> IO (MVar (Either LocalError PublishResult))
+forkPublish :: Client -> Message Topic PublishProperties -> IO (MVar (Either LocalError PublishResult))
 forkPublish client m = do
   result <- newEmptyMVar
   _ <- forkIO (publish client m >>= putMVar result)
@@ -514,7 +514,7 @@ whileConnected attempt action = do
   pure (resultOf result, value)
 
 -- | The next message, or the close 'receive' reports.
-receiveNext :: Client -> IO (Maybe (Either Reason (Message TopicName PublishProperties)))
+receiveNext :: Client -> IO (Maybe (Either Reason (Message Topic PublishProperties)))
 receiveNext client = within (first (reasonOf . getConnectionClosed) <$> try (receive client))
 
 -- | 'observe' over a new fake transport whose server runs the script.

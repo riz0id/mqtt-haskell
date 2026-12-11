@@ -17,7 +17,7 @@ import Data.Text (Text)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (MessageExpiryInterval, SubscriptionIdentifier, TopicAlias)
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 
 -- Publish ---------------------------------------------------------------------
 
@@ -37,9 +37,9 @@ data Publish = Publish
 -- | The topic of a PUBLISH on the wire. A Topic Alias (v5 §3.3.2.3.4) can
 -- stand in for the topic name, so the topic is a name, an alias, or both.
 data PublishTopic
-  = Named TopicName
+  = Named Topic
     -- ^ the topic name, with no alias
-  | NamedWithAlias TopicName TopicAlias
+  | NamedWithAlias Topic TopicAlias
     -- ^ the topic name, and an alias to define for it
   | AliasOnly TopicAlias
     -- ^ an empty topic name, with an alias the receiver already holds
@@ -62,7 +62,7 @@ data PublishProperties = PublishProperties
     -- send it: the publish fails with @MessageExpired@, and nothing is sent.
   , propContentType :: Maybe Text
     -- ^ 0x03, UTF-8 string
-  , propResponseTopic :: Maybe TopicName
+  , propResponseTopic :: Maybe Topic
     -- ^ 0x08, UTF-8 string
   , propCorrelationData :: Maybe ByteString
     -- ^ 0x09, Binary Data

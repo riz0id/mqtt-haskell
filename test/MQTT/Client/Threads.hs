@@ -28,7 +28,7 @@ import Data.ByteString qualified as ByteString
 import Data.Default (def)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (nub, sort)
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 import Data.Maybe (isJust)
 import Hedgehog (Gen, Property, annotate, cover, evalEither, evalIO, forAll, forAllWith, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
@@ -123,10 +123,10 @@ prop_frameReassembly = withTests 100 $ property do
   where
     -- The PUBLISH of the nth message: identifiers are distinct, so no QoS 2
     -- message is a duplicate of another.
-    inbound :: Int -> Message TopicName PublishProperties -> Packet
+    inbound :: Int -> Message Topic PublishProperties -> Packet
     inbound n m = PublishPacket (Publish False (if messageQoS m == AtMostOnce then Nothing else Just (PacketId (fromIntegral n))) (named m))
 
-    rendered :: Int -> Message TopicName PublishProperties -> String
+    rendered :: Int -> Message Topic PublishProperties -> String
     rendered n m = renderPacket (inbound n m) <> ", " <> show (ByteString.length (getPayload (messagePayload m))) <> " bytes"
 
     pieces :: [Int] -> ByteString -> [ByteString]
@@ -135,13 +135,13 @@ prop_frameReassembly = withTests 100 $ property do
 -- | A message the server may send us: no Topic Alias, since ours is 0, and
 -- no properties on 3.1.1. Some payloads are longer than a read; their bytes
 -- repeat every 53, so reads joined in the wrong order would show.
-genInbound :: ProtocolVersion -> Gen (Message TopicName PublishProperties)
+genInbound :: ProtocolVersion -> Gen (Message Topic PublishProperties)
 genInbound version =
   normalise
     <$> genMessage Publish.propPayloadFormatIndicator genPublishProperties
     <*> Gen.frequency [(4, pure Nothing), (1, Just <$> Gen.int (Range.linear 4097 20000))]
   where
-    normalise :: Message TopicName PublishProperties -> Maybe Int -> Message TopicName PublishProperties
+    normalise :: Message Topic PublishProperties -> Maybe Int -> Message Topic PublishProperties
     normalise m size =
       m
         { messageProperties = if version == MQTT311 then def else messageProperties m,
@@ -192,10 +192,10 @@ prop_inboundErrors = property do
     sized :: Int -> Packet
     sized n = PublishPacket (Publish False Nothing (named (message "t" (ByteString.replicate n 0x78) AtMostOnce False)))
 
-    outgoing :: Message TopicName PublishProperties
+    outgoing :: Message Topic PublishProperties
     outgoing = message "t" "x" AtMostOnce False
 
-    publishing :: Client -> IO (Maybe (Either Reason (Message TopicName PublishProperties)))
+    publishing :: Client -> IO (Maybe (Either Reason (Message Topic PublishProperties)))
     publishing client = publish client outgoing >> receiveNext client
 
 -- | What 'prop_pausedReceiveStaysOpen' saw.

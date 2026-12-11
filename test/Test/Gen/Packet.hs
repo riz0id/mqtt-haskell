@@ -46,7 +46,7 @@ import Network.MQTT.Subscription
     Subscription (..),
     SubscriptionFilter (..),
   )
-import Network.MQTT.Topic (TopicName, mkTopicName)
+import Network.MQTT.Topic (Topic, mkTopicName)
 import Test.Gen.Core
   ( genClientId,
     genPacketId,
@@ -180,7 +180,7 @@ nonEmpty g = (:|) <$> g <*> Gen.list (Range.linear 0 3) g
 
 -- | QoS 0 has no packet identifier and no DUP (v5 [MQTT-2.2.1-2],
 -- [MQTT-3.3.1-2]).
-publish :: Bool -> PacketId -> Message TopicName Publish.PublishProperties -> Publish
+publish :: Bool -> PacketId -> Message Topic Publish.PublishProperties -> Publish
 publish dup pid m = case messageQoS m of
   AtMostOnce -> Publish False Nothing named
   _ -> Publish dup (Just pid) named
@@ -190,7 +190,7 @@ publish dup pid m = case messageQoS m of
 
 -- | A message. When its properties set the Payload Format Indicator the
 -- payload is UTF-8, as the encoder requires (v5 §3.3.2.3.2, §3.1.3.2.3).
-genMessage :: (p -> Bool) -> Gen p -> Gen (Message TopicName p)
+genMessage :: (p -> Bool) -> Gen p -> Gen (Message Topic p)
 genMessage utf8 genProps = do
   m <- Message <$> genTopicName <*> (Payload <$> genSmallBytes) <*> genQoS <*> Gen.bool <*> genProps
   text <- genSmallText
@@ -208,5 +208,5 @@ subscription f@SharedSubscription {} o = Subscription f o {subOptNoLocal = False
 subscription f o = Subscription f o
 
 -- | A message with the default properties.
-message :: Default p => Text -> ByteString -> QoS -> Bool -> Message TopicName p
+message :: Default p => Text -> ByteString -> QoS -> Bool -> Message Topic p
 message topic payload qos retain = Message (either (error . show) id (mkTopicName topic)) (Payload payload) qos retain def

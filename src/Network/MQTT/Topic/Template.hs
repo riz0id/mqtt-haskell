@@ -34,7 +34,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Language.Haskell.TH.Syntax (Lift)
 
-import Network.MQTT.Topic (TopicLevel (..), TopicName (..), TopicNameError, mkTopicLevel)
+import Network.MQTT.Topic (TopicLevel (..), Topic (..), TopicNameError, textToTopicLevel)
 
 -- Template --------------------------------------------------------------------
 
@@ -126,7 +126,7 @@ parseTemplate text = do
       | otherwise = literalLevel piece
 
 literalLevel :: Text -> Either TemplateError Level
-literalLevel piece = case mkTopicLevel piece of
+literalLevel piece = case textToTopicLevel piece of
   Left err -> Left (TemplateInvalidLevel err)
   Right level -> pure (Fixed (getTopicLevel level))
 
@@ -184,7 +184,7 @@ checkExpression template = do
 -- without one). The levels before the @#@ match the start of the name, those
 -- after it match the end, and the @#@ takes the levels between. Matching is
 -- structural: the @$@ rule of subscriptions does not apply.
-matchTemplate :: Template -> TopicName -> Maybe ([TopicLevel], [TopicLevel])
+matchTemplate :: Template -> Topic -> Maybe ([TopicLevel], [TopicLevel])
 matchTemplate template name = case templateMulti template of
   Nothing -> (, []) <$> matchLevels before levels
   Just (multi, after) -> do
@@ -215,12 +215,12 @@ matchLevels _ _ = Nothing
 -- | Build a topic name from the values of the holes, in the order
 -- 'matchTemplate' gives them, and the levels for a named @#@. 'Nothing' if the
 -- counts disagree with the template, or if the name would have no level.
-fillTemplate :: Template -> [TopicLevel] -> [TopicLevel] -> Maybe TopicName
+fillTemplate :: Template -> [TopicLevel] -> [TopicLevel] -> Maybe Topic
 fillTemplate template holes middle = do
   (front, holesAfter) <- fill (templateLevels template) holes
   (back, remaining) <- fill after holesAfter
   guard (null remaining && (bindsMulti || null middle))
-  TopicName <$> NonEmpty.nonEmpty (front <> middle <> back)
+  Topic <$> NonEmpty.nonEmpty (front <> middle <> back)
   where
     after :: [Level]
     after = maybe [] snd (templateMulti template)
@@ -245,7 +245,7 @@ class ToTopicLevels a where
 instance ToTopicLevels [TopicLevel] where
   toTopicLevels = id
 
-instance ToTopicLevels TopicName where
+instance ToTopicLevels Topic where
   toTopicLevels = NonEmpty.toList . topicLevels
 
 -- | The text of a template, the inverse of 'parseTemplate'.

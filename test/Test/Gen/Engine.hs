@@ -103,7 +103,7 @@ import Network.MQTT.Subscription
     Subscription (..),
     SubscriptionFilter (..),
   )
-import Network.MQTT.Topic (TopicName, TopicName (..), mkTopicFilter, mkTopicName)
+import Network.MQTT.Topic (Topic, Topic (..), mkTopicFilter, mkTopicName)
 import Test.Engine (Trace (..), acceptFor, fresh, renderTraces, testConfig)
 import Test.Gen.Core (enumerated, genSmallText, genVersion)
 import Test.Gen.Packet qualified as Packet
@@ -213,7 +213,7 @@ data Step = Step
 
 data Action
   = Tick
-  | Publish (Message TopicName PublishProperties)
+  | Publish (Message Topic PublishProperties)
   | Subscribe (NonEmpty Subscription) SubscribeProperties
   | Unsubscribe (NonEmpty SubscriptionFilter)
   | Disconnect D.Disconnect
@@ -268,7 +268,7 @@ data ConnAckMove = ConnAckMove
 
 -- | A PUBLISH from the server: the message, its Topic Alias, the topic an
 -- aliased one carries, DUP, and its identifier.
-data InboundMove = InboundMove (Message TopicName PublishProperties) InboundAlias AliasTopic Bool Pick
+data InboundMove = InboundMove (Message Topic PublishProperties) InboundAlias AliasTopic Bool Pick
   deriving stock (Eq, Show)
 
 -- | No alias, one within our Topic Alias Maximum (the nth, round robin; none
@@ -755,7 +755,7 @@ genServerLimits = do
 
 -- | A message on one of three topics, so that a small Topic Alias Maximum
 -- runs out of aliases.
-genMessage :: Gen (Message TopicName PublishProperties)
+genMessage :: Gen (Message Topic PublishProperties)
 genMessage = do
   qos <- enumerated
   topic <- Gen.element ["a", "b/c", "d/e/f"]
@@ -771,7 +771,7 @@ genMessage = do
 
 -- | A publish request. A third carry a Message Expiry Interval of 0 to 5
 -- seconds (v5 §3.3.2.3.3), short enough to run out.
-genPublish :: Gen (Message TopicName PublishProperties)
+genPublish :: Gen (Message Topic PublishProperties)
 genPublish = do
   m <- genMessage
   expiry <- Gen.frequency [(2, pure Nothing), (1, Just <$> Gen.word32 (Range.constant 0 5))]

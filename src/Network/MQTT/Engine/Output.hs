@@ -19,11 +19,11 @@ import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.ConnAck (ConnAck)
 import Network.MQTT.Packet.Disconnect (Disconnect)
 import Network.MQTT.Packet.Publish (PublishProperties)
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 
 data Output
   = Send Packet
-  | Deliver (Maybe PacketId) (Message TopicName PublishProperties)
+  | Deliver (Maybe PacketId) (Message Topic PublishProperties)
   | Complete RequestId Outcome
   | Close CloseReason
   | AuthChallenge Auth

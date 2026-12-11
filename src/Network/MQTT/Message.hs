@@ -38,7 +38,7 @@ defaultPayload = coerce ByteString.empty
 -- Message ---------------------------------------------------------------------
 
 -- | An application message. Also used for the Will message in CONNECT. The
--- topic type is 'Network.MQTT.Topic.TopicName' for a message the application
+-- topic type is 'Network.MQTT.Topic.Topic' for a message the application
 -- sees, and a PUBLISH topic on the wire.
 data Message topic props = Message
   { messageTopic :: topic

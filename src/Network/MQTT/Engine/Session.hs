@@ -20,7 +20,7 @@ import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
 import Nanotime (MonoTime)
 
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 import Network.MQTT.Core (ClientId, PacketId, ProtocolVersion)
 import Network.MQTT.Engine.Expiry (ageSent, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.State
@@ -47,7 +47,7 @@ discardSession engine =
 -- | An outbound flow of a session: a PUBLISH with its message, or the
 -- PUBREL of one the server has received.
 data SavedFlow
-  = SavedPublish PublishWait PacketId (Message TopicName PublishProperties)
+  = SavedPublish PublishWait PacketId (Message Topic PublishProperties)
   | SavedRelease PacketId
   deriving stock (Eq, Show)
 

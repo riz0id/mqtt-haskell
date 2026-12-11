@@ -94,7 +94,7 @@ import Network.MQTT.Subscription
     Subscription (..),
     SubscriptionFilter (..),
   )
-import Network.MQTT.Topic (TopicName, renderTopicFilter, renderTopicName)
+import Network.MQTT.Topic (Topic, renderTopicFilter, renderTopicName)
 import Test.Gen.Packet (message)
 
 -- Running ---------------------------------------------------------------------
@@ -233,7 +233,7 @@ ackOf :: Word16 -> Word8 -> SomeAck ReasonCode
 ackOf p rc = SomeAck {ackPacketId = PacketId p, ackReason = ReasonCode rc, ackProperties = def}
 
 -- | A message on topic @t@ with payload @x@ at this QoS.
-outbound :: QoS -> Message TopicName PublishProperties
+outbound :: QoS -> Message Topic PublishProperties
 outbound qos = message "t" "x" qos False
 
 -- | A PUBLISH from the server of 'outbound' with this packet identifier,
@@ -252,7 +252,7 @@ completed outputs = [(r, o) | Complete r o <- outputs]
 closed :: [Output] -> [CloseReason]
 closed outputs = [c | Close c <- outputs]
 
-delivered :: [Output] -> [(Maybe PacketId, Message TopicName PublishProperties)]
+delivered :: [Output] -> [(Maybe PacketId, Message Topic PublishProperties)]
 delivered outputs = [(p, m) | Deliver p m <- outputs]
 
 challenged :: [Output] -> [Auth]
@@ -417,7 +417,7 @@ renderPacket packet =
     ack :: SomeAck ReasonCode -> String
     ack a = pidText (ackPacketId a) <> " " <> renderCode (ackReason a)
 
-renderMessage :: Message TopicName PublishProperties -> String
+renderMessage :: Message Topic PublishProperties -> String
 renderMessage m = renderMessageWith (show (renderTopicName (messageTopic m))) "" m
 
 -- | A PUBLISH's message as it goes on the wire, with its Topic Alias.

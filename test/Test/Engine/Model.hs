@@ -96,7 +96,7 @@ import Network.MQTT.Subscription
     Subscription (..),
     SubscriptionFilter (..),
   )
-import Network.MQTT.Topic (TopicLevel (..), TopicName (..), renderTopicFilter, renderTopicName)
+import Network.MQTT.Topic (TopicLevel (..), Topic (..), renderTopicFilter, renderTopicName)
 import Test.Engine (Trace (..), closeCode, closed, completed, delivered, renderOutput, sent, testConfig)
 
 -- Invariant -------------------------------------------------------------------
@@ -243,9 +243,9 @@ data Model = Model
     -- this connection, with DUP=1
     modelAliasMax :: Int,
     -- ^ the server's Topic Alias Maximum; 0 when absent or with no connection
-    modelAliases :: [(Word16, TopicName)],
+    modelAliases :: [(Word16, Topic)],
     -- ^ outbound topic aliases defined on this connection
-    modelRequested :: [(RequestId, (Word64, Message TopicName PublishProperties))],
+    modelRequested :: [(RequestId, (Word64, Message Topic PublishProperties))],
     -- ^ every publish request so far, with its time
     modelCompleted :: [RequestId],
     modelAuthMethod :: Maybe Text,
@@ -264,7 +264,7 @@ data Model = Model
     -- ^ our Receive Maximum and Topic Alias Maximum from the last CONNECT
     modelInboundUnacked :: [PacketId],
     -- ^ inbound QoS 1 and 2 messages holding a unit of our Receive Maximum
-    modelInboundAliases :: [(Word16, TopicName)],
+    modelInboundAliases :: [(Word16, Topic)],
     -- ^ inbound topic aliases the server defined on this connection
     modelInboundQoS2 :: [PacketId],
     -- ^ inbound QoS 2 messages delivered and not yet released
@@ -324,8 +324,8 @@ data Conn
 
 -- | Why an outbound packet identifier is in use.
 data Stage
-  = AwaitPuback (Message TopicName PublishProperties)
-  | AwaitPubrec (Message TopicName PublishProperties)
+  = AwaitPuback (Message Topic PublishProperties)
+  | AwaitPubrec (Message Topic PublishProperties)
   | AwaitPubcomp
   | AwaitSuback Int
   | AwaitUnsuback Int
@@ -343,7 +343,7 @@ publishStage _ = False
 
 -- | What the engine must do with a PUBLISH it receives on an open connection.
 data Verdict
-  = Accept (Maybe PacketId) (Message TopicName PublishProperties)
+  = Accept (Maybe PacketId) (Message Topic PublishProperties)
   | Duplicate
   | Refuse Invariant ReasonCode
 
@@ -515,7 +515,7 @@ verdict model p =
 
 -- | The topic an inbound PUBLISH stands for, with the alias table once it is
 -- read; or the reason code it closes with.
-resolveInbound :: Model -> Message PublishTopic PublishProperties -> Either ReasonCode ([(Word16, TopicName)], Message TopicName PublishProperties)
+resolveInbound :: Model -> Message PublishTopic PublishProperties -> Either ReasonCode ([(Word16, Topic)], Message Topic PublishProperties)
 resolveInbound model m =
   case messageTopic m of
     Named topic
@@ -601,7 +601,7 @@ resolveAliases model packet =
             AliasOnly alias -> useAlias p alias Nothing
     _ -> (model, [], packet)
   where
-    useAlias :: Publish -> TopicAlias -> Maybe TopicName -> (Model, [(Invariant, String)], Packet)
+    useAlias :: Publish -> TopicAlias -> Maybe Topic -> (Model, [(Invariant, String)], Packet)
     useAlias p alias sentTopic =
       let number = getTopicAlias alias
           resolve topic' = PublishPacket p {publishMessage = (publishMessage p) {messageTopic = Named topic'}}
@@ -904,7 +904,7 @@ countdown t model packet =
     waited :: Word64 -> Word64
     waited requestedAt = (now - requestedAt) `div` 1000000000
 
-    expected :: Word64 -> Message TopicName PublishProperties -> Maybe (Message TopicName PublishProperties)
+    expected :: Word64 -> Message Topic PublishProperties -> Maybe (Message Topic PublishProperties)
     expected requestedAt m =
       case getMessageExpiryInterval (P.propMessageExpiryInterval (messageProperties m)) of
         Nothing -> Just m
@@ -1039,7 +1039,7 @@ expiredOnTime model t =
     toWord64 :: Word32 -> Word64
     toWord64 = fromIntegral
 
-expiryOf :: Message TopicName PublishProperties -> Maybe Word32
+expiryOf :: Message Topic PublishProperties -> Maybe Word32
 expiryOf = getMessageExpiryInterval . P.propMessageExpiryInterval . messageProperties
 
 -- | The engine's own record agrees: no identifier is held twice, and the
@@ -1202,10 +1202,10 @@ pidText (PacketId p) = show p
 
 -- | A PUBLISH's message as the application names it: the topic it names, and
 -- empty when an alias alone stands for it.
-plainMessage :: Message PublishTopic p -> Message TopicName p
+plainMessage :: Message PublishTopic p -> Message Topic p
 plainMessage m = m {messageTopic = named (messageTopic m)}
   where
-    named :: PublishTopic -> TopicName
+    named :: PublishTopic -> Topic
     named (Named name) = name
     named (NamedWithAlias name _) = name
-    named (AliasOnly _) = TopicName (TopicLevel Text.empty :| [])
+    named (AliasOnly _) = Topic (TopicLevel Text.empty :| [])

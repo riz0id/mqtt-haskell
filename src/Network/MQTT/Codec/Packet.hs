@@ -115,7 +115,7 @@ import Network.MQTT.Subscription
     renderSubscriptionFilter,
     sharePrefix
   )
-import Network.MQTT.Topic (TopicName (..), mkTopicName, renderTopicFilter, renderTopicName)
+import Network.MQTT.Topic (Topic (..), mkTopicName, renderTopicFilter, renderTopicName)
 
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString
 encodePacket v pkt = ByteString.concat <$> encodeFrame v pkt
@@ -362,7 +362,7 @@ putPacketId :: MonadError EncodeError m => PacketId -> m ByteString
 putPacketId (PacketId 0) = throwError (EncodeViolation PacketIdentifierZero)
 putPacketId (PacketId n) = pure (encodeWord16 n)
 
-putTopicName :: MonadError EncodeError m => Text -> TopicName -> m ByteString
+putTopicName :: MonadError EncodeError m => Text -> Topic -> m ByteString
 putTopicName field name = do
   let t = renderTopicName name
   _ <- liftEither (first InvalidTopicName (mkTopicName t))
@@ -390,10 +390,10 @@ putProperties MQTT311 name fields
 putProperties MQTT50 name fields = encodeFields name fields
 
 -- | A Response Topic is a topic name, so it must be valid (v5 MQTT-3.3.2-14).
-checkResponseTopic :: MonadError EncodeError m => Maybe TopicName -> m ()
+checkResponseTopic :: MonadError EncodeError m => Maybe Topic -> m ()
 checkResponseTopic = mapM_ check
   where
-    check :: MonadError EncodeError n => TopicName -> n ()
+    check :: MonadError EncodeError n => Topic -> n ()
     check t = do
       _ <- liftEither (first InvalidResponseTopic (mkTopicName (renderTopicName t)))
       pure ()
@@ -721,10 +721,10 @@ reasonAndProperties ctx = do
       props <- if end then pure [] else readProperties MQTT50 ctx
       pure (reason, props)
 
-readTopicName :: Text -> Parser TopicName
+readTopicName :: Text -> Parser Topic
 readTopicName field = readString field >>= toTopicName field
 
-toTopicName :: Text -> Text -> Parser TopicName
+toTopicName :: Text -> Text -> Parser Topic
 toTopicName field t =
   liftEither (first (const (MalformedPacket ("invalid " <> field))) (mkTopicName t))
 

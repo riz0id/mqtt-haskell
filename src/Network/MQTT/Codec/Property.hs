@@ -64,7 +64,7 @@ import Network.MQTT.Codec.Primitive
   )
 import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId, qosToWord8)
 import Network.MQTT.Diagnostics (ProtocolError (..))
-import Network.MQTT.Topic (TopicName (..), TopicNameError, mkTopicName, renderTopicName)
+import Network.MQTT.Topic (Topic (..), TopicNameError, mkTopicName, renderTopicName)
 import Network.MQTT.Packet.Ack qualified as Ack
 import Network.MQTT.Packet.Auth qualified as Auth
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
@@ -276,7 +276,7 @@ willDelayInterval name = word32 name . getWillDelayInterval
 clientIdString :: Encoder ClientId
 clientIdString name = putString name . getClientId
 
-topicNameString :: Encoder TopicName
+topicNameString :: Encoder Topic
 topicNameString name = putString name . renderTopicName
 
 data PropertyValue
@@ -412,10 +412,10 @@ willDelayIntervalValue = fmap WillDelayInterval . asWord32
 
 -- | A Response Topic must be a valid topic name, so one with a wildcard is a
 -- Protocol Error (v5 §3.3.2.3.5).
-responseTopicValue :: PropertyValue -> Either DecodeError TopicName
+responseTopicValue :: PropertyValue -> Either DecodeError Topic
 responseTopicValue v = do
   txt <- asText v
-  case mkTopicName txt :: Either TopicNameError TopicName of
+  case mkTopicName txt :: Either TopicNameError Topic of
     Left _ -> Left (ProtocolViolation (InvalidPropertyValue PropResponseTopic))
     Right topic -> pure topic
 

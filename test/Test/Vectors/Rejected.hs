@@ -29,10 +29,10 @@ import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property (KeepAlive (..), PropertyIdentifier (..), ReasonString (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
-import Network.MQTT.Topic (TopicName, TopicNameError (..))
+import Network.MQTT.Topic (Topic, TopicNameError (..))
 import Test.Vectors
 
-publish :: Message TopicName Publish.PublishProperties -> Packet
+publish :: Message Topic Publish.PublishProperties -> Packet
 publish m = PublishPacket (Publish False Nothing m {messageTopic = Named (messageTopic m)})
 
 connectWith :: ProtocolVersion -> Connect
@@ -51,7 +51,7 @@ subscribeProps :: Subscribe.SubscribeProperties
 subscribeProps = def
 
 -- | A QoS 0 message to topic "t" with the given properties.
-withProps :: p -> Message TopicName p
+withProps :: p -> Message Topic p
 withProps = msgWith "t" "" AtMostOnce False
 
 tests :: TestTree

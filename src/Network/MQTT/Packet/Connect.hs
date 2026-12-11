@@ -23,7 +23,7 @@ import Data.Text qualified as Text
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval, TopicAliasMaximum (NoTopicAliasMaximum), WillDelayInterval)
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 
 -- Connect ---------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ data Connect = Connect
     -- ^ seconds; 0 disables keep-alive
   , connectClientId :: ClientId
     -- ^ client identifier; may be empty in MQTT 5.0
-  , connectWill :: Maybe (Message TopicName WillProperties)
+  , connectWill :: Maybe (Message Topic WillProperties)
     -- ^ Will message, published by the server if the connection ends abnormally
   , connectUserName :: Maybe Text
     -- ^ user name, if the client supplies one
@@ -127,7 +127,7 @@ data WillProperties = WillProperties
     -- publishes the Will Message.
   , propContentType :: Maybe Text
     -- ^ 0x03, UTF-8 string
-  , propResponseTopic :: Maybe TopicName
+  , propResponseTopic :: Maybe Topic
     -- ^ 0x08, UTF-8 string
   , propCorrelationData :: Maybe ByteString
     -- ^ 0x09, Binary Data

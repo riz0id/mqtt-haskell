@@ -16,7 +16,7 @@ import Data.Word (Word32)
 
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (ConnectProperties, WillProperties)
 import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum)
@@ -44,7 +44,7 @@ data ConnectOptions = ConnectOptions
   , optionsClientId :: ClientId
   , optionsKeepAlive :: KeepAlive
   , optionsSession :: SessionPolicy
-  , optionsWill :: Maybe (Message TopicName WillProperties)
+  , optionsWill :: Maybe (Message Topic WillProperties)
   , optionsUserName :: Maybe Text
   , optionsPassword :: Maybe ByteString
   , optionsProperties :: ConnectProperties

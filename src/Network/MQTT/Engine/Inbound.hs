@@ -29,7 +29,7 @@ import Network.MQTT.Packet.Ack (Ack, SomeAck (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..), PublishTopic (..))
 import Network.MQTT.Property (ReceiveMaximum (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Topic (TopicName (..))
+import Network.MQTT.Topic (Topic (..))
 
 --------------------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ receivePublish publish = do
 resolveAlias ::
   Message PublishTopic PublishProperties ->
   Engine ->
-  Either ProtocolError (Message TopicName PublishProperties, Engine)
+  Either ProtocolError (Message Topic PublishProperties, Engine)
 resolveAlias message engine =
   case messageTopic message of
     Named topic -> Right (resolved topic, engine)
@@ -72,10 +72,10 @@ resolveAlias message engine =
     tooHigh :: TopicAlias -> Bool
     tooHigh alias = getTopicAlias alias > negotiatedReceiveAliasMax (engineNegotiated engine)
 
-    resolved :: TopicName -> Message TopicName PublishProperties
+    resolved :: Topic -> Message Topic PublishProperties
     resolved topic = message {messageTopic = topic}
 
-acceptPublish :: Maybe PacketId -> Message TopicName PublishProperties -> Transition ()
+acceptPublish :: Maybe PacketId -> Message Topic PublishProperties -> Transition ()
 acceptPublish publishId message = do
   engine <- get
 

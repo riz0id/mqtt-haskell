@@ -61,7 +61,7 @@ import Test.Tasty (TestTree, testGroup)
 import MQTT.Client.Internal qualified as Internal
 import MQTT.Client.Session qualified as Session
 import MQTT.Client.Threads qualified as Threads
-import Network.MQTT.Topic (TopicName)
+import Network.MQTT.Topic (Topic)
 import Network.MQTT
   ( Auth (..),
     AuthHandler,
@@ -551,7 +551,7 @@ prop_serverCloses = property do
     moved :: Maybe Text.Text -> Disconnect
     moved reason = Disconnect ReasonServerMoved def {Disconnect.propServerReference = "other:1883", Disconnect.propReasonString = ReasonString reason}
 
-    outgoing :: Message TopicName Publish.PublishProperties
+    outgoing :: Message Topic Publish.PublishProperties
     outgoing = message "t" "x" AtMostOnce False
 
     closing :: ServerClose -> IO (Observed Bool)
@@ -908,7 +908,7 @@ prop_reconnectNoLoss = property do
   [ackPacketId a | PubRecPacket a <- noLossNewSent r] === [PacketId 2]
   [ackPacketId a | PubCompPacket a <- noLossNewSent r] === [PacketId 1, PacketId 2]
   where
-    payloads :: [Maybe (Either Reason (Message TopicName Publish.PublishProperties))] -> [Maybe (Either Reason Payload)]
+    payloads :: [Maybe (Either Reason (Message Topic Publish.PublishProperties))] -> [Maybe (Either Reason Payload)]
     payloads = map (fmap (fmap messagePayload))
 
 -- | The two handles share one request counter: the new client's is the old

@@ -32,7 +32,7 @@ import Network.MQTT.Topic
   ( FilterLevel (Literal),
     TopicFilter (..),
     TopicLevel (..),
-    TopicName,
+    Topic,
     TopicNameError,
     isDollarTopic,
     matches,
@@ -85,7 +85,7 @@ genMulti = Gen.choice [MultiBind <$> genHoleName, pure MultiAny]
 -- | A template for a name: either all its levels, each a hole or a literal, or
 -- some levels from its start and some from its end, each a hole or a literal,
 -- with a named @#@ over the levels between.
-genTemplateOf :: TopicName -> Gen (Template, [TopicLevel], [TopicLevel])
+genTemplateOf :: Topic -> Gen (Template, [TopicLevel], [TopicLevel])
 genTemplateOf name = do
   bindMulti <- Gen.bool
   (k, m) <-
@@ -125,7 +125,7 @@ genTemplateOf name = do
 
 -- | A filter-like template for a name: each level kept, made a @+@, or replaced
 -- by a random level; then optionally a bare @#@ over the rest.
-genFilterTemplate :: TopicName -> Gen Template
+genFilterTemplate :: Topic -> Gen Template
 genFilterTemplate name = do
   trailing <- Gen.bool
   k <- if trailing then Gen.int (Range.linear 0 (length levels)) else pure (length levels)
@@ -169,7 +169,7 @@ prop_parseRoundTrip = withTests 1000 $ property do
 prop_parseAgreesWithMkTopicName :: Property
 prop_parseAgreesWithMkTopicName = withTests 1000 $ property do
   text <- forAll (Text.filter (`notElem` ['+', '#']) <$> genFilterish)
-  let named = mkTopicName text :: Either TopicNameError TopicName
+  let named = mkTopicName text :: Either TopicNameError Topic
   cover 20 "valid" (not (isLeft named))
   isLeft (parseTemplate text) === isLeft named
   case (parseTemplate text, named) of
@@ -242,7 +242,7 @@ templateOf :: Text -> Template
 templateOf = either (error . show) id . parseTemplate
 
 -- | The topic name of a text that is known to be valid.
-topicNameOf :: Text -> TopicName
+topicNameOf :: Text -> Topic
 topicNameOf = either (error . show) id . mkTopicName
 
 -- Check -----------------------------------------------------------------------
