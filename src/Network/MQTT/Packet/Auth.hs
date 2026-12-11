@@ -8,6 +8,7 @@ module Network.MQTT.Packet.Auth
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Data (Data)
@@ -15,6 +16,7 @@ import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 
+import GHC.Generics (Generic)
 import Network.MQTT.Property (ReasonString (..))
 import Network.MQTT.ReasonCode (ReasonCode)
 
@@ -27,7 +29,8 @@ data Auth = Auth
   , authProperties :: AuthProperties
     -- ^ authentication method and data, plus other MQTT 5.0 properties
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- AuthProperties --------------------------------------------------------------
 
@@ -48,7 +51,8 @@ data AuthProperties = AuthProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Data, Eq, Ord, Show)
+  deriving stock (Data, Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'defaultAuthProperties'
 --

@@ -8,10 +8,12 @@ module Network.MQTT.Packet.Subscribe
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 
+import GHC.Generics (Generic)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Property (SubscriptionIdentifier)
 import Network.MQTT.Subscription (Subscription)
@@ -27,7 +29,8 @@ data Subscribe = Subscribe
   , subscribeSubscriptions :: NonEmpty Subscription
     -- ^ at least one filter with its options
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- SubscribeProperties ---------------------------------------------------------
 
@@ -44,7 +47,8 @@ data SubscribeProperties = SubscribeProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'defaultSubscribeProperties'
 --

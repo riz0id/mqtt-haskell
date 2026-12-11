@@ -67,6 +67,7 @@ module Network.MQTT.Engine.State
   )
 where
 
+import Control.DeepSeq (NFData)
 import Control.Monad.Trans.RWS.Strict (RWS, get, put, tell)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
@@ -77,6 +78,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word64)
+import GHC.Generics (Generic)
 import Nanotime (MonoTime (..), TimeDelta, timeDeltaFromNanos)
 
 import Network.MQTT.Codec (encodedLength)
@@ -91,6 +93,7 @@ import Network.MQTT.Engine.Outcome (LocalError (..), Outcome)
 import Network.MQTT.Engine.Output (Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
+import Network.MQTT.Orphans ()
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
@@ -133,7 +136,8 @@ data Engine = Engine
     -- ^ the time of the step under way
   , engineAuthExchange :: AuthExchange
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 --
 -- | Implemented via 'defaultEngine'.
@@ -172,7 +176,8 @@ data ConnState
   = Idle
   | Connecting
   | Connected
-  deriving stock (Bounded, Enum, Eq, Ord, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'defaultConnState'.
 --
@@ -190,7 +195,8 @@ defaultConnState = Idle
 data AuthExchange
   = NoExchange
   | Exchange AuthKind AuthTurn
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'defaultAuthExchange'.
 --
@@ -208,7 +214,8 @@ defaultAuthExchange = NoExchange
 data AuthKind
   = ConnectAuth
   | Reauth RequestId
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- AuthTurn --------------------------------------------------------------------
 
@@ -217,7 +224,8 @@ data AuthKind
 data AuthTurn
   = ServerTurn
   | HandlerTurn
-  deriving stock (Bounded, Enum, Eq, Ord, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- Negotiated ------------------------------------------------------------------
 
@@ -239,7 +247,8 @@ data Negotiated = Negotiated
   , negotiatedProblemInfoOff :: Bool
   , negotiatedConnectExpiry :: SessionExpiryInterval
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'defaultNegotiated'.
 --
@@ -279,7 +288,8 @@ data SessionState = SessionState
   , sessionExpiry :: SessionExpiryInterval
   , sessionAccepted :: Bool
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'defaultSession'.
 --
@@ -308,7 +318,8 @@ data InFlight = InFlight
   , flightStage :: Stage
   , flightHold :: Hold
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Whether the flight is a publish of a resumed session that has not been
 -- sent again on this connection.
@@ -329,7 +340,8 @@ data Hold
   | Dropped
     -- ^ nothing: a publish not sent again when its session resumed. It keeps
     -- its identifier until the server's acknowledgements end it.
-  deriving stock (Bounded, Enum, Eq, Ord, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- Stage -----------------------------------------------------------------------
 
@@ -340,7 +352,8 @@ data Stage
   | AwaitingPubcomp
   | AwaitingSuback Int
   | AwaitingUnsuback Int
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- PublishWait -----------------------------------------------------------------
 
@@ -349,7 +362,8 @@ data Stage
 data PublishWait
   = AwaitingAck
   | AwaitingRec
-  deriving stock (Bounded, Enum, Eq, Ord, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- FlightTotals ----------------------------------------------------------------
 
@@ -364,7 +378,8 @@ data FlightTotals = FlightTotals
   , totalsUnsent :: !Int
     -- ^ the flights that are 'unsent'
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- FlightTotals - Basic Operations ---------------------------------------------
 
@@ -435,7 +450,8 @@ quotaLeft engine = limit - fromIntegral (min (fromIntegral limit) held)
 
 -- | A publish not yet sent, with the time its message expires, if it does.
 data WaitingPublish = WaitingPublish RequestId (Message Topic PublishProperties) (Maybe MonoTime)
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 waitingPublishId :: WaitingPublish -> RequestId
 waitingPublishId (WaitingPublish requestId _ _) = requestId
@@ -444,7 +460,8 @@ waitingPublishId (WaitingPublish requestId _ _) = requestId
 data WaitingRequest
   = WaitingSubscribe RequestId (NonEmpty Subscription) SubscribeProperties
   | WaitingUnsubscribe RequestId (NonEmpty SubscriptionFilter) UnsubscribeProperties
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 waitingRequestId :: WaitingRequest -> RequestId
 waitingRequestId (WaitingSubscribe requestId _ _) = requestId
@@ -455,7 +472,8 @@ data PendingAck = PendingAck
   , pendingQoS :: QoS
   , pendingAwaiting :: Bool
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 live :: Engine -> Bool
 live engine = engineConnState engine /= Idle
@@ -481,7 +499,8 @@ data Timers = Timers
   , timersReadPaused :: Bool
     -- ^ the runtime is not reading, so no PINGRESP can arrive
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Start the timers of a connection opening now.
 startTimers :: Engine -> Engine

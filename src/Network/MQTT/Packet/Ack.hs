@@ -14,10 +14,12 @@ module Network.MQTT.Packet.Ack
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 
+import GHC.Generics (Generic)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Property (ReasonString (..))
 import Network.MQTT.ReasonCode (ReasonCode)
@@ -45,7 +47,8 @@ data SomeAck reason = SomeAck
   , ackProperties :: AckProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- AckProperties ---------------------------------------------------------------
 
@@ -63,7 +66,8 @@ data AckProperties = AckProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'defaultAckProperties'.
 --

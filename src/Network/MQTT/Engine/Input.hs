@@ -5,13 +5,16 @@ module Network.MQTT.Engine.Input
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.List.NonEmpty (NonEmpty)
 
+import GHC.Generics (Generic)
 import Network.MQTT.Codec (DecodeError, EncodeError)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Engine.Output (AuthFailure)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
+import Network.MQTT.Orphans ()
 import Network.MQTT.Topic (Topic)
 import Network.MQTT.Packet (Packet)
 import Network.MQTT.Packet.Auth (Auth)
@@ -29,7 +32,8 @@ data Command
   | CmdUnsubscribe RequestId (NonEmpty SubscriptionFilter) UnsubscribeProperties
   | CmdDisconnect RequestId Disconnect
   | CmdReauthenticate RequestId Auth
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 data Input
   = Command Command
@@ -49,4 +53,5 @@ data Input
     -- queue is full
   | ReadResumed
     -- ^ the runtime reads again
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)

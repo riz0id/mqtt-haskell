@@ -32,6 +32,7 @@ module Network.MQTT.Subscription
 where
 
 import Control.Applicative (optional)
+import Control.DeepSeq (NFData)
 import Control.Monad (when)
 import Control.Monad.Except (MonadError (..), liftEither, modifyError)
 
@@ -56,6 +57,7 @@ data Subscription = Subscription
     -- ^ options for this filter
   }
   deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable Subscription
@@ -74,6 +76,7 @@ data SubscribeOptions = SubscribeOptions
     -- ^ when retained messages are sent (MQTT 5.0)
   }
   deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable SubscribeOptions
@@ -90,6 +93,7 @@ data RetainHandling
   | DoNotSendRetained
     -- ^ wire value 2
   deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable RetainHandling
@@ -101,6 +105,7 @@ data SubscriptionFilter
   = PlainFilter TopicFilter
   | SharedSubscription SharedFilter
   deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable SubscriptionFilter
@@ -165,6 +170,8 @@ wild filt = filterMultiLevel filt || AnyLevel `elem` filterLevels filt
 data Shape
   = Plain Text
   | Shared Text Text
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 shapeParser :: AP.Parser Shape
 shapeParser = do
@@ -185,6 +192,7 @@ data SharedFilter = SharedFilter
     -- ^ the filter the group subscribes to
   }
   deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable SharedFilter
@@ -222,7 +230,8 @@ data SharedFilterError
     -- ^ the group name contains U+0000
   | SharedGroupInvalidChar
     -- ^ the group name contains @/@, @+@ or @#@
-  deriving stock (Bounded, Enum, Eq, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- SubscriptionFilterError -----------------------------------------------------
 
@@ -234,4 +243,5 @@ data SubscriptionFilterError
     -- ^ the share name is empty or contains @/@, @+@ or @#@
   | SubscriptionFilterShareWithoutFilter
     -- ^ the text is @$share/{name}@ with no @/{filter}@ after the name
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)

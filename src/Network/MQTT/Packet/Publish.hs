@@ -10,10 +10,12 @@ module Network.MQTT.Packet.Publish
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
 import Data.Default (Default (..))
 import Data.Text (Text)
 
+import GHC.Generics (Generic)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (MessageExpiryInterval, SubscriptionIdentifier, TopicAlias)
@@ -30,7 +32,8 @@ data Publish = Publish
   , publishMessage :: Message PublishTopic PublishProperties
     -- ^ the message carried by the packet
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- PublishTopic ----------------------------------------------------------------
 
@@ -43,7 +46,8 @@ data PublishTopic
     -- ^ the topic name, and an alias to define for it
   | AliasOnly TopicAlias
     -- ^ an empty topic name, with an alias the receiver already holds
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- PublishProperties -----------------------------------------------------------
 
@@ -73,7 +77,8 @@ data PublishProperties = PublishProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'defaultPublishProperties'
 --

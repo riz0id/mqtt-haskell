@@ -12,11 +12,13 @@ module MQTT.Engine.Connect
   )
 where
 
+import Control.DeepSeq (NFData)
 import Control.Monad (when)
 import Data.Default (def)
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Word (Word8)
+import GHC.Generics (Generic)
 import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
@@ -157,14 +159,16 @@ data Echo
   = Echoed
   | OtherMethod
   | NoMethod
-  deriving stock (Bounded, Enum, Eq, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | How the engine must take a CONNACK.
 data Verdict
   = Accepted
   | Refused
   | ConnAckError
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | A CONNACK on a fresh engine, judged in order: a 5.0 reason code from
 -- 0x01 to 0x7F is a Protocol Error; any other refusal closes with the

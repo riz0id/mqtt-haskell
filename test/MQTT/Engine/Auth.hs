@@ -15,6 +15,8 @@ module MQTT.Engine.Auth
   )
 where
 
+import Control.DeepSeq (NFData)
+import GHC.Generics (Generic)
 import Test.Vectors (named)
 import Data.ByteString (ByteString)
 import Data.Default (def)
@@ -91,7 +93,8 @@ data Turn
   = Quiet
   | Server
   | Handler
-  deriving stock (Bounded, Enum, Eq, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | The engine at a turn of an exchange, before CONNACK or on an open
 -- connection, with or without an Authentication Method in the CONNECT
@@ -102,7 +105,8 @@ data Stage = Stage
     stageMethod :: Bool,
     stageTurn :: Turn
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | A stage, its turn drawn with these weights.
 genStage :: [(Int, Turn)] -> Gen Stage
@@ -185,7 +189,8 @@ prop_serverAuthDecision = withTests 1000 $ property do
 data Fault
   = Failed Text
   | TooLarge
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | A handler that fails on its turn ends the connection: before CONNACK
 -- with nothing sent; during a re-authentication with DISCONNECT 0x80 first,
@@ -229,7 +234,8 @@ data Stray
   | OpenQuiet
   | OpenServerTurn
   | AnsweredByConnAck
-  deriving stock (Bounded, Enum, Eq, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | The handler's answer or failure with no challenge pending changes
 -- nothing and outputs nothing: with no connection, with no exchange, while

@@ -41,7 +41,8 @@ import Language.Haskell.TH.Syntax (Lift)
 newtype TopicLevel = TopicLevel
   { getTopicLevel :: Text }
   deriving newtype (Eq, Hashable, Ord, Show)
-  deriving stock (Data, Generic, Lift, NFData)
+  deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- TopicLevel - Basic Operations -----------------------------------------------
 
@@ -61,7 +62,8 @@ textToTopicLevel text = do
 newtype Topic = Topic
   { topicLevels :: NonEmpty TopicLevel }
   deriving newtype (Eq, Hashable, Ord)
-  deriving stock (Data, Generic, Lift, NFData)
+  deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | Parse a literal. An invalid literal is an 'error', since 'fromString' cannot
 -- report one; use 'mkTopicName' to check text at run time.
@@ -114,6 +116,7 @@ data FilterLevel
   | AnyLevel
     -- ^ @+@, which matches any one level
   deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable FilterLevel
@@ -127,6 +130,7 @@ data TopicFilter = TopicFilter
     -- ^ whether the filter ends with @#@
   }
   deriving stock (Eq, Generic, Ord)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable TopicFilter
@@ -223,7 +227,8 @@ data TopicNameError
     -- ^ the name contains @+@ or @#@
   | TopicNameContainsSeparator
     -- ^ a level contains @/@
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- TopicFilterError ------------------------------------------------------------
 
@@ -241,4 +246,5 @@ data TopicFilterError
     -- ^ a @#@ shares a level with other characters
   | TopicFilterHashNotLast
     -- ^ a @#@ level is followed by another level
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)

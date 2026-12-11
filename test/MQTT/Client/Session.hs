@@ -15,12 +15,14 @@ where
 
 import Control.Concurrent (forkIO)
 import Control.Concurrent.MVar (MVar, isEmptyMVar, newEmptyMVar, putMVar, readMVar)
+import Control.DeepSeq (NFData)
 import Control.Exception (SomeException, throwIO, try)
 import Control.Monad (forM_, void, when)
 import Data.ByteString (ByteString)
 import Data.Default (def)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust, isNothing)
+import GHC.Generics (Generic)
 import Hedgehog (Property, annotate, evalIO, property, (===))
 import Test.Tasty (TestTree, testGroup)
 
@@ -73,14 +75,16 @@ data Seed
     InFlight
   | -- | bytes that are not a session
     Unreadable
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | What a connect did to the stored bytes.
 data Effect
   = Unchanged
   | Emptied
   | Rewritten
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | A connect over a store: what the store holds, the options, the server,
 -- and what must come of it.
@@ -95,6 +99,8 @@ data StoreCase = StoreCase
     -- | The PUBLISHes the connection sends.
     caseResent :: [(Maybe PacketId, Bool, QoS, Payload)]
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | What a connect over a store saw.
 data Stored = Stored
@@ -103,6 +109,8 @@ data Stored = Stored
     storedAfter :: Maybe ByteString,
     storedSent :: [Packet]
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | A connect reads the session the store holds and leaves the store as it
 -- was until the connection ends. A session in the store resumes with
@@ -244,6 +252,8 @@ data BlockedSave = BlockedSave
     blockedReturned :: Bool,
     blockedReleased :: Bool
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | A 'sessionSave' that blocks holds up nothing that waits on the
 -- connection: the pending publish fails and 'receive' reports the close
@@ -285,6 +295,8 @@ data Stranded = Stranded
     strandedOld :: Maybe (Either Reason Payload),
     strandedSent :: [Packet]
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | A QoS 2 message with no PUBREC sent when its connection closed is not in
 -- the stored session, so a new 'connect' from the store, as a restarted

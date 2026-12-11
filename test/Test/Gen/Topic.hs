@@ -19,9 +19,11 @@ module Test.Gen.Topic
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Generics (Generic)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
@@ -122,13 +124,16 @@ data MatchPair = MatchPair
   { pairFilter :: TopicFilter,
     pairTopic :: Topic
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | How a filter level is derived from a topic level.
 data Edit
   = Keep
   | Plus
   | Change Text
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | Levels from a small alphabet, including empty and @$@ levels.
 genSmallLevel :: Gen Text

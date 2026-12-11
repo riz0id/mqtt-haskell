@@ -4,7 +4,11 @@ module Network.MQTT.Engine.Config
   )
 where
 
+import Control.DeepSeq (NFData)
+import GHC.Generics (Generic)
 import Nanotime (TimeDelta)
+
+import Network.MQTT.Orphans ()
 
 -- Config ----------------------------------------------------------------------
 
@@ -25,4 +29,5 @@ data Config = Config
     -- format invalid, and close (v5 §3.3.2.3.2, a MAY for the receiver).
     -- Off by default
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)

@@ -12,12 +12,14 @@ module Network.MQTT.Engine.Session
   )
 where
 
+import Control.DeepSeq (NFData)
 import Control.Monad (guard)
 import Data.Default (Default (..))
 import Data.Foldable (toList)
 import Data.Maybe (mapMaybe)
 import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
+import GHC.Generics (Generic)
 import Nanotime (MonoTime)
 
 import Network.MQTT.Topic (Topic)
@@ -49,7 +51,8 @@ discardSession engine =
 data SavedFlow
   = SavedPublish PublishWait PacketId (Message Topic PublishProperties)
   | SavedRelease PacketId
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 savedFlows :: Engine -> [SavedFlow]
 savedFlows engine = mapMaybe saved (toList (engineInFlight engine))
@@ -73,7 +76,8 @@ data Snapshot = Snapshot
   , snapshotFlows :: [SavedFlow]
   , snapshotInbound :: [PacketId]
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | The session to keep, when the engine holds one that outlives its
 -- connection.

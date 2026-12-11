@@ -48,6 +48,7 @@ import Control.Concurrent.STM
     stateTVar,
     writeTQueue
   )
+import Control.DeepSeq (NFData)
 import Control.Exception (Exception, mask, onException, throwIO)
 import Control.Monad (void, when)
 import Data.Bifunctor (first)
@@ -58,6 +59,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time.Clock (DiffTime, diffTimeToPicoseconds)
 import Data.Word (Word64)
+import GHC.Generics (Generic)
 import Nanotime (TimeDelta, timeDeltaFromNanos)
 import System.Timeout (timeout)
 
@@ -468,7 +470,8 @@ data ConnectError
     -- ^ a reconnect found nothing of the old connection to resume: an
     -- earlier reconnect took its state, or it ended without leaving any;
     -- nothing was sent
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | What became of a publish that was sent.
 data PublishResult
@@ -478,11 +481,13 @@ data PublishResult
     -- ^ QoS 1 PUBACK with a reason code below 0x80, or QoS 2 PUBCOMP
   | Rejected ReasonCode
     -- ^ PUBACK or PUBREC with a reason code of 0x80 or more
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | What 'receive' throws once the connection has closed and nothing is left.
 newtype ConnectionClosed = ConnectionClosed
   { getConnectionClosed :: CloseReason }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 instance Exception ConnectionClosed

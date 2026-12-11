@@ -20,6 +20,8 @@ module MQTT.Engine.Session
   )
 where
 
+import Control.DeepSeq (NFData)
+import GHC.Generics (Generic)
 import Test.Vectors (named)
 import Data.Default (def)
 import Data.Foldable (toList)
@@ -115,14 +117,16 @@ data First = First
     firstServerExpiry :: Maybe SessionExpiryInterval,
     firstEnding :: Ending
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | How the first connection ends.
 data Ending
   = Dropped
   | UserDisconnect (Maybe SessionExpiryInterval)
   | ServerDisconnect
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | An accepted connection, perhaps; reconnects the server refuses, each
 -- with its Clean Start; and a last reconnect, accepted with Session Present.
@@ -132,7 +136,8 @@ data History = History
     historyClean :: Bool,
     historyPresent :: Bool
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | The client holds session state when the last accepted connection's
 -- session outlives it, by the Session Expiry Interval of its DISCONNECT over

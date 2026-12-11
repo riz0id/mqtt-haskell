@@ -38,6 +38,8 @@ module MQTT.Client
   )
 where
 
+import Control.DeepSeq (NFData)
+import GHC.Generics (Generic)
 import Test.Vectors (named)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, tryPutMVar)
@@ -200,6 +202,8 @@ data Failing = Failing
     failingResult :: Result,
     failingWritten :: [String]
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | Every way a connect fails ends with the transport closed. A silent server
 -- or a write that never ends runs out the connect timeout, or the ping
@@ -477,6 +481,8 @@ data OnWire = OnWire
     onWireSent :: [Payload],
     onWireResults :: [Maybe (Either LocalError PublishResult)]
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | With the server's Receive Maximum 2 and no acknowledgement yet, of three
 -- QoS 1 publishes two PUBLISHes go out and the third waits. One PUBACK lets
@@ -524,6 +530,8 @@ data ServerClose = ServerClose
     serverCloseOnPublish :: Bool,
     serverCloseReference :: Maybe Text.Text
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | The server's DISCONNECT, right after the CONNACK or in answer to a
 -- PUBLISH, closes the connection: 'connect' still returns the handle,
@@ -607,6 +615,8 @@ data Disconnecting = Disconnecting
     accepted :: Maybe (Either LocalError ()),
     afterAccepted :: Maybe CloseReason
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | 'disconnectWith' sends the DISCONNECT it is given. Reason 0x87, which
 -- only a server may send, is refused, nothing is sent and the connection
@@ -653,6 +663,8 @@ data Refusal = Refusal
     -- | The result of a reconnect with the old connection's options after.
     refusalRetry :: Result
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | What a refused reconnect saw.
 data RefusedReconnect = RefusedReconnect
@@ -661,6 +673,8 @@ data RefusedReconnect = RefusedReconnect
     refusedOldClosed :: Bool,
     refusedRetry :: Result
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | A reconnect is refused, with nothing sent and the new transport closed,
 -- while the old connection is open, after its engine thread died, for
@@ -756,6 +770,8 @@ data Resent = Resent
     resentOld :: [Packet],
     resentNew :: Observed (Maybe (Either LocalError PublishResult))
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | Reconnect after 'twoInFlight' to a server running the script, and
 -- publish a third message.
@@ -883,6 +899,8 @@ data NoLoss = NoLoss
     noLossOldSent :: [Packet],
     noLossNewSent :: [Packet]
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | No loss and no duplicate of a QoS 2 message across a close and a resumed
 -- session. Of two QoS 2 messages the first reached the application and was

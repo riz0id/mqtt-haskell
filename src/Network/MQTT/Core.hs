@@ -28,6 +28,7 @@ module Network.MQTT.Core
 where
 
 import Control.Applicative (Alternative (..))
+import Control.DeepSeq (NFData)
 import Control.Monad (when)
 import Control.Monad.Except (MonadError (..))
 
@@ -52,6 +53,7 @@ data ProtocolVersion
   | MQTT50
     -- ^ MQTT protocol 5.0
   deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable ProtocolVersion
@@ -83,6 +85,7 @@ data QoS
   | ExactlyOnce
     -- ^ QoS 2: delivered exactly once, through PUBREC, PUBREL and PUBCOMP.
   deriving stock (Bounded, Enum, Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable QoS
@@ -107,6 +110,8 @@ word8ToQoS _ = empty
 newtype ClientId = ClientId
   { getClientId :: Text }
   deriving newtype (Eq, Hashable, IsString, Monoid, Ord, Semigroup, Show)
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'emptyClientId'.
 --
@@ -151,13 +156,15 @@ data ClientIdError
     -- ^ the identifier contains U+0000
   | ClientIdTooLong Int
     -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- PacketId --------------------------------------------------------------------
 
 newtype PacketId = PacketId
   { getPacketId :: Word16 }
-  deriving stock (Eq, Ord, Show)
+  deriving stock (Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
   deriving newtype (Hashable)
 
 -- | @since 1.0.0

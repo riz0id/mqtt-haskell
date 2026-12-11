@@ -19,8 +19,10 @@ module Test.Mosquitto
 where
 
 import Control.Concurrent (threadDelay)
+import Control.DeepSeq (NFData (..), rwhnf)
 import Control.Exception (IOException, bracketOnError, throwIO, try)
 import Control.Monad (void)
+import GHC.Generics (Generic)
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
 import System.Environment (lookupEnv)
 import System.IO (hPutStrLn, stderr)
@@ -77,6 +79,11 @@ data Broker = Broker
     -- | The temporary directory holding the configuration and the broker log.
     brokerDirectory :: FilePath
   }
+  deriving stock (Generic)
+
+-- | 'ProcessHandle' has no 'NFData' instance, so only its WHNF is forced.
+instance NFData Broker where
+  rnf broker = rwhnf (brokerProcess broker) `seq` rnf (brokerDirectory broker)
 
 -- | The broker listens on the loopback interface only.
 brokerHost :: String

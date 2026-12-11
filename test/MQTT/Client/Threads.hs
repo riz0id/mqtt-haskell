@@ -17,6 +17,8 @@ module MQTT.Client.Threads
   )
 where
 
+import Control.DeepSeq (NFData)
+import GHC.Generics (Generic)
 import Test.Vectors (named)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, tryPutMVar)
@@ -159,6 +161,8 @@ data InboundError = InboundError
     inboundAnswer :: [Packet],
     inboundCode :: ReasonCode
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | A PUBLISH the server may not send closes the connection: DISCONNECT with
 -- the reason code is the only packet sent after ours, 'receive' reports the
@@ -205,6 +209,8 @@ data Paused = Paused
     pausedMessages :: [Maybe (Either Reason Payload)],
     pausedDrained :: Maybe Reason
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | With a delivery capacity of 1 and an application that does not call
 -- 'receive', the reader stops once the server's messages fill the inbox, so

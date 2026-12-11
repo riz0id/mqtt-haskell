@@ -30,6 +30,7 @@ module Network.MQTT.Codec.Property
   )
 where
 
+import Control.DeepSeq (NFData (..))
 import Control.Monad (unless)
 import Control.Monad.Except (MonadError (..), liftEither)
 import Control.Monad.Trans.Class (lift)
@@ -44,6 +45,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word8)
 
+import GHC.Generics (Generic)
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
 import Network.MQTT.Codec.Primitive
   ( Parser,
@@ -101,7 +103,8 @@ data PropertyContext
   | ForUnsubscribe
   | ForDisconnect
   | ForAuth
-  deriving stock (Bounded, Enum, Eq, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | A property to encode, and its value, or the reason the value cannot be
 -- encoded.
@@ -287,6 +290,8 @@ data PropertyValue
   | PString Text
   | PBinary ByteString
   | PStringPair Text Text
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 type Entry = (Word8, PropertyValue)
 
@@ -313,6 +318,11 @@ data Rule = Rule
   , ruleContexts :: [PropertyContext]
   , ruleParser :: Parser PropertyValue
   }
+  deriving stock (Generic)
+
+-- | The parser is a function, so only its outermost constructor is forced.
+instance NFData Rule where
+  rnf (Rule i cs p) = rnf i `seq` rnf cs `seq` p `seq` ()
 
 -- | The identifier of a property, the contexts it may appear in, and the
 -- parser of its value.

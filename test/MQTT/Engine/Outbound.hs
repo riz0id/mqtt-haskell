@@ -17,6 +17,8 @@ module MQTT.Engine.Outbound
   )
 where
 
+import Control.DeepSeq (NFData)
+import GHC.Generics (Generic)
 import Test.Vectors (named)
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
@@ -214,7 +216,8 @@ data Sized
   | Unsubscribing Text
   | Disconnecting (Maybe Text)
   | Reauthenticating Auth.AuthProperties
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 genSized :: Gen Sized
 genSized =
@@ -263,7 +266,8 @@ data Filter = Filter
     filterShared :: Bool,
     filterSharePrefix :: Bool
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | A SUBSCRIBE is refused, nothing sent, when it uses what the server's
 -- CONNACK said it does not support (a wildcard, also inside a shared

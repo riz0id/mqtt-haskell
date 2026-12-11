@@ -61,6 +61,8 @@ module Test.Client
   )
 where
 
+import Control.DeepSeq (NFData)
+import GHC.Generics (Generic)
 import Test.Vectors (named)
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.Chan (newChan, readChan, writeChan)
@@ -130,7 +132,8 @@ type Script = Packet -> [Packet]
 data Event
   = Wrote ByteString
   | Closed
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | The server side of a fake transport.
 data Fake = Fake
@@ -140,6 +143,8 @@ data Fake = Fake
     -- | Send a packet from the server now, outside the script.
     fakeInject :: Packet -> IO ()
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | A transport whose server answers each client packet it decodes with the
 -- packets the script returns. Closing it makes every pending and later read
@@ -437,6 +442,8 @@ data Observed a = Observed
     observedSent :: [Packet],
     observedClosed :: Bool
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | The result of a connect.
 data Result
@@ -447,7 +454,8 @@ data Result
   | Declined ConnectError
     -- ^ refused by the client before anything was sent
   | Failed Reason
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | A 'CloseReason' without its details.
 data Reason
@@ -460,7 +468,8 @@ data Reason
   | ConnectSilence
   | TransportFailed
   | EncodeFailed
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 resultOf :: Maybe (Either ConnectError (Client, ConnAck)) -> Result
 resultOf Nothing = NoResult

@@ -6,14 +6,17 @@ module Network.MQTT.Engine.Output
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.Text (Text)
 
+import GHC.Generics (Generic)
 import Network.MQTT.Codec.Error (EncodeError)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Diagnostics (ProtocolError)
 import Network.MQTT.Engine.Outcome (LocalError, Outcome)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
+import Network.MQTT.Orphans ()
 import Network.MQTT.Packet (Packet)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.ConnAck (ConnAck)
@@ -27,7 +30,8 @@ data Output
   | Complete RequestId Outcome
   | Close CloseReason
   | AuthChallenge Auth
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 data CloseReason
   = ClosedByUser
@@ -43,7 +47,8 @@ data CloseReason
   | ClosedPingTimeout
   | ClosedConnectSilence
   | ClosedTransport IOError
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | The reason an authentication exchange failed on the client's side.
 data AuthFailure
@@ -53,4 +58,5 @@ data AuthFailure
     -- ^ the server sent a challenge, and there is no handler to answer it
   | AuthAnswerRefused LocalError
     -- ^ the handler's answer cannot be sent
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)

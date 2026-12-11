@@ -8,12 +8,14 @@ module Network.MQTT.Client.ConnectOptions
   )
 where
 
+import Control.DeepSeq (NFData (..), rwhnf)
 import Data.ByteString (ByteString)
 import Data.Default (def)
 import Data.Text (Text)
 import Data.Time.Clock (DiffTime)
 import Data.Word (Word32)
 
+import GHC.Generics (Generic)
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Topic (Topic)
@@ -25,7 +27,8 @@ import Network.MQTT.Session (SessionFailure, SessionStore (..))
 data SessionPolicy
   = CleanSession
   | PersistentSession Word32
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 type AuthHandler = Auth -> IO Auth
 
@@ -38,6 +41,11 @@ data Transport = Transport
   , transportRecv :: Int -> IO ByteString
   , transportClose :: IO ()
   }
+  deriving stock (Generic)
+
+-- | The fields are functions, which have no normal form beyond WHNF.
+instance NFData Transport where
+  rnf = rwhnf
 
 data ConnectOptions = ConnectOptions
   { optionsVersion :: ProtocolVersion
@@ -65,6 +73,11 @@ data ConnectOptions = ConnectOptions
     -- cannot be resumed. The connection goes on without the stored session.
     -- An exception this throws is dropped.
   }
+  deriving stock (Generic)
+
+-- | The fields include functions, which have no normal form beyond WHNF.
+instance NFData ConnectOptions where
+  rnf = rwhnf
 
 -- | Options with the defaults of a clean session with no Will, no
 -- authentication and no session store, for this protocol version, ClientId

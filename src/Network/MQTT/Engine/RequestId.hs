@@ -4,7 +4,9 @@ module Network.MQTT.Engine.RequestId
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.Word (Word64)
+import GHC.Generics (Generic)
 
 -- RequestId -------------------------------------------------------------------
 
@@ -12,3 +14,5 @@ import Data.Word (Word64)
 newtype RequestId = RequestId
   { getRequestId :: Word64 }
   deriving newtype (Bounded, Enum, Eq, Ord, Show)
+  deriving stock (Generic)
+  deriving anyclass (NFData)

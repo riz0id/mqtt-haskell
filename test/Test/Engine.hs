@@ -49,6 +49,8 @@ module Test.Engine
   )
 where
 
+import Control.DeepSeq (NFData)
+import GHC.Generics (Generic)
 import Test.Vectors (named)
 import Control.Monad (guard)
 import Data.Default (def)
@@ -115,7 +117,8 @@ data Timed = Timed
   { timedAt :: MonoTime,
     timedInput :: Input
   }
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | These inputs, in order, all at this many milliseconds.
 at :: Word64 -> [Input] -> [Timed]
@@ -138,6 +141,8 @@ data Trace = Trace
     traceOutputs :: [Output],
     traceEngine :: Engine
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | Run the inputs through a fresh engine for the version.
 run :: ProtocolVersion -> [Timed] -> [Trace]

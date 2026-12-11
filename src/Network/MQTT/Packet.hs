@@ -9,6 +9,8 @@ module Network.MQTT.Packet
   )
 where
 
+import Control.DeepSeq (NFData)
+import GHC.Generics (Generic)
 import Network.MQTT.Packet.Ack (Ack, SubAck, UnsubAck)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.ConnAck (ConnAck)
@@ -38,4 +40,5 @@ data Packet
   | PingRespPacket
   | DisconnectPacket Disconnect
   | AuthPacket Auth
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)

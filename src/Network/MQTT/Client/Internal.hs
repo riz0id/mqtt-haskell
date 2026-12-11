@@ -36,6 +36,7 @@ module Network.MQTT.Client.Internal
 where
 
 import Control.Concurrent.STM (STM, TBQueue, TMVar, TQueue, TVar, modifyTVar', newTVarIO, readTVar, retry, writeTVar)
+import Control.DeepSeq (NFData (..), rwhnf)
 import Control.Exception (evaluate)
 import Data.Foldable (toList)
 import Data.Map.Strict (Map)
@@ -43,6 +44,7 @@ import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
 import Data.Word (Word64)
 
+import GHC.Generics (Generic)
 import Network.MQTT.Topic (Topic)
 import Network.MQTT.Client.ConnectOptions (AuthHandler, ConnectOptions (..), Transport)
 import Network.MQTT.Codec (encodedLength)
@@ -74,6 +76,11 @@ data Client = Client
   , clientPhase :: TVar Phase
   , clientStop :: TMVar ()
   }
+  deriving stock (Generic)
+
+-- | Holds STM variables, which have no normal form beyond WHNF.
+instance NFData Client where
+  rnf = rwhnf
 
 -- Client - Basic Operations ---------------------------------------------------
 
@@ -119,7 +126,8 @@ data Phase
   | Closing CloseReason
   | Ended CloseReason
   | Finished CloseReason (Maybe Engine)
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | The first close wins.
 closePhase :: CloseReason -> Phase -> Phase
@@ -185,6 +193,11 @@ type InboxEntry = (Maybe PacketId, Message Topic PublishProperties)
 -- | Unbounded, so the engine thread can always push. The reader bounds it by
 -- pausing (see 'clientInboxLimit').
 newtype Inbox = Inbox (TVar (Seq InboxEntry))
+  deriving stock (Generic)
+
+-- | Wraps an STM variable, which has no normal form beyond WHNF.
+instance NFData Inbox where
+  rnf = rwhnf
 
 newInbox :: IO Inbox
 newInbox = Inbox <$> newTVarIO Seq.empty
@@ -222,3 +235,8 @@ data Write
   | WriteDone (STM ())
     -- ^ run once everything queued before it has been written; never run
     -- after a write has failed
+  deriving stock (Generic)
+
+instance NFData Write where
+  rnf (WritePacket packet) = rnf packet
+  rnf (WriteDone action) = rwhnf action

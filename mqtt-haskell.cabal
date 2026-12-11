@@ -19,7 +19,7 @@ common shared
   default-language: GHC2021
 
   default-extensions:
-    BlockArguments DerivingStrategies ImportQualifiedPost
+    BlockArguments DeriveAnyClass DerivingStrategies ImportQualifiedPost
 
   build-depends:
     base >=4.18 && <5
@@ -46,6 +46,7 @@ library
     bytestring >=0.11.2 && <0.13,
     containers >=0.7 && <0.8,
     data-default >=0.8 && <0.9,
+    deepseq >=1.4 && <1.6,
     hashable >=1.5 && <1.6,
     mtl >=2.3.1 && <2.4,
     nanotime >=0.3.3 && <0.4,
@@ -89,6 +90,7 @@ library
     Network.MQTT.Engine.Session
     Network.MQTT.Engine.State
     Network.MQTT.Message
+    Network.MQTT.Orphans
     Network.MQTT.Packet
     Network.MQTT.Packet.Ack
     Network.MQTT.Packet.Auth
@@ -159,6 +161,7 @@ test-suite mqtt-haskell-test
     bytestring >=0.11.2 && <0.13,
     containers >=0.7 && <0.8,
     data-default >=0.8 && <0.9,
+    deepseq >=1.4 && <1.6,
     directory >=1.3 && <1.4,
     hashable >=1.5 && <1.6,
     hedgehog >=1.7 && <1.8,

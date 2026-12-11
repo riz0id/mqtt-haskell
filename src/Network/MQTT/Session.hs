@@ -12,6 +12,7 @@ module Network.MQTT.Session
   )
 where
 
+import Control.DeepSeq (NFData (..), rwhnf)
 import Control.Exception (SomeException)
 import Control.Monad (replicateM, unless, when)
 import Control.Monad.Except (throwError)
@@ -40,6 +41,7 @@ import Data.Text.Encoding qualified as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word16, Word64, Word8)
 
+import GHC.Generics (Generic)
 import Network.MQTT.Topic (Topic)
 import Network.MQTT.Codec (Parsed (..), decodePacket, encodePacket)
 import Network.MQTT.Core
@@ -53,6 +55,7 @@ import Network.MQTT.Core
 import Network.MQTT.Engine (PublishWait (..), SavedFlow (..), Snapshot (..))
 import Network.MQTT.Engine.Expiry (ageSent, expiryInterval)
 import Network.MQTT.Message (Message (..))
+import Network.MQTT.Orphans ()
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..), PublishTopic (..))
 import Network.MQTT.Property (SessionExpiryInterval (..))
@@ -62,6 +65,11 @@ data SessionStore = SessionStore
   , sessionSave :: ClientId -> ByteString -> IO ()
   , sessionDelete :: ClientId -> IO ()
   }
+  deriving stock (Generic)
+
+-- | The fields are functions, which have no normal form beyond WHNF.
+instance NFData SessionStore where
+  rnf = rwhnf
 
 -- | A failure of the session store, or a stored session that cannot be
 -- resumed. The connection goes on without the stored session.
@@ -76,7 +84,8 @@ data SessionFailure
     -- ^ what 'sessionLoad' gave is not a snapshot that can be resumed
   | SessionForOtherClient ClientId
     -- ^ what 'sessionLoad' gave is the session of this other ClientId
-  deriving stock (Show)
+  deriving stock (Generic, Show)
+  deriving anyclass (NFData)
 
 -- | The reason bytes are not a snapshot that can be resumed.
 data SnapshotError
@@ -86,7 +95,8 @@ data SnapshotError
     -- ^ the session is of the other protocol version
   | SnapshotMalformed Text
     -- ^ the bytes are not a snapshot of this format
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 formatVersion :: Word8
 formatVersion = 2

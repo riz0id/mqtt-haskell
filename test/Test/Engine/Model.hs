@@ -46,6 +46,7 @@ module Test.Engine.Model
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
@@ -54,6 +55,7 @@ import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word64)
+import GHC.Generics (Generic)
 import Nanotime (MonoTime (..), tdMag)
 
 import Network.MQTT.Codec (encodePacket)
@@ -197,7 +199,8 @@ data Invariant
   -- ^ the first send of a publish carries the requested message, its Message
   -- Expiry Interval less the whole seconds it waited; a request fails with
   -- 'MessageExpired' only at or after its deadline (v5 §3.3.2.3.3)
-  deriving stock (Bounded, Enum, Eq, Show)
+  deriving stock (Bounded, Enum, Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | The earliest step that violates an invariant: its index, the invariant
 -- and what happened.
@@ -270,6 +273,8 @@ data Model = Model
     -- ^ inbound QoS 2 messages delivered and not yet released
     modelSilence :: Silence
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 initialModel :: Model
 initialModel =
@@ -313,6 +318,8 @@ data Silence = Silence
     -- ^ every 'Tick' since 'silenceSince' came at most 'configPingLead'
     -- after the one before
   }
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- | The connection, as seen on the wire.
 data Conn
@@ -320,7 +327,8 @@ data Conn
   | AwaitingConnAck Bool
   -- ^ CONNECT sent with this clean flag
   | Open
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 -- | Why an outbound packet identifier is in use.
 data Stage
@@ -329,7 +337,8 @@ data Stage
   | AwaitPubcomp
   | AwaitSuback Int
   | AwaitUnsuback Int
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 isSubStage :: Stage -> Bool
 isSubStage (AwaitSuback _) = True
@@ -346,6 +355,8 @@ data Verdict
   = Accept (Maybe PacketId) (Message Topic PublishProperties)
   | Duplicate
   | Refuse Invariant ReasonCode
+  deriving stock (Generic)
+  deriving anyclass (NFData)
 
 -- Steps -----------------------------------------------------------------------
 

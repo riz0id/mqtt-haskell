@@ -48,6 +48,7 @@ where
 
 import Control.Applicative (Alternative (..))
 
+import Control.DeepSeq (NFData)
 import Data.Bits (Bits, finiteBitSize, toIntegralSized)
 import Data.Coerce (coerce)
 import Data.Data (Data)
@@ -108,6 +109,7 @@ data PropertyIdentifier
   | PropSubscriptionIdentifierAvailable
   | PropSharedSubscriptionAvailable
   deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable PropertyIdentifier
@@ -152,6 +154,7 @@ newtype PacketSize = PacketSize
   { getPacketSize :: Word32 }
   deriving newtype (Eq, Hashable)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Bounded PacketSize where
@@ -223,6 +226,7 @@ newtype SessionExpiryInterval = SessionExpiryInterval
   { getSessionExpiryInterval :: Word32 }
   deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'SessionEndsOnClose'.
 --
@@ -260,6 +264,7 @@ newtype WillDelayInterval = WillDelayInterval
   { getWillDelayInterval :: Word32 }
   deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | Implemented via @'WillDelayInterval' 0@, which publishes at once.
 --
@@ -277,6 +282,7 @@ newtype KeepAlive = KeepAlive
   { getKeepAlive :: Word16 }
   deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | Implemented via 'KeepAliveDisabled'.
 --
@@ -309,6 +315,7 @@ newtype MessageExpiryInterval = MkMessageExpiryInterval
   { getMessageExpiryInterval :: Maybe Word32 }
   deriving newtype (Eq, Hashable)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | The message never expires; the property is absent on the wire.
 pattern NoMessageExpiryInterval :: MessageExpiryInterval
@@ -388,6 +395,7 @@ newtype TopicAlias = TopicAlias
   { getTopicAlias :: Word16 }
   deriving newtype (Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Bounded TopicAlias where
@@ -428,6 +436,7 @@ newtype TopicAliasMaximum = TopicAliasMaximum
   { getTopicAliasMaximum :: Word16 }
   deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | No Topic Aliases.
 --
@@ -454,6 +463,7 @@ newtype ReceiveMaximum = ReceiveMaximum
   { getReceiveMaximum :: Word16 }
   deriving newtype (Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Bounded ReceiveMaximum where
@@ -498,6 +508,7 @@ newtype ReasonString = ReasonString
   { getReasonString :: Maybe Text }
   deriving newtype (Eq, Hashable, Monoid, Ord, Semigroup)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | No Reason String. The property is absent on the wire.
 --
@@ -535,6 +546,7 @@ newtype SubscriptionIdentifier = SubscriptionIdentifier
   { getSubscriptionIdentifier :: Word32 }
   deriving newtype (Eq, Hashable, Ord)
   deriving stock (Data, Generic, Lift)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Bounded SubscriptionIdentifier where

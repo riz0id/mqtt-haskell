@@ -9,6 +9,7 @@ module Network.MQTT.Diagnostics
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.Data (Data, DataType, constrIndex, dataTypeConstrs, dataTypeOf, fromConstr, indexConstr, toConstr)
 import Data.Hashable (Hashable)
 import Data.Text (Text)
@@ -70,6 +71,7 @@ data ProtocolError
   | InvalidPropertyValue PropertyIdentifier
   | DuplicateProperty PropertyIdentifier
   deriving stock (Data, Eq, Generic, Ord, Show)
+  deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable ProtocolError

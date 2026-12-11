@@ -17,11 +17,13 @@ module Test.Gen.Packet
   )
 where
 
+import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
 import Data.Default (Default, def)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Text.Encoding qualified as Text
+import GHC.Generics (Generic)
 import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
@@ -62,7 +64,8 @@ import Test.Gen.Topic (genSubscriptionFilter, genTopicName)
 
 -- | A packet that is valid for the protocol version it travels with.
 data Versioned = Versioned ProtocolVersion Packet
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Generic, Show)
+  deriving anyclass (NFData)
 
 genVersioned :: Gen Versioned
 genVersioned = do
