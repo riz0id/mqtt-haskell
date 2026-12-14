@@ -43,7 +43,8 @@ import Network.MQTT.ReasonCode (ReasonCode)
 -- | CONNACK (v3 §3.2; v5 §3.2).
 data ConnAck = ConnAck
   { connAckSessionPresent :: Bool
-    -- ^ the server still holds session state for this client
+    -- ^ the server still holds session state for this client; encoded as 0
+    -- when the result is a refusal
   , connAckResult :: ConnAckResult
     -- ^ the return code (MQTT 3.1.1) or reason code (MQTT 5.0)
   , connAckProperties :: ConnAckProperties

@@ -216,8 +216,9 @@ encodeConnAck v c = do
   when (Text.null (ConnAck.propAuthenticationMethod properties) && not (ByteString.null (ConnAck.propAuthenticationData properties))) $
     throwError (EncodeViolation AuthDataWithoutMethod)
   props <- putProperties v "CONNACK Properties" (connAckFields properties)
+  -- A non-zero code forces Session Present to 0 [MQTT-3.2.2-4] [MQTT-3.2.2-6].
   pure
-    [ ByteString.singleton (flag 0x01 (connAckSessionPresent c)),
+    [ ByteString.singleton (flag 0x01 (connAckSessionPresent c && code == 0)),
       ByteString.singleton code,
       props
     ]

@@ -35,7 +35,7 @@ import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
@@ -153,11 +153,14 @@ genPacket v =
 
     genDisconnect = Disconnect <$> reason <*> props genDisconnectProperties
 
-    genConnAck =
-      ConnAck
-        <$> Gen.bool
-        <*> (if v5 then ConnAckV50 <$> genReasonCode else ConnAckV311 <$> genReturnCode)
-        <*> props genConnAckProperties
+    genConnAck = do
+      result <- if v5 then ConnAckV50 <$> genReasonCode else ConnAckV311 <$> genReturnCode
+      -- A refusal has Session Present 0 [MQTT-3.2.2-4] [MQTT-3.2.2-6].
+      present <- case result of
+        ConnAckV311 ReturnAccepted -> Gen.bool
+        ConnAckV50 (ReasonCode 0) -> Gen.bool
+        _ -> pure False
+      ConnAck present result <$> props genConnAckProperties
 
 -- | Properties exist only in MQTT 5.0.
 forVersion :: Default p => ProtocolVersion -> Gen p -> Gen p

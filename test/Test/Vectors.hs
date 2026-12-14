@@ -5,6 +5,7 @@
 module Test.Vectors
   ( -- * Rows
     golden,
+    goldenEncode,
     goldenDecode,
     failsWith,
     failsAs,
@@ -72,6 +73,14 @@ golden name v bs p =
       annotate (hex (bytes bs))
       encodePacket v p === Right (bytes bs)
       decodePacket v (bytes bs) === Decoded p mempty
+  ]
+
+-- | Encode only: the packet is not one the decoder reads back unchanged.
+goldenEncode :: String -> ProtocolVersion -> [Word8] -> Packet -> [TestTree]
+goldenEncode name v bs p =
+  [ check name do
+      annotate (hex (bytes bs))
+      encodePacket v p === Right (bytes bs)
   ]
 
 -- | Decode only: the bytes are a short form the encoder never writes.

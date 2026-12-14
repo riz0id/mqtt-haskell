@@ -306,7 +306,6 @@ prop_connAckRefused = withTests 100 $ property do
   cover 5 "a reserved 3.1.1 return code" (connAckResult connAck > ConnAckV311 ReturnNotAuthorized && version == MQTT311)
   cover 5 "a redirection" (connAckResult connAck `elem` [ConnAckV50 ReasonUseAnotherServer, ConnAckV50 ReasonServerMoved])
   cover 15 "a Server Reference" (not (Text.null (ConnAck.propServerReference (connAckProperties connAck))))
-  cover 15 "Session Present 1" (connAckSessionPresent connAck)
   observed <- evalIO (runClient version (answering connAck) (options version) (const (pure ())))
   observedResult observed === Failed (Refused connAck)
   observedClosed observed === True
@@ -314,14 +313,15 @@ prop_connAckRefused = withTests 100 $ property do
   serverReference (ClosedRefused connAck) === nonEmpty (ConnAck.propServerReference (connAckProperties connAck))
   where
     genRefusal :: ProtocolVersion -> Gen ConnAck
+    -- A refusal has Session Present 0 [MQTT-3.2.2-4] [MQTT-3.2.2-6].
     genRefusal MQTT311 =
       ConnAck
-        <$> Gen.bool
+        <$> pure False
         <*> (ConnAckV311 . ConnectReturnCode <$> Gen.frequency [(3, Gen.word8 (Range.constant 0x01 0x05)), (1, Gen.word8 (Range.constant 0x06 0xFF))])
         <*> pure def
     genRefusal MQTT50 =
       ConnAck
-        <$> Gen.bool
+        <$> pure False
         <*> (ConnAckV50 . ReasonCode <$> Gen.frequency [(3, Gen.word8 (Range.constant 0x80 0xFF)), (1, Gen.element [0x9C, 0x9D])])
         <*> genConnAckProperties
 

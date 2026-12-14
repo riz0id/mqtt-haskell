@@ -131,6 +131,12 @@ connackTests =
         (ConnAckPacket (ConnAck False (ConnAckV50 (ReasonCode 0)) def)),
       golden "v5 not authorized 0x87" MQTT50 [0x20, 0x03, 0x00, 0x87, 0x00]
         (ConnAckPacket (ConnAck False (ConnAckV50 (ReasonCode 0x87)) def)),
+      -- A refusal is sent with Session Present 0, whatever the packet holds
+      -- [MQTT-3.2.2-4]; the decoder reads back 0, so this is encode only.
+      goldenEncode "v3.1.1 refusal clears Session Present [MQTT-3.2.2-4]" MQTT311 [0x20, 0x02, 0x00, 0x05]
+        (ConnAckPacket (ConnAck True (ConnAckV311 ReturnNotAuthorized) def)),
+      goldenEncode "v5 refusal clears Session Present [MQTT-3.2.2-6]" MQTT50 [0x20, 0x03, 0x00, 0x87, 0x00]
+        (ConnAckPacket (ConnAck True (ConnAckV50 (ReasonCode 0x87)) def)),
       -- v5 §3.2.2.3. Remaining Length 30 = 1 (flags) + 1 (reason) + 1
       -- (Property Length) + 27 (properties). Properties in identifier order:
       -- Assigned Client Identifier 0x12 = "id" (5), Server Keep Alive 0x13 =

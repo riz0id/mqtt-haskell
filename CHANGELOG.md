@@ -28,3 +28,7 @@
 - `childTopic` is defined through `(</>)`; its length check is unchanged.
 - An exception from a `Transport` that is not an `IOError` is reported with its message.
 - Adds a dependency on `hashable`.
+
+### Fixed
+
+- A CONNACK with a non-zero return or reason code is encoded with Session Present 0, as the specification requires ([MQTT-3.2.2-4], [MQTT-3.2.2-6]).
