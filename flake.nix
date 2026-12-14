@@ -29,6 +29,8 @@
       devShells = nixpkgs.lib.mapAttrs (system: _: {
         default = (hsPkgsFor system).shellFor {
           packages = p: [ p.mqtt-haskell ];
+          # Puts criterion, the benchmark's dependency, in the shell.
+          doBenchmark = true;
           nativeBuildInputs = [
             (hsPkgsFor system).cabal-install
             (hsPkgsFor system).haskell-language-server

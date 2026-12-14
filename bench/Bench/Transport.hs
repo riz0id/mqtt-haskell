@@ -1,0 +1,74 @@
+-- | An in-memory 'Transport' whose server answers every packet the client
+-- writes at once, for the client benchmarks.
+module Bench.Transport
+  ( loopback,
+  )
+where
+
+import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan, writeList2Chan)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.IORef (IORef, atomicModifyIORef', newIORef)
+
+import Bench.Fixtures (ackOf, connAckFor, encoded)
+import Network.MQTT.Client.ConnectOptions (Transport (..))
+import Network.MQTT.Codec (Parsed (..), decodePacket)
+import Network.MQTT.Core (PacketId (..), ProtocolVersion, QoS (..), qosToWord8)
+import Network.MQTT.Message (Message (..))
+import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Packet.Ack (SomeAck (..))
+import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Subscribe (Subscribe (..))
+import Network.MQTT.ReasonCode (ReasonCode (..))
+import Network.MQTT.Subscription (SubscribeOptions (..), Subscription (..))
+
+-- | A transport to a server that accepts the connection, acknowledges every
+-- publish, grants every subscription, answers PINGREQ, and ends the stream on
+-- DISCONNECT. Closing it ends the stream too. With it comes the action that
+-- sends these bytes from the server; only its first run sends them.
+loopback :: ProtocolVersion -> ByteString -> IO (Transport, IO ())
+loopback version inbound = do
+  buffer <- newIORef ByteString.empty
+  replies <- newChan
+  pending <- newIORef (filter (not . ByteString.null) [inbound])
+  pure
+    ( Transport
+        { transportSend = serve version buffer replies,
+          transportRecv = const (readChan replies),
+          transportClose = writeChan replies ByteString.empty
+        },
+      atomicModifyIORef' pending ([],) >>= writeList2Chan replies
+    )
+
+-- | Decode the whole packets in what is held with these bytes, keep the rest,
+-- and send the answer to each.
+serve :: ProtocolVersion -> IORef ByteString -> Chan ByteString -> ByteString -> IO ()
+serve version buffer replies bytes = do
+  received <- atomicModifyIORef' buffer (split . (<> bytes))
+  writeList2Chan replies (concatMap (answer version) received)
+  where
+    split :: ByteString -> (ByteString, [Packet])
+    split held =
+      case decodePacket version held of
+        Decoded packet rest -> (packet :) <$> split rest
+        NeedMore -> (held, [])
+        DecodeFailed err -> error ("loopback: " <> show err)
+
+-- | The server's answer to a packet. An empty chunk ends the stream.
+answer :: ProtocolVersion -> Packet -> [ByteString]
+answer version packet =
+  case packet of
+    ConnectPacket _ -> [encoded version (ConnAckPacket (connAckFor version))]
+    PublishPacket publish -> case (messageQoS (publishMessage publish), publishPacketId publish) of
+      (AtLeastOnce, Just (PacketId p)) -> [encoded version (PubAckPacket (ackOf p))]
+      (ExactlyOnce, Just (PacketId p)) -> [encoded version (PubRecPacket (ackOf p))]
+      _ -> []
+    PubRelPacket ack -> [encoded version (PubCompPacket ack {ackReason = ReasonCode 0})]
+    SubscribePacket subscribe ->
+      [encoded version (SubAckPacket (ackOf (getPacketId (subscribePacketId subscribe))) {ackReason = granted <$> subscribeSubscriptions subscribe})]
+    PingReqPacket -> [encoded version PingRespPacket]
+    DisconnectPacket _ -> [ByteString.empty]
+    _ -> []
+  where
+    granted :: Subscription -> ReasonCode
+    granted = ReasonCode . qosToWord8 . subOptMaxQoS . subscriptionOptions

@@ -108,3 +108,17 @@ nix develop --command cabal new-test
 ```sh
 nix develop --command cabal new-bench
 ```
+
+Benchmark names are paths such as `Codec/decode/v5/PUBLISH qos1`. Arguments
+for criterion go in `--benchmark-options`:
+
+```sh
+# Run each benchmark once, without analysis
+nix develop --command cabal new-bench --benchmark-options='--iters 1'
+
+# One group, with an HTML report
+nix develop --command cabal new-bench --benchmark-options='--match prefix Codec/decode --output bench.html'
+
+# Allocation per iteration
+nix develop --command cabal new-bench --benchmark-options='--match prefix Codec/properties --regress allocated:iters'
+```
