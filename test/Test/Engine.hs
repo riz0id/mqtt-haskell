@@ -88,7 +88,7 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (KeepAlive (..), MessageExpiryInterval (..), SessionExpiryInterval (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..))
+import Network.MQTT.Property (Authentication (..), KeepAlive (..), MessageExpiryInterval (..), SessionExpiryInterval (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( SharedFilter (..),
@@ -195,7 +195,7 @@ acceptFor connect =
         MQTT311 -> ConnAckV311 ReturnAccepted
         MQTT50 -> ConnAckV50 (ReasonCode 0x00),
       connAckProperties =
-        def {ConnAck.propAuthenticationMethod = Connect.propAuthenticationMethod (connectProperties connect)}
+        def {ConnAck.propAuthentication = def {propAuthenticationMethod = propAuthenticationMethod (Connect.propAuthentication (connectProperties connect))}}
     }
 
 -- | The CONNECT command, as request 0, and the CONNACK, both at time 0.
@@ -326,7 +326,7 @@ renderInput input =
         <> " maxPacket=" <> show (Connect.propMaximumPacketSize props)
         <> " aliasMax=" <> show (Connect.propTopicAliasMaximum props)
         <> " expiry=" <> show (Connect.propSessionExpiryInterval props)
-        <> " method=" <> show (Connect.propAuthenticationMethod props)
+        <> " method=" <> show (propAuthenticationMethod (Connect.propAuthentication props))
       where
         props = connectProperties c
     Command (CmdPublish r m) -> "publish " <> req r <> " " <> renderMessage m
@@ -397,7 +397,7 @@ renderPacket packet =
         <> " wildcard=" <> show (ConnAck.propWildcardSubscriptionAvailable props)
         <> " subId=" <> show (ConnAck.propSubscriptionIdentifierAvailable props)
         <> " shared=" <> show (ConnAck.propSharedSubscriptionAvailable props)
-        <> " method=" <> show (ConnAck.propAuthenticationMethod props)
+        <> " method=" <> show (propAuthenticationMethod (ConnAck.propAuthentication props))
       where
         props = connAckProperties ca
     PublishPacket p ->
@@ -462,7 +462,7 @@ renderDisconnect :: Disconnect -> String
 renderDisconnect d = renderCode (disconnectReason d) <> " " <> show (disconnectProperties d)
 
 renderAuth :: Auth -> String
-renderAuth a = renderCode (authReason a) <> " method=" <> show (Auth.propAuthenticationMethod (authProperties a))
+renderAuth a = renderCode (authReason a) <> " method=" <> show (propAuthenticationMethod (Auth.propAuthentication (authProperties a)))
 
 renderCode :: ReasonCode -> String
 renderCode (ReasonCode c) = "0x" <> (if c < 16 then "0" else "") <> showHex c ""

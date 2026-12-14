@@ -87,7 +87,8 @@ import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property
-  ( TopicAliasMaximum (..), MessageExpiryInterval (..),
+  ( Authentication (..),
+    TopicAliasMaximum (..), MessageExpiryInterval (..),
     SessionExpiryInterval (..),
     SubscriptionIdentifier (NoSubscriptionIdentifier),
     TopicAlias (..),
@@ -424,7 +425,7 @@ input (Received packet) model =
     (AwaitingConnAck clean, ConnAckPacket ca)
       | accepted (connAckResult ca)
           && not (connAckSessionPresent ca && (clean || not (modelHasSession model)))
-          && textToMaybe (CA.propAuthenticationMethod (connAckProperties ca)) == modelAuthMethod model ->
+          && textToMaybe (propAuthenticationMethod (CA.propAuthentication (connAckProperties ca))) == modelAuthMethod model ->
           if connAckSessionPresent ca
             then opened {modelResendable = [pid | (pid, stage) <- modelOut model, publishStage stage]}
             else
@@ -658,7 +659,7 @@ sentPacket t packet model =
           modelMaxPacket = Nothing,
           modelAliasMax = 0,
           modelAliases = [],
-          modelAuthMethod = textToMaybe (C.propAuthenticationMethod (connectProperties c)),
+          modelAuthMethod = textToMaybe (propAuthenticationMethod (C.propAuthentication (connectProperties c))),
           modelOurReceiveMax = fromIntegral (Property.getReceiveMaximum (C.propReceiveMaximum (connectProperties c))),
           modelOurAliasMax = getTopicAliasMaximum (C.propTopicAliasMaximum (connectProperties c)),
           modelInboundUnacked = [],
@@ -836,7 +837,7 @@ checkAuth version model packet =
            ]
         ++ [(AuthRules, "AUTH with reason " ++ show (authReason a) ++ " from a client [MQTT-3.15.2-1]") | getReasonCode (authReason a) `notElem` [0x18, 0x19]]
       where
-        sentMethod = textToMaybe (A.propAuthenticationMethod (authProperties a))
+        sentMethod = textToMaybe (propAuthenticationMethod (A.propAuthentication (authProperties a)))
     _ -> []
 
 -- | The 'DisconnectExpiry' rule, with the model before the send.

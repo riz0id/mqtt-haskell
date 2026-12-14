@@ -38,7 +38,7 @@ import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectRet
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
-import Network.MQTT.Property (PacketSize (..), ReceiveMaximum (..), TopicAliasMaximum (..))
+import Network.MQTT.Property (Authentication (..), PacketSize (..), ReceiveMaximum (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Engine
   ( Trace (..),
@@ -87,7 +87,7 @@ prop_handshake = withTests 1000 $ property do
   spec "MQTT-3.1.0-1, MQTT-3.2.2-5, MQTT-4.12.0-5"
   version <- forAll genVersion
   (connect, connAck) <- forAll (genHandshake version)
-  let method = Connect.propAuthenticationMethod (connectProperties connect)
+  let method = propAuthenticationMethod (Connect.propAuthentication (connectProperties connect))
       traces = run version (opening connect connAck)
   cover 30 "MQTT 3.1.1" (version == MQTT311)
   cover 10 "MQTT 5.0 with an Authentication Method" (version == MQTT50 && method /= mempty)
@@ -131,7 +131,7 @@ prop_negotiation = withTests 1000 $ property do
         negotiatedWildcardAvailable = ConnAck.propWildcardSubscriptionAvailable theirs,
         negotiatedSharedAvailable = ConnAck.propSharedSubscriptionAvailable theirs,
         negotiatedSubIdAvailable = ConnAck.propSubscriptionIdentifierAvailable theirs,
-        negotiatedAuthMethod = Connect.propAuthenticationMethod ours,
+        negotiatedAuthMethod = propAuthenticationMethod (Connect.propAuthentication ours),
         negotiatedReceiveQuota = Connect.propReceiveMaximum ours,
         negotiatedServerReceiveMax = ConnAck.propReceiveMaximum theirs,
         negotiatedProblemInfoOff = not (Connect.propRequestProblemInformation ours),
@@ -186,15 +186,15 @@ prop_connAckDecision = withTests 1000 $ property do
   present <- forAll Gen.bool
   echo <- forAll (if version == MQTT50 then enumerated else pure Echoed)
   limits <- forAll (if version == MQTT50 then genConnAckProperties else pure def)
-  let method = Connect.propAuthenticationMethod (connectProperties connect)
+  let method = propAuthenticationMethod (Connect.propAuthentication (connectProperties connect))
       connAck =
         ConnAck
           { connAckSessionPresent = present,
             connAckResult = result,
-            connAckProperties = limits {ConnAck.propAuthenticationMethod = echoed echo method}
+            connAckProperties = limits {ConnAck.propAuthentication = (ConnAck.propAuthentication limits) {propAuthenticationMethod = echoed echo method}}
           }
       traces = run version (opening connect connAck)
-      wrongMethod = ConnAck.propAuthenticationMethod (connAckProperties connAck) /= method
+      wrongMethod = propAuthenticationMethod (ConnAck.propAuthentication (connAckProperties connAck)) /= method
       verdict
         | reserved result = ConnAckError
         | not (accepting result) = Refused

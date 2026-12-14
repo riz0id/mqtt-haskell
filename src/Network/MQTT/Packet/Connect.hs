@@ -1,3 +1,4 @@
+{-# LANGUAGE DerivingVia #-}
 {-# LANGUAGE DuplicateRecordFields #-}
 
 module Network.MQTT.Packet.Connect
@@ -16,17 +17,16 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
-import Data.ByteString qualified as ByteString
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Text (Text)
-import Data.Text qualified as Text
 
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
+import Network.MQTT.Codec.Property (ByData (..), Properties)
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
-import Network.MQTT.Property (KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval, TopicAliasMaximum (NoTopicAliasMaximum), WillDelayInterval)
+import Network.MQTT.Property (Authentication, KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval, TopicAliasMaximum (NoTopicAliasMaximum), WillDelayInterval)
 import Network.MQTT.Topic (Topic)
 
 -- Connect ---------------------------------------------------------------------
@@ -61,14 +61,10 @@ data ConnectProperties = ConnectProperties
     -- ^ 0x11, Four Byte Integer
     --
     -- Default: 0.
-  , propAuthenticationMethod :: Text
-    -- ^ 0x15, UTF-8 string
-  , propAuthenticationData :: ByteString
-    -- ^ 0x16, Binary Data. An empty @propAuthenticationData@ (i.e. the bytes
-    -- @16 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
-    -- of 'propAuthenticationData'.
+  , propAuthentication :: Authentication
+    -- ^ 0x15 and 0x16, the Authentication Method and Authentication Data
     --
-    -- Default: @ByteString.empty@.
+    -- Default: neither.
   , propRequestProblemInformation :: Bool
     -- ^ 0x17, Byte
     --
@@ -96,6 +92,7 @@ data ConnectProperties = ConnectProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
+  deriving (Properties) via ByData ConnectProperties
 
 -- | Implemented via 'defaultConnectProperties'
 --
@@ -109,8 +106,7 @@ defaultConnectProperties :: ConnectProperties
 defaultConnectProperties =
   ConnectProperties
     { propSessionExpiryInterval = def
-    , propAuthenticationMethod = Text.empty
-    , propAuthenticationData = ByteString.empty
+    , propAuthentication = def
     , propRequestProblemInformation = True
     , propRequestResponseInformation = False
     , propReceiveMaximum = def
@@ -148,6 +144,7 @@ data WillProperties = WillProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
+  deriving (Properties) via ByData WillProperties
 
 -- | Implemented via 'defaultWillProperties'
 --

@@ -1,3 +1,5 @@
+{-# LANGUAGE DerivingVia #-}
+
 module Network.MQTT.Packet.Auth
   ( -- * Auth
     Auth (..),
@@ -9,16 +11,14 @@ module Network.MQTT.Packet.Auth
 where
 
 import Control.DeepSeq (NFData)
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as ByteString
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Text (Text)
-import Data.Text qualified as Text
 
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
-import Network.MQTT.Property (ReasonString (..))
+import Network.MQTT.Codec.Property (ByData (..), Properties)
+import Network.MQTT.Property (Authentication, ReasonString (..))
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- Auth ------------------------------------------------------------------------
@@ -37,14 +37,10 @@ data Auth = Auth
 
 -- | The properties allowed in an AUTH packet (v5 §3.15.2.2, Table 2-4).
 data AuthProperties = AuthProperties
-  { propAuthenticationMethod :: Text
-    -- ^ 0x15, UTF-8 string
-  , propAuthenticationData :: ByteString
-    -- ^ 0x16, Binary Data. An empty @propAuthenticationData@ (i.e. the bytes
-    -- @16 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
-    -- of 'propAuthenticationData'.
+  { propAuthentication :: Authentication
+    -- ^ 0x15 and 0x16, the Authentication Method and Authentication Data
     --
-    -- Default: @ByteString.empty@.
+    -- Default: neither.
   , propReasonString :: ReasonString
     -- ^ 0x1F, UTF-8 string
   , propUserProperties :: [(Text, Text)]
@@ -54,6 +50,7 @@ data AuthProperties = AuthProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
+  deriving (Properties) via ByData AuthProperties
 
 -- | Implemented via 'defaultAuthProperties'
 --
@@ -66,8 +63,7 @@ instance Default AuthProperties where
 defaultAuthProperties :: AuthProperties
 defaultAuthProperties =
   AuthProperties
-    { propAuthenticationMethod = Text.empty
-    , propAuthenticationData = ByteString.empty
+    { propAuthentication = def
     , propReasonString = def
     , propUserProperties = def
     }

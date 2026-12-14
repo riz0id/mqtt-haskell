@@ -22,6 +22,7 @@ import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Auth (Auth (..), AuthProperties (..))
+import Network.MQTT.Property (Authentication (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 
 startReauth :: RequestId -> Auth -> Transition ()
@@ -52,8 +53,11 @@ authWith :: ReasonCode -> Text -> Auth -> Auth
 authWith reason method auth =
   Auth
     { authReason = reason
-    , authProperties = (authProperties auth) {propAuthenticationMethod = method}
+    , authProperties = properties {propAuthentication = (propAuthentication properties) {propAuthenticationMethod = method}}
     }
+  where
+    properties :: AuthProperties
+    properties = authProperties auth
 
 receiveAuth :: Auth -> Transition ()
 receiveAuth auth = do
@@ -64,7 +68,7 @@ receiveAuth auth = do
   if
     | Text.null method ->
         protocolError AuthWithoutMethodInConnect
-    | propAuthenticationMethod (authProperties auth) /= method ->
+    | propAuthenticationMethod (propAuthentication (authProperties auth)) /= method ->
         protocolError AuthMethodMismatch
     | otherwise -> case (engineAuthExchange engine, authReason auth) of
         (Exchange _ HandlerTurn, _) ->

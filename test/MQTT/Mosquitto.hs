@@ -102,7 +102,7 @@ import Network.MQTT.Subscription
     SubscriptionFilter (..),
     TopicFilter (..),
   )
-import Network.MQTT.Property (SubscriptionIdentifier (..), TopicAliasMaximum (..), WillDelayInterval (..))
+import Network.MQTT.Property (Authentication (..), SubscriptionIdentifier (..), TopicAliasMaximum (..), WillDelayInterval (..))
 import Network.MQTT.Topic (matches, mkTopicFilter, mkTopicName, renderTopicFilter, renderTopicName)
 import Test.Client
   ( Reason (..),
@@ -534,7 +534,7 @@ prop_refusedConnection version = property do
     attempt MQTT50 = openTransport >>= guarded . unsupportedMethod
 
     unsupportedMethod :: Transport -> ConnectOptions
-    unsupportedMethod t = (clientOf MQTT50 "refused" t) {optionsProperties = def {Connect.propAuthenticationMethod = "mqtt-haskell-unsupported"}}
+    unsupportedMethod t = (clientOf MQTT50 "refused" t) {optionsProperties = def {Connect.propAuthentication = def {propAuthenticationMethod = "mqtt-haskell-unsupported"}}}
 
     expected :: ProtocolVersion -> ConnAckResult
     expected MQTT311 = ConnAckV311 ReturnIdentifierRejected

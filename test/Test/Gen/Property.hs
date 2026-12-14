@@ -13,6 +13,7 @@ module Test.Gen.Property
     genReturnCode,
     genRetainHandling,
     -- * Property records
+    genAuthentication,
     genConnectProperties,
     genWillProperties,
     genConnAckProperties,
@@ -40,7 +41,8 @@ import Network.MQTT.Packet.Publish (PublishProperties (..))
 import Network.MQTT.Packet.Subscribe (SubscribeProperties (..))
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties (..))
 import Network.MQTT.Property
-  ( KeepAlive,
+  ( Authentication (..),
+    KeepAlive,
     MessageExpiryInterval (..),
     PacketSize,
     ReasonString (..),
@@ -96,16 +98,18 @@ genRetainHandling = enumerated
 
 -- | Authentication Data goes only with an Authentication Method (v5
 -- §3.1.2.11.10), so it is dropped when there is no method.
-genAuthData :: Text.Text -> Gen ByteString.ByteString
-genAuthData method = if Text.null method then pure ByteString.empty else genSmallBytes
+-- | Authentication Data goes only with a method (v5 §3.1.2.11.10).
+genAuthentication :: Gen Authentication
+genAuthentication = do
+  method <- genSmallText
+  bytes <- if Text.null method then pure ByteString.empty else genSmallBytes
+  pure Authentication {propAuthenticationData = bytes, propAuthenticationMethod = method}
 
 genConnectProperties :: Gen ConnectProperties
-genConnectProperties = do
-  method <- genSmallText
+genConnectProperties =
   ConnectProperties
     <$> genSessionExpiry
-    <*> pure method
-    <*> genAuthData method
+    <*> genAuthentication
     <*> Gen.bool
     <*> Gen.bool
     <*> genReceiveMaximum
@@ -125,14 +129,12 @@ genWillProperties =
     <*> genUserProperties
 
 genConnAckProperties :: Gen ConnAckProperties
-genConnAckProperties = do
-  method <- genSmallText
+genConnAckProperties =
   ConnAckProperties
     <$> Gen.maybe genSessionExpiry
     <*> (ClientId <$> genSmallText)
     <*> Gen.maybe genKeepAlive
-    <*> pure method
-    <*> genAuthData method
+    <*> genAuthentication
     <*> genSmallText
     <*> genSmallText
     <*> (ReasonString <$> Gen.maybe genSmallText)
@@ -177,10 +179,9 @@ genDisconnectProperties =
     <*> genUserProperties
 
 genAuthProperties :: Gen AuthProperties
-genAuthProperties = do
-  method <- genSmallText
-  AuthProperties method
-    <$> genAuthData method
+genAuthProperties =
+  AuthProperties
+    <$> genAuthentication
     <*> (ReasonString <$> Gen.maybe genSmallText)
     <*> genUserProperties
 

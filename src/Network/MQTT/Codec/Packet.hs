@@ -5,12 +5,13 @@ module Network.MQTT.Codec.Packet
     encodePacket,
     encodedLength,
     encodeFrame,
+    DecodeResult,
     decodePacket,
     frameSize
   )
 where
 
-import Control.Monad (unless, when)
+import Control.Monad (guard, unless, when)
 import Control.Monad.Except (MonadError (..), liftEither)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
@@ -29,7 +30,6 @@ import Data.Word (Word16, Word8)
 
 import Network.MQTT.Codec.Error
   ( DecodeError (..),
-    DecodeResult,
     EncodeError (..)
   )
 import Network.MQTT.Codec.Primitive
@@ -50,30 +50,15 @@ import Network.MQTT.Codec.Primitive
   )
 import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Codec.Property
-  ( Entry,
-    Field,
-    PropertyContext (..),
-    ackFields,
-    ackFromEntries,
-    authFields,
-    authFromEntries,
-    connAckFields,
-    connAckFromEntries,
-    connectFields,
-    connectFromEntries,
-    disconnectFields,
-    disconnectFromEntries,
+  ( Properties (..),
+    PropertyField (..),
+    Schema (..),
     encodeFields,
-    parseEntries,
-    publishFields,
-    publishFromEntries,
-    topicAliasFromEntries,
-    subscribeFields,
-    subscribeFromEntries,
-    unsubscribeFields,
-    unsubscribeFromEntries,
-    willFields,
-    willFromEntries
+    focus,
+    insertBefore,
+    schemaEncode,
+    schemaParser,
+    topicAlias
   )
 import Network.MQTT.Core
   ( ClientId (..),
@@ -92,15 +77,13 @@ import Network.MQTT.Packet.Ack (Ack, SomeAck (..), SubAck, UnsubAck)
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
-import Network.MQTT.Packet.Auth qualified as Auth
-import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (KeepAlive (..), TopicAlias (..))
+import Network.MQTT.Property (KeepAlive (..), PropertyIdentifier (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),
@@ -159,10 +142,8 @@ encodeConnect v c = do
   when (connectVersion c /= v) (throwError (VersionMismatch "CONNECT protocol version"))
   when (v == MQTT311 && isJust (connectPassword c) && isNothing (connectUserName c)) $
     throwError (UnsupportedInV311 "Password without User Name")
-  when (Text.null (Connect.propAuthenticationMethod properties) && not (ByteString.null (Connect.propAuthenticationData properties))) $
-    throwError (EncodeViolation AuthDataWithoutMethod)
   name <- putString "Protocol Name" "MQTT"
-  props <- putProperties v "CONNECT Properties" (connectFields properties)
+  props <- putProperties v "CONNECT Properties" (connectProperties c)
   let ClientId cid = connectClientId c
   cid' <- putString "Client Identifier" cid
   will <- traverse encodeWill (connectWill c)
@@ -192,11 +173,9 @@ encodeConnect v c = do
         ++ maybeToList pass
     )
   where
-    properties = connectProperties c
-
     encodeWill m = do
       let wire = messageProperties m
-      wprops <- putProperties v "Will Properties" (willFields wire)
+      wprops <- putProperties v "Will Properties" wire
       checkResponseTopic (Connect.propResponseTopic wire)
       checkMessageProperties
         "Will Payload"
@@ -212,10 +191,7 @@ encodeConnAck v c = do
     (MQTT311, ConnAckV311 rc) -> pure (getConnectReturnCode rc)
     (MQTT50, ConnAckV50 (ReasonCode rc)) -> pure rc
     _ -> throwError (VersionMismatch "CONNACK result")
-  let properties = connAckProperties c
-  when (Text.null (ConnAck.propAuthenticationMethod properties) && not (ByteString.null (ConnAck.propAuthenticationData properties))) $
-    throwError (EncodeViolation AuthDataWithoutMethod)
-  props <- putProperties v "CONNACK Properties" (connAckFields properties)
+  props <- putProperties v "CONNACK Properties" (connAckProperties c)
   -- A non-zero code forces Session Present to 0 [MQTT-3.2.2-4] [MQTT-3.2.2-6].
   pure
     [ ByteString.singleton (flag 0x01 (connAckSessionPresent c && code == 0)),
@@ -232,7 +208,7 @@ encodePublish v p = do
     (_, Just i) -> pure <$> putPacketId i
   when (qos == AtMostOnce && publishDup p) (throwError DupWithQoS0)
   topic <- encodeTopic
-  props <- putProperties v "PUBLISH Properties" (publishFields (aliasOf (messageTopic m)) props0)
+  props <- putPropertiesWith publishSchema v "PUBLISH Properties" (fromMaybe NoTopicAlias (aliasOf (messageTopic m)), props0)
   checkResponseTopic (Publish.propResponseTopic props0)
   checkMessageProperties
     "Payload"
@@ -263,7 +239,7 @@ encodePublish v p = do
 encodeAck :: MonadError EncodeError m => ProtocolVersion -> Text -> Ack -> m [ByteString]
 encodeAck v name a = do
   pid <- putPacketId (ackPacketId a)
-  props <- putProperties v (name <> " Properties") (ackFields (ackProperties a))
+  props <- putProperties v (name <> " Properties") (ackProperties a)
   case v of
     MQTT311 -> do
       requireSuccessV311 (name <> " Reason Code") (ackReason a)
@@ -273,7 +249,7 @@ encodeAck v name a = do
 encodeSubscribe :: MonadError EncodeError m => ProtocolVersion -> Subscribe -> m [ByteString]
 encodeSubscribe v s = do
   pid <- putPacketId (subscribePacketId s)
-  props <- putProperties v name (subscribeFields (subscribeProperties s))
+  props <- putProperties v name (subscribeProperties s)
   entries <- traverse entry (toList (subscribeSubscriptions s))
   pure (pid : props : concat entries)
   where
@@ -307,7 +283,7 @@ encodeSubAck ::
   m [ByteString]
 encodeSubAck v s = do
   pid <- putPacketId (ackPacketId s)
-  props <- putProperties v "SUBACK Properties" (ackFields (ackProperties s))
+  props <- putProperties v "SUBACK Properties" (ackProperties s)
   pure [pid, props, ByteString.pack (map getReasonCode (toList (ackReason s)))]
 
 encodeUnsubscribe ::
@@ -317,7 +293,7 @@ encodeUnsubscribe ::
   m [ByteString]
 encodeUnsubscribe v u = do
   pid <- putPacketId (unsubscribePacketId u)
-  props <- putProperties v "UNSUBSCRIBE Properties" (unsubscribeFields (unsubscribeProperties u))
+  props <- putProperties v "UNSUBSCRIBE Properties" (unsubscribeProperties u)
   filters <- traverse (putSubscriptionFilter v) (toList (unsubscribeFilters u))
   pure (pid : props : filters)
 
@@ -328,14 +304,14 @@ encodeUnsubAck ::
   m [ByteString]
 encodeUnsubAck v u = do
   pid <- putPacketId (ackPacketId u)
-  props <- putProperties v "UNSUBACK Properties" (ackFields (ackProperties u))
+  props <- putProperties v "UNSUBACK Properties" (ackProperties u)
   case v of
     MQTT311 -> pure [pid]
     MQTT50 -> pure [pid, props, ByteString.pack (map getReasonCode (toList (ackReason u)))]
 
 encodeDisconnect :: MonadError EncodeError m => ProtocolVersion -> Disconnect -> m [ByteString]
 encodeDisconnect v d = do
-  props <- putProperties v "DISCONNECT Properties" (disconnectFields (disconnectProperties d))
+  props <- putProperties v "DISCONNECT Properties" (disconnectProperties d)
   case v of
     MQTT311 -> do
       requireSuccessV311 "DISCONNECT Reason Code" (disconnectReason d)
@@ -345,10 +321,7 @@ encodeDisconnect v d = do
 encodeAuth :: MonadError EncodeError m => ProtocolVersion -> Auth -> m [ByteString]
 encodeAuth MQTT311 _ = throwError (UnsupportedInV311 "AUTH packet")
 encodeAuth MQTT50 a = do
-  let properties = authProperties a
-  when (Text.null (Auth.propAuthenticationMethod properties) && not (ByteString.null (Auth.propAuthenticationData properties))) $
-    throwError (EncodeViolation AuthDataWithoutMethod)
-  props <- putProperties MQTT50 "AUTH Properties" (authFields (authProperties a))
+  props <- putProperties MQTT50 "AUTH Properties" (authProperties a)
   pure [ByteString.singleton (getReasonCode (authReason a)), props]
 
 flag :: Word8 -> Bool -> Word8
@@ -384,11 +357,31 @@ putSubscriptionFilter v sf = do
   putString "Topic Filter" (renderSubscriptionFilter sf)
 
 putProperties ::
-  MonadError EncodeError m => ProtocolVersion -> Text -> [Field] -> m ByteString
-putProperties MQTT311 name fields
-  | null fields = pure ByteString.empty
-  | otherwise = throwError (UnsupportedInV311 name)
-putProperties MQTT50 name fields = encodeFields name fields
+  (MonadError EncodeError m, Properties r) => ProtocolVersion -> Text -> r -> m ByteString
+putProperties = putPropertiesWith schema
+
+putPropertiesWith ::
+  MonadError EncodeError m => Schema r -> ProtocolVersion -> Text -> r -> m ByteString
+putPropertiesWith s v name r = do
+  fields <- liftEither (schemaEncode s r)
+  case v of
+    MQTT311
+      | null fields -> pure ByteString.empty
+      | otherwise -> throwError (UnsupportedInV311 name)
+    MQTT50 -> encodeFields name fields
+
+-- | The properties of a PUBLISH on the wire: the record, and the Topic Alias
+-- that the packet keeps in its topic.
+publishSchema :: Schema (TopicAlias, Publish.PublishProperties)
+publishSchema =
+  Schema
+    { schemaFields = insertBefore PropUserProperty alias (map (focus snd (\p (a, _) -> (a, p))) (schemaFields schema))
+    , schemaDefault = (NoTopicAlias, schemaDefault schema)
+    , schemaRule = \_ _ -> Nothing
+    }
+  where
+    alias :: PropertyField (TopicAlias, Publish.PublishProperties)
+    alias = Defaulted topicAlias fst (\a (_, p) -> (a, p))
 
 -- | A Response Topic is a topic name, so it must be valid (v5 MQTT-3.3.2-14).
 checkResponseTopic :: MonadError EncodeError m => Maybe Topic -> m ()
@@ -408,6 +401,9 @@ checkMessageProperties payloadName payload payloadFormat =
 requireSuccessV311 :: MonadError EncodeError m => Text -> ReasonCode -> m ()
 requireSuccessV311 field (ReasonCode rc) =
   unless (rc == 0) (throwError (UnsupportedInV311 field))
+
+-- | The result of decoding one packet.
+type DecodeResult = Parsed Packet
 
 decodePacket :: ProtocolVersion -> ByteString -> DecodeResult
 decodePacket v bs = case parsedWith (fixedHeader v) bs of
@@ -490,15 +486,13 @@ decodeConnect v = do
   when (v == MQTT311 && passFlag && not userFlag) $
     failWith (MalformedPacket "Password Flag set without User Name Flag")
   keepAlive <- readWord16
-  props <- readProperties v ForConnect
-  connectProps <- liftEither (connectFromEntries props)
+  connectProps <- readProperties v
   cidText <- readString "Client Identifier"
   cid <- liftEither (first (const (MalformedPacket "invalid Client Identifier")) (mkClientId cidText))
   will <-
     if willFlag
       then do
-        wprops <- readProperties v ForWill
-        willProps <- liftEither (willFromEntries wprops)
+        willProps <- readProperties v
         topic <- readTopicName "Will Topic"
         payload <- readBinary "Will Payload"
         pure
@@ -531,8 +525,7 @@ decodeConnAck v = do
   flags <- readByte
   when (flags .&. 0xFE /= 0) (failWith (MalformedPacket "CONNACK reserved flags are set"))
   code <- readByte
-  props <- readProperties v ForConnack
-  connAckProps <- liftEither (connAckFromEntries props)
+  connAckProps <- readProperties v
   pure
     ConnAck
       { connAckSessionPresent = testBit flags 0,
@@ -549,10 +542,8 @@ decodePublish v b0 = do
       retain = testBit b0 0
   topicText <- readString "Topic Name"
   pid <- if qos == AtMostOnce then pure Nothing else Just <$> readPacketId
-  props <- readProperties v ForPublish
-  publishProps <- liftEither (publishFromEntries props)
-  alias <- liftEither (topicAliasFromEntries props)
-  topic <- publishTopic topicText alias
+  (alias, publishProps) <- readPropertiesWith publishSchema v
+  topic <- publishTopic topicText (alias <$ guard (alias /= NoTopicAlias))
   payload <- readRest
   pure
     Publish
@@ -579,17 +570,15 @@ decodePublish v b0 = do
 decodeAck :: ProtocolVersion -> Parser Ack
 decodeAck v = do
   pid <- readPacketId
-  (reason, props) <- case v of
-    MQTT311 -> pure (ReasonCode 0, [])
-    MQTT50 -> reasonAndProperties ForAck
-  ackProps <- liftEither (ackFromEntries props)
+  (reason, ackProps) <- case v of
+    MQTT311 -> (ReasonCode 0,) <$> readProperties v
+    MQTT50 -> reasonAndProperties
   pure SomeAck {ackPacketId = pid, ackReason = reason, ackProperties = ackProps}
 
 decodeSubscribe :: ProtocolVersion -> Parser Subscribe
 decodeSubscribe v = do
   pid <- readPacketId
-  props <- readProperties v ForSubscribe
-  subProps <- liftEither (subscribeFromEntries props)
+  subProps <- readProperties v
   subs <- readNonEmpty SubscribeNoPayload $ do
     filt <- readSubscriptionFilter v
     opts <- readByte >>= subscribeOptions
@@ -621,8 +610,7 @@ decodeSubscribe v = do
 decodeSubAck :: ProtocolVersion -> Parser SubAck
 decodeSubAck v = do
   pid <- readPacketId
-  props <- readProperties v ForAck
-  ackProps <- liftEither (ackFromEntries props)
+  ackProps <- readProperties v
   reasons <- readNonEmpty SubAckNoPayload (ReasonCode <$> readByte)
   pure
     SomeAck
@@ -634,8 +622,7 @@ decodeSubAck v = do
 decodeUnsubscribe :: ProtocolVersion -> Parser Unsubscribe
 decodeUnsubscribe v = do
   pid <- readPacketId
-  props <- readProperties v ForUnsubscribe
-  unsubProps <- liftEither (unsubscribeFromEntries props)
+  unsubProps <- readProperties v
   filters <- readNonEmpty UnsubscribeNoPayload (readSubscriptionFilter v)
   pure
     Unsubscribe
@@ -647,8 +634,7 @@ decodeUnsubscribe v = do
 decodeUnsubAck :: ProtocolVersion -> Parser UnsubAck
 decodeUnsubAck v = do
   pid <- readPacketId
-  props <- readProperties v ForAck
-  ackProps <- liftEither (ackFromEntries props)
+  ackProps <- readProperties v
   reasons <- case v of
     MQTT311 -> (ReasonCode 0 :| []) <$ expectEmpty "UNSUBACK"
     MQTT50 -> readNonEmpty UnsubAckNoPayload (ReasonCode <$> readByte)
@@ -661,16 +647,14 @@ decodeUnsubAck v = do
 
 decodeDisconnect :: ProtocolVersion -> Parser Disconnect
 decodeDisconnect v = do
-  (reason, props) <- case v of
-    MQTT311 -> (ReasonCode 0, []) <$ expectEmpty "DISCONNECT"
-    MQTT50 -> reasonAndProperties ForDisconnect
-  disconnectProps <- liftEither (disconnectFromEntries props)
+  (reason, disconnectProps) <- case v of
+    MQTT311 -> (ReasonCode 0,) <$> readProperties v <* expectEmpty "DISCONNECT"
+    MQTT50 -> reasonAndProperties
   pure Disconnect {disconnectReason = reason, disconnectProperties = disconnectProps}
 
 decodeAuth :: Parser Auth
 decodeAuth = do
-  (reason, props) <- reasonAndProperties ForAuth
-  authProps <- liftEither (authFromEntries props)
+  (reason, authProps) <- reasonAndProperties
   pure Auth {authReason = reason, authProperties = authProps}
 
 failWith :: DecodeError -> Parser a
@@ -707,19 +691,22 @@ readPacketId = do
   n <- readWord16
   maybe (failWith (ProtocolViolation PacketIdentifierZero)) pure (word16ToPacketId n)
 
-readProperties :: ProtocolVersion -> PropertyContext -> Parser [Entry]
-readProperties MQTT311 _ = pure []
-readProperties MQTT50 ctx = labelled "Property Length" (parseEntries ctx)
+readProperties :: Properties r => ProtocolVersion -> Parser r
+readProperties = readPropertiesWith schema
 
-reasonAndProperties :: PropertyContext -> Parser (ReasonCode, [Entry])
-reasonAndProperties ctx = do
+readPropertiesWith :: Schema r -> ProtocolVersion -> Parser r
+readPropertiesWith s MQTT311 = pure (schemaDefault s)
+readPropertiesWith s MQTT50 = labelled "Property Length" (schemaParser s)
+
+reasonAndProperties :: Properties r => Parser (ReasonCode, r)
+reasonAndProperties = do
   done <- atEnd
   if done
-    then pure (ReasonCode 0, [])
+    then pure (ReasonCode 0, schemaDefault schema)
     else do
       reason <- ReasonCode <$> readByte
       end <- atEnd
-      props <- if end then pure [] else readProperties MQTT50 ctx
+      props <- if end then pure (schemaDefault schema) else readProperties MQTT50
       pure (reason, props)
 
 readTopicName :: Text -> Parser Topic

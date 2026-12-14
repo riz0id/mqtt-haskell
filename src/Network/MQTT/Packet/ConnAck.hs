@@ -1,3 +1,4 @@
+{-# LANGUAGE DerivingVia #-}
 {-# LANGUAGE PatternSynonyms #-}
 
 module Network.MQTT.Packet.ConnAck
@@ -23,8 +24,6 @@ module Network.MQTT.Packet.ConnAck
 where
 
 import Control.DeepSeq (NFData)
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as ByteString
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Hashable (Hashable)
@@ -34,8 +33,9 @@ import Data.Word (Word8)
 
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
+import Network.MQTT.Codec.Property (ByData (..), Properties)
 import Network.MQTT.Core (ClientId, QoS (..))
-import Network.MQTT.Property (PacketSize (..), ReasonString (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive, TopicAliasMaximum)
+import Network.MQTT.Property (Authentication, PacketSize (..), ReasonString (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive, TopicAliasMaximum)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- ConnAck ---------------------------------------------------------------------
@@ -134,18 +134,10 @@ data ConnAckProperties = ConnAckProperties
     -- the Keep Alive the client sent in CONNECT stands.
     --
     -- Default: 'Nothing'.
-  , propAuthenticationMethod :: Text
-    -- ^ 0x15, UTF-8 string. An empty 'propAuthenticationMethod' (i.e. the bytes
-    -- @15 00 00@ or the absence of a value) is interpreted as the absence of
-    -- a 'propAuthenticationMethod' property.
+  , propAuthentication :: Authentication
+    -- ^ 0x15 and 0x16, the Authentication Method and Authentication Data
     --
-    -- Default: @Text.empty@.
-  , propAuthenticationData :: ByteString
-    -- ^ 0x16, Binary Data. An empty 'propAuthenticationData' (i.e. the bytes
-    -- @16 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
-    -- of a 'propAuthenticationData' property.
-    --
-    -- Default: @ByteString.empty@.
+    -- Default: neither.
   , propResponseInformation :: Text
     -- ^ 0x1A, UTF-8 string. An empty 'propResponseInformation' (i.e. the bytes
     -- @1A 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
@@ -202,6 +194,7 @@ data ConnAckProperties = ConnAckProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
+  deriving (Properties) via ByData ConnAckProperties
 
 -- | Implemented via 'defaultConnAckProperties'
 --
@@ -217,8 +210,7 @@ defaultConnAckProperties =
     { propSessionExpiryInterval = def
     , propAssignedClientIdentifier = def
     , propServerKeepAlive = def
-    , propAuthenticationMethod = Text.empty
-    , propAuthenticationData = ByteString.empty
+    , propAuthentication = def
     , propResponseInformation = Text.empty
     , propServerReference = Text.empty
     , propReasonString = def

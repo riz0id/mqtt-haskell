@@ -1,3 +1,5 @@
+{-# LANGUAGE DerivingVia #-}
+
 module Network.MQTT.Packet.Subscribe
   ( -- * Subscribe
     Subscribe (..),
@@ -16,6 +18,7 @@ import Data.Text (Text)
 
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
+import Network.MQTT.Codec.Property (ByData (..), Properties)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Property (SubscriptionIdentifier)
 import Network.MQTT.Subscription (Subscription)
@@ -51,6 +54,7 @@ data SubscribeProperties = SubscribeProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
+  deriving (Properties) via ByData SubscribeProperties
 
 -- | Implemented via 'defaultSubscribeProperties'
 --

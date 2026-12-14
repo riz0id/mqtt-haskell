@@ -26,7 +26,7 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Connect (Connect (..), ConnectProperties (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as CA
-import Network.MQTT.Property (SessionExpiryInterval (..), TopicAliasMaximum (..))
+import Network.MQTT.Property (Authentication (..), SessionExpiryInterval (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..), reasonIsFailure)
 
 startConnect :: RequestId -> Connect -> Transition ()
@@ -48,7 +48,7 @@ connectingState requestId connect engine =
             , negotiatedReceiveMaxPacket = propMaximumPacketSize properties
             , negotiatedReceiveAliasMax = getTopicAliasMaximum (propTopicAliasMaximum properties)
             , negotiatedReceiveQuota = propReceiveMaximum properties
-            , negotiatedAuthMethod = propAuthenticationMethod properties
+            , negotiatedAuthMethod = propAuthenticationMethod (propAuthentication properties)
             , negotiatedProblemInfoOff = not (propRequestProblemInformation properties)
             , negotiatedConnectExpiry = propSessionExpiryInterval properties
             }
@@ -80,7 +80,7 @@ connectingState requestId connect engine =
       | otherwise = flight
     exchange
       | engineVersion engine == MQTT50
-      , not (Text.null (propAuthenticationMethod properties)) =
+      , not (Text.null (propAuthenticationMethod (propAuthentication properties))) =
           Exchange ConnectAuth ServerTurn
       | otherwise = NoExchange
 
@@ -110,7 +110,7 @@ receiveConnAck connAck = do
         closeConnAckError ConnAckReasonCodeInvalid
     | not (accepted result) ->
         closeWith (ClosedRefused connAck)
-    | CA.propAuthenticationMethod properties /= negotiatedAuthMethod (engineNegotiated engine) ->
+    | propAuthenticationMethod (CA.propAuthentication properties) /= negotiatedAuthMethod (engineNegotiated engine) ->
         closeConnAckError ConnAckAuthMethodMismatch
     | connAckSessionPresent connAck && not (sessionExists (engineSession engine)) ->
         closeConnAckError SessionPresentWithoutSession

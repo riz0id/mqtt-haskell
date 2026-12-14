@@ -26,7 +26,7 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (KeepAlive (..), PropertyIdentifier (..), ReasonString (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..), TopicAlias (..))
+import Network.MQTT.Property (Authentication (..), KeepAlive (..), PropertyIdentifier (..), ReasonString (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
 import Network.MQTT.Topic (Topic, TopicNameError (..), WildcardError (..))
@@ -72,7 +72,7 @@ tests =
         (PublishPacket (Publish False Nothing (msg "t" "" AtMostOnce False) {messageTopic = AliasOnly (TopicAlias 1)}))
         (UnsupportedInV311 "Topic Alias"),
       rejects "property string of 65,536 bytes" MQTT50
-        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthenticationMethod = Text.replicate 65536 "a"}}))
+        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthentication = def {propAuthenticationMethod = Text.replicate 65536 "a"}}}))
         (StringTooLong "Authentication Method" 65536),
       rejects "property string with U+0000" MQTT50
         (publish (withProps publishProps {Publish.propUserProperties = [("k", "a\0b")]}))
@@ -136,10 +136,10 @@ tests =
         (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propReceiveMaximum = ReceiveMaximum 0}}))
         (EncodeViolation (InvalidPropertyValue PropReceiveMaximum)),
       rejects "5.0 CONNECT with Authentication Data and no Authentication Method" MQTT50
-        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthenticationData = "x"}}))
+        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthentication = def {propAuthenticationData = "x"}}}))
         (EncodeViolation AuthDataWithoutMethod),
       accepts "5.0 CONNECT with Authentication Data and an Authentication Method" MQTT50
-        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthenticationMethod = "m", Connect.propAuthenticationData = "x"}})),
+        (ConnectPacket ((connectWith MQTT50) {connectProperties = connectProps {Connect.propAuthentication = Authentication {propAuthenticationData = "x", propAuthenticationMethod = "m"}}})),
       rejects "packet identifier 0" MQTT311
         (PubAckPacket (SomeAck (pid 0) (ReasonCode 0) def)) (EncodeViolation PacketIdentifierZero),
       rejects "topic filter with # not last" MQTT311

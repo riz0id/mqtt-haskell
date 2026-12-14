@@ -1,53 +1,100 @@
-{-# LANGUAGE DisambiguateRecordFields #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module Network.MQTT.Codec.Property
-  (
-    PropertyContext (..),
+  ( -- * Field
     Field,
     encodeFields,
-    connectFields,
-    willFields,
-    connAckFields,
-    publishFields,
-    ackFields,
-    subscribeFields,
-    unsubscribeFields,
-    disconnectFields,
-    authFields,
-    Entry,
-    parseEntries,
-    connectFromEntries,
-    willFromEntries,
-    connAckFromEntries,
-    publishFromEntries,
-    topicAliasFromEntries,
-    ackFromEntries,
-    subscribeFromEntries,
-    unsubscribeFromEntries,
-    disconnectFromEntries,
-    authFromEntries
+    -- * Property
+    Encoder,
+    Property (..),
+    SomeProperty (..),
+    propertyOf,
+    -- ** Properties
+    payloadFormatIndicator,
+    messageExpiryInterval,
+    contentType,
+    responseTopic,
+    correlationData,
+    subscriptionIdentifier,
+    sessionExpiryInterval,
+    assignedClientIdentifier,
+    serverKeepAlive,
+    authenticationMethod,
+    authenticationData,
+    requestProblemInformation,
+    willDelayInterval,
+    requestResponseInformation,
+    responseInformation,
+    serverReference,
+    reasonString,
+    receiveMaximum,
+    topicAliasMaximum,
+    topicAlias,
+    maximumQoS,
+    retainAvailable,
+    userProperty,
+    maximumPacketSize,
+    wildcardSubscriptionAvailable,
+    subscriptionIdentifierAvailable,
+    sharedSubscriptionAvailable,
+    -- * PropertyField
+    PropertyField (..),
+    fieldProperty,
+    focus,
+    insertBefore,
+    -- * Schema
+    Schema (..),
+    schemaEncode,
+    schemaParser,
+    authRule,
+    -- ** Data
+    dataSchema,
+    fieldIdentifier,
+    -- * Properties
+    Properties (..),
+    ByData (..),
+    propertyFields,
+    parseProperties
   )
 where
 
-import Control.DeepSeq (NFData (..))
-import Control.Monad (unless)
 import Control.Monad.Except (MonadError (..), liftEither)
+import Control.Monad.State.Strict (State, evalState, state)
 import Control.Monad.Trans.Class (lift)
 import Data.Attoparsec.ByteString qualified as AP
+import Data.Bifunctor (first)
+import Data.Bits (toIntegralSized)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.Data (Data)
-import Data.Default (def)
-import Data.IntMap.Strict (IntMap)
-import Data.IntMap.Strict qualified as IntMap
+import Data.Char (toUpper)
+import Data.Coerce (coerce)
+import Data.Data
+  ( Data,
+    Proxy (..),
+    TypeRep,
+    Typeable,
+    cast,
+    constrFields,
+    dataTypeOf,
+    fromConstr,
+    gmapM,
+    gmapQ,
+    gmapQi,
+    readConstr,
+    toConstr,
+    typeOf,
+    typeRep
+  )
+import Data.Default (Default (..))
+import Data.Foldable (asum, toList)
+import Data.Function (on)
+import Data.List (elemIndices, find, groupBy, sortOn)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word8)
 
-import GHC.Generics (Generic)
-import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
 import Network.MQTT.Codec.Primitive
   ( Parser,
@@ -68,45 +115,29 @@ import Network.MQTT.Codec.Primitive
   )
 import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId, qosToWord8)
 import Network.MQTT.Diagnostics (ProtocolError (..))
-import Network.MQTT.Topic (Topic (..), TopicNameError, mkTopicName, renderTopicName)
-import Network.MQTT.Packet.Ack qualified as Ack
-import Network.MQTT.Packet.Auth qualified as Auth
-import Network.MQTT.Packet.ConnAck qualified as ConnAck
-import Network.MQTT.Packet.Connect qualified as Connect
-import Network.MQTT.Packet.Disconnect qualified as Disconnect
-import Network.MQTT.Packet.Publish qualified as Publish
-import Network.MQTT.Packet.Subscribe qualified as Subscribe
-import Network.MQTT.Packet.Unsubscribe qualified as Unsubscribe
 import Network.MQTT.Property
-  ( KeepAlive (..),
+  ( Authentication (..),
+    KeepAlive (..),
     MessageExpiryInterval (..),
     PacketSize (..),
     PropertyIdentifier (..),
     ReasonString (..),
     ReceiveMaximum (..),
-    getMessageExpiryInterval,
     SessionExpiryInterval (..),
     SubscriptionIdentifier (..),
     TopicAlias (..),
     TopicAliasMaximum (..),
     WillDelayInterval (..),
+    getMessageExpiryInterval,
     integralToSubscriptionIdentifier,
     mkSubscriptionIdentifier,
-    propertyName
+    propertyIdentifierToWord8,
+    propertyName,
+    word8ToPropertyIdentifier
   )
+import Network.MQTT.Topic (Topic, TopicNameError, mkTopicName, renderTopicName)
 
-data PropertyContext
-  = ForConnect
-  | ForWill
-  | ForConnack
-  | ForPublish
-  | ForAck
-  | ForSubscribe
-  | ForUnsubscribe
-  | ForDisconnect
-  | ForAuth
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
-  deriving anyclass (NFData)
+-- Field -----------------------------------------------------------------------
 
 -- | A property to encode, and its value, or the reason the value cannot be
 -- encoded.
@@ -121,123 +152,217 @@ encodeFields name fields = do
   pure (len <> body)
   where
     entry :: MonadError EncodeError n => Field -> n ByteString
-    entry (property, value) = ByteString.cons (propertyId property) <$> liftEither value
+    entry (property, value) = ByteString.cons (propertyIdentifierToWord8 property) <$> liftEither value
+
+-- Property --------------------------------------------------------------------
 
 -- | The encoder of a property's value. Its first argument names the property
 -- in the error.
 type Encoder a = Text -> a -> Either EncodeError ByteString
 
-whenNot :: Eq a => a -> PropertyIdentifier -> Encoder a -> a -> [Field]
-whenNot d property enc x
-  | x == d = []
-  | otherwise = [field property enc x]
+-- | A property of Table 2-4 (v5 §2.2.2.2): its identifier, and how its value
+-- is written and read. The decoder parses the value and then checks it, so a
+-- value that parses and breaks a rule is a 'Left' that the bytes after it
+-- are still parsed past.
+data Property a = Property
+  { propertyIdentifier :: PropertyIdentifier
+  , propertyEncode :: Encoder a
+  , propertyDecode :: Parser (Either DecodeError a)
+  }
 
-whenJust :: PropertyIdentifier -> Encoder a -> Maybe a -> [Field]
-whenJust property enc = maybe [] (\x -> [field property enc x])
+-- | A property of some type of value.
+data SomeProperty = forall v. (Eq v, Typeable v) => SomeProperty (Property v)
 
-each :: PropertyIdentifier -> Encoder a -> [a] -> [Field]
-each property enc = map (field property enc)
+-- | The property with this identifier.
+propertyOf :: PropertyIdentifier -> SomeProperty
+propertyOf property =
+  case property of
+    PropPayloadFormatIndicator -> SomeProperty payloadFormatIndicator
+    PropMessageExpiryInterval -> SomeProperty messageExpiryInterval
+    PropContentType -> SomeProperty contentType
+    PropResponseTopic -> SomeProperty responseTopic
+    PropCorrelationData -> SomeProperty correlationData
+    PropSubscriptionIdentifier -> SomeProperty subscriptionIdentifier
+    PropSessionExpiryInterval -> SomeProperty sessionExpiryInterval
+    PropAssignedClientIdentifier -> SomeProperty assignedClientIdentifier
+    PropServerKeepAlive -> SomeProperty serverKeepAlive
+    PropAuthenticationMethod -> SomeProperty authenticationMethod
+    PropAuthenticationData -> SomeProperty authenticationData
+    PropRequestProblemInformation -> SomeProperty requestProblemInformation
+    PropWillDelayInterval -> SomeProperty willDelayInterval
+    PropRequestResponseInformation -> SomeProperty requestResponseInformation
+    PropResponseInformation -> SomeProperty responseInformation
+    PropServerReference -> SomeProperty serverReference
+    PropReasonString -> SomeProperty reasonString
+    PropReceiveMaximum -> SomeProperty receiveMaximum
+    PropTopicAliasMaximum -> SomeProperty topicAliasMaximum
+    PropTopicAlias -> SomeProperty topicAlias
+    PropMaximumQoS -> SomeProperty maximumQoS
+    PropRetainAvailable -> SomeProperty retainAvailable
+    PropUserProperty -> SomeProperty userProperty
+    PropMaximumPacketSize -> SomeProperty maximumPacketSize
+    PropWildcardSubscriptionAvailable -> SomeProperty wildcardSubscriptionAvailable
+    PropSubscriptionIdentifierAvailable -> SomeProperty subscriptionIdentifierAvailable
+    PropSharedSubscriptionAvailable -> SomeProperty sharedSubscriptionAvailable
 
-field :: PropertyIdentifier -> Encoder a -> a -> Field
-field property enc x = (property, enc (propertyName property) x)
+-- A property that every value of its wire type is valid for.
+plain :: PropertyIdentifier -> Encoder a -> Parser a -> Property a
+plain property enc parser = Property property enc (Right <$> parser)
 
-connectFields :: Connect.ConnectProperties -> [Field]
-connectFields c@Connect.ConnectProperties {Connect.propUserProperties = users} =
-  concat
-    [ whenNot SessionEndsOnClose PropSessionExpiryInterval sessionExpiry (Connect.propSessionExpiryInterval c),
-      whenNot Text.empty PropAuthenticationMethod putString (Connect.propAuthenticationMethod c),
-      whenNot ByteString.empty PropAuthenticationData putBinary (Connect.propAuthenticationData c),
-      whenNot True PropRequestProblemInformation flag (Connect.propRequestProblemInformation c),
-      whenNot False PropRequestResponseInformation flag (Connect.propRequestResponseInformation c),
-      whenNot def PropReceiveMaximum receiveMaximum (Connect.propReceiveMaximum c),
-      whenNot def PropTopicAliasMaximum topicAliasMaximum (Connect.propTopicAliasMaximum c),
-      each PropUserProperty putStringPair users,
-      whenNot def PropMaximumPacketSize packetSize (Connect.propMaximumPacketSize c)
-    ]
+-- A property that some values of its wire type are not valid for.
+checked :: PropertyIdentifier -> Encoder a -> Parser w -> (w -> Either DecodeError a) -> Property a
+checked property enc parser check = Property property enc (check <$> parser)
 
-willFields :: Connect.WillProperties -> [Field]
-willFields w@Connect.WillProperties {Connect.propUserProperties = users} =
-  concat
-    [ whenNot False PropPayloadFormatIndicator flag (Connect.propPayloadFormatIndicator w),
-      whenNot def PropMessageExpiryInterval messageExpiry (Connect.propMessageExpiryInterval w),
-      whenJust PropContentType putString (Connect.propContentType w),
-      whenJust PropResponseTopic topicNameString (Connect.propResponseTopic w),
-      whenJust PropCorrelationData putBinary (Connect.propCorrelationData w),
-      whenNot def PropWillDelayInterval willDelayInterval (Connect.propWillDelayInterval w),
-      each PropUserProperty putStringPair users
-    ]
+-- A property that is 0 or 1. Any other value is a Protocol Error.
+available :: PropertyIdentifier -> Property Bool
+available property = checked property flag parseWord8 (flagValue (ProtocolViolation (InvalidPropertyValue property)))
 
-connAckFields :: ConnAck.ConnAckProperties -> [Field]
-connAckFields a =
-  concat
-    [ whenJust PropSessionExpiryInterval sessionExpiry (ConnAck.propSessionExpiryInterval a),
-      whenNot def PropAssignedClientIdentifier clientIdString (ConnAck.propAssignedClientIdentifier a),
-      whenJust PropServerKeepAlive keepAlive (ConnAck.propServerKeepAlive a),
-      whenNot Text.empty PropAuthenticationMethod putString (ConnAck.propAuthenticationMethod a),
-      whenNot ByteString.empty PropAuthenticationData putBinary (ConnAck.propAuthenticationData a),
-      whenNot Text.empty PropResponseInformation putString (ConnAck.propResponseInformation a),
-      whenNot Text.empty PropServerReference putString (ConnAck.propServerReference a),
-      whenJust PropReasonString putString (getReasonString (ConnAck.propReasonString a)),
-      whenNot def PropReceiveMaximum receiveMaximum (ConnAck.propReceiveMaximum a),
-      whenNot def PropTopicAliasMaximum topicAliasMaximum (ConnAck.propTopicAliasMaximum a),
-      whenNot ExactlyOnce PropMaximumQoS qosByte (ConnAck.propMaximumQoS a),
-      whenNot True PropRetainAvailable flag (ConnAck.propRetainAvailable a),
-      each PropUserProperty putStringPair (ConnAck.propUserProperties a),
-      whenNot def PropMaximumPacketSize packetSize (ConnAck.propMaximumPacketSize a),
-      whenNot True PropWildcardSubscriptionAvailable flag (ConnAck.propWildcardSubscriptionAvailable a),
-      whenNot True PropSubscriptionIdentifierAvailable flag (ConnAck.propSubscriptionIdentifierAvailable a),
-      whenNot True PropSharedSubscriptionAvailable flag (ConnAck.propSharedSubscriptionAvailable a)
-    ]
+-- Property - Properties -------------------------------------------------------
 
-publishFields :: Maybe TopicAlias -> Publish.PublishProperties -> [Field]
-publishFields alias p =
-  concat
-    [ whenNot False PropPayloadFormatIndicator flag (Publish.propPayloadFormatIndicator p),
-      whenNot def PropMessageExpiryInterval messageExpiry (Publish.propMessageExpiryInterval p),
-      whenJust PropContentType putString (Publish.propContentType p),
-      whenJust PropResponseTopic topicNameString (Publish.propResponseTopic p),
-      whenJust PropCorrelationData putBinary (Publish.propCorrelationData p),
-      each PropSubscriptionIdentifier subscriptionIdentifier (Publish.propSubscriptionIdentifiers p),
-      whenNot NoTopicAlias PropTopicAlias topicAlias (fromMaybe NoTopicAlias alias),
-      each PropUserProperty putStringPair (Publish.propUserProperties p)
-    ]
+payloadFormatIndicator :: Property Bool
+payloadFormatIndicator = checked PropPayloadFormatIndicator flag parseWord8 (flagValue (invalid PropPayloadFormatIndicator))
 
-ackFields :: Ack.AckProperties -> [Field]
-ackFields a =
-  whenJust PropReasonString putString (getReasonString (Ack.propReasonString a))
-    ++ each PropUserProperty putStringPair (Ack.propUserProperties a)
+messageExpiryInterval :: Property MessageExpiryInterval
+messageExpiryInterval = plain PropMessageExpiryInterval enc (MessageExpiryInterval <$> parseWord32)
+  where
+    enc :: Encoder MessageExpiryInterval
+    enc name = word32 name . fromMaybe 0 . getMessageExpiryInterval
 
-subscribeFields :: Subscribe.SubscribeProperties -> [Field]
-subscribeFields s =
-  whenNot NoSubscriptionIdentifier PropSubscriptionIdentifier subscriptionIdentifier (Subscribe.propSubscriptionIdentifier s)
-    ++ each PropUserProperty putStringPair (Subscribe.propUserProperties s)
+contentType :: Property Text
+contentType = plain PropContentType putString parseString
 
-unsubscribeFields :: Unsubscribe.UnsubscribeProperties -> [Field]
-unsubscribeFields u = each PropUserProperty putStringPair (Unsubscribe.propUserProperties u)
+-- | A Response Topic must be a valid topic name, so one with a wildcard is a
+-- Protocol Error (v5 §3.3.2.3.5).
+responseTopic :: Property Topic
+responseTopic = checked PropResponseTopic enc parseString check
+  where
+    enc :: Encoder Topic
+    enc name = putString name . renderTopicName
 
-disconnectFields :: Disconnect.DisconnectProperties -> [Field]
-disconnectFields d =
-  concat
-    [ whenJust PropSessionExpiryInterval sessionExpiry (Disconnect.propSessionExpiryInterval d),
-      whenNot Text.empty PropServerReference putString (Disconnect.propServerReference d),
-      whenJust PropReasonString putString (getReasonString (Disconnect.propReasonString d)),
-      each PropUserProperty putStringPair (Disconnect.propUserProperties d)
-    ]
+    check :: Text -> Either DecodeError Topic
+    check txt = first (const (ProtocolViolation (InvalidPropertyValue PropResponseTopic))) (mkTopicName txt :: Either TopicNameError Topic)
 
-authFields :: Auth.AuthProperties -> [Field]
-authFields a =
-  concat
-    [ whenNot Text.empty PropAuthenticationMethod putString (Auth.propAuthenticationMethod a),
-      whenNot ByteString.empty PropAuthenticationData putBinary (Auth.propAuthenticationData a),
-      whenJust PropReasonString putString (getReasonString (Auth.propReasonString a)),
-      each PropUserProperty putStringPair (Auth.propUserProperties a)
-    ]
+correlationData :: Property ByteString
+correlationData = plain PropCorrelationData putBinary parseBinary
+
+-- | A Subscription Identifier is from 1 to 268,435,455 (v5 §3.8.2.1.2).
+subscriptionIdentifier :: Property SubscriptionIdentifier
+subscriptionIdentifier = checked PropSubscriptionIdentifier enc parseVarInt check
+  where
+    enc :: Encoder SubscriptionIdentifier
+    enc _ identifier =
+      maybe (Left (EncodeViolation (InvalidPropertyValue PropSubscriptionIdentifier))) Right do
+        valid <- mkSubscriptionIdentifier (getSubscriptionIdentifier identifier)
+        encodeVarInt (fromIntegral (getSubscriptionIdentifier valid))
+
+    check :: Int -> Either DecodeError SubscriptionIdentifier
+    check = maybe (Left (ProtocolViolation (InvalidPropertyValue PropSubscriptionIdentifier))) Right . integralToSubscriptionIdentifier
+
+sessionExpiryInterval :: Property SessionExpiryInterval
+sessionExpiryInterval = plain PropSessionExpiryInterval enc (SessionExpiryInterval <$> parseWord32)
+  where
+    enc :: Encoder SessionExpiryInterval
+    enc name = word32 name . getSessionExpiryInterval
+
+assignedClientIdentifier :: Property ClientId
+assignedClientIdentifier = checked PropAssignedClientIdentifier enc parseString check
+  where
+    enc :: Encoder ClientId
+    enc name = putString name . getClientId
+
+    check :: Text -> Either DecodeError ClientId
+    check txt = first (const (invalid PropAssignedClientIdentifier)) (mkClientId txt :: Either ClientIdError ClientId)
+
+serverKeepAlive :: Property KeepAlive
+serverKeepAlive = plain PropServerKeepAlive enc (KeepAlive <$> parseWord16)
+  where
+    enc :: Encoder KeepAlive
+    enc name = word16 name . getKeepAlive
+
+authenticationMethod :: Property Text
+authenticationMethod = plain PropAuthenticationMethod putString parseString
+
+authenticationData :: Property ByteString
+authenticationData = plain PropAuthenticationData putBinary parseBinary
+
+requestProblemInformation :: Property Bool
+requestProblemInformation = available PropRequestProblemInformation
+
+willDelayInterval :: Property WillDelayInterval
+willDelayInterval = plain PropWillDelayInterval enc (WillDelayInterval <$> parseWord32)
+  where
+    enc :: Encoder WillDelayInterval
+    enc name = word32 name . getWillDelayInterval
+
+requestResponseInformation :: Property Bool
+requestResponseInformation = available PropRequestResponseInformation
+
+responseInformation :: Property Text
+responseInformation = plain PropResponseInformation putString parseString
+
+serverReference :: Property Text
+serverReference = plain PropServerReference putString parseString
+
+reasonString :: Property ReasonString
+reasonString = plain PropReasonString enc (ReasonString . Just <$> parseString)
+  where
+    enc :: Encoder ReasonString
+    enc name = putString name . fromMaybe Text.empty . getReasonString
+
+-- | A Receive Maximum of 0 is a Protocol Error (v5 §3.1.2.11.3).
+receiveMaximum :: Property ReceiveMaximum
+receiveMaximum = checked PropReceiveMaximum enc parseWord16 (fmap ReceiveMaximum . require (InvalidPropertyValue PropReceiveMaximum) (/= 0))
+  where
+    enc :: Encoder ReceiveMaximum
+    enc _ (ReceiveMaximum 0) = Left (EncodeViolation (InvalidPropertyValue PropReceiveMaximum))
+    enc name r = word16 name (getReceiveMaximum r)
+
+topicAliasMaximum :: Property TopicAliasMaximum
+topicAliasMaximum = plain PropTopicAliasMaximum enc (TopicAliasMaximum <$> parseWord16)
+  where
+    enc :: Encoder TopicAliasMaximum
+    enc name = word16 name . getTopicAliasMaximum
+
+topicAlias :: Property TopicAlias
+topicAlias = checked PropTopicAlias enc parseWord16 (fmap TopicAlias . require TopicAliasZero (/= 0))
+  where
+    enc :: Encoder TopicAlias
+    enc name = word16 name . getTopicAlias
+
+maximumQoS :: Property QoS
+maximumQoS = checked PropMaximumQoS enc parseWord8 check
+  where
+    enc :: Encoder QoS
+    enc _ = Right . ByteString.singleton . qosToWord8
+
+    check :: Word8 -> Either DecodeError QoS
+    check 0 = pure AtMostOnce
+    check 1 = pure AtLeastOnce
+    check _ = Left (ProtocolViolation (InvalidPropertyValue PropMaximumQoS))
+
+retainAvailable :: Property Bool
+retainAvailable = available PropRetainAvailable
+
+userProperty :: Property (Text, Text)
+userProperty = plain PropUserProperty putStringPair parseStringPair
+
+maximumPacketSize :: Property PacketSize
+maximumPacketSize = checked PropMaximumPacketSize enc parseWord32 (fmap PacketSize . require (InvalidPropertyValue PropMaximumPacketSize) (/= 0))
+  where
+    enc :: Encoder PacketSize
+    enc name = word32 name . getPacketSize
+
+wildcardSubscriptionAvailable :: Property Bool
+wildcardSubscriptionAvailable = available PropWildcardSubscriptionAvailable
+
+subscriptionIdentifierAvailable :: Property Bool
+subscriptionIdentifierAvailable = available PropSubscriptionIdentifierAvailable
+
+sharedSubscriptionAvailable :: Property Bool
+sharedSubscriptionAvailable = available PropSharedSubscriptionAvailable
 
 flag :: Encoder Bool
 flag _ b = Right (ByteString.singleton (if b then 1 else 0))
-
-qosByte :: Encoder QoS
-qosByte _ = Right . ByteString.singleton . qosToWord8
 
 word16 :: Encoder Word16
 word16 _ = Right . encodeWord16
@@ -245,368 +370,10 @@ word16 _ = Right . encodeWord16
 word32 :: Encoder Word32
 word32 _ = Right . encodeWord32
 
-sessionExpiry :: Encoder SessionExpiryInterval
-sessionExpiry name = word32 name . getSessionExpiryInterval
-
-keepAlive :: Encoder KeepAlive
-keepAlive name = word16 name . getKeepAlive
-
--- | A Receive Maximum of 0 is a Protocol Error (v5 §3.1.2.11.3).
-receiveMaximum :: Encoder ReceiveMaximum
-receiveMaximum _ (ReceiveMaximum 0) = Left (EncodeViolation (InvalidPropertyValue PropReceiveMaximum))
-receiveMaximum name r = word16 name (getReceiveMaximum r)
-
-packetSize :: Encoder PacketSize
-packetSize name = word32 name . getPacketSize
-
-topicAlias :: Encoder TopicAlias
-topicAlias name = word16 name . getTopicAlias
-
-messageExpiry :: Encoder MessageExpiryInterval
-messageExpiry name = word32 name . fromMaybe 0 . getMessageExpiryInterval
-
--- | A Subscription Identifier is from 1 to 268,435,455 (v5 §3.8.2.1.2).
-subscriptionIdentifier :: Encoder SubscriptionIdentifier
-subscriptionIdentifier _ identifier =
-  maybe (Left (EncodeViolation (InvalidPropertyValue PropSubscriptionIdentifier))) Right do
-    valid <- mkSubscriptionIdentifier (getSubscriptionIdentifier identifier)
-    encodeVarInt (fromIntegral (getSubscriptionIdentifier valid))
-
-topicAliasMaximum :: Encoder TopicAliasMaximum
-topicAliasMaximum name = word16 name . getTopicAliasMaximum
-
-willDelayInterval :: Encoder WillDelayInterval
-willDelayInterval name = word32 name . getWillDelayInterval
-
-clientIdString :: Encoder ClientId
-clientIdString name = putString name . getClientId
-
-topicNameString :: Encoder Topic
-topicNameString name = putString name . renderTopicName
-
-data PropertyValue
-  = PByte Word8
-  | PWord16 Word16
-  | PWord32 Word32
-  | PVarInt Int
-  | PString Text
-  | PBinary ByteString
-  | PStringPair Text Text
-  deriving stock (Data, Generic, Lift)
-  deriving anyclass (NFData)
-
-type Entry = (Word8, PropertyValue)
-
-parseEntries :: PropertyContext -> Parser [Entry]
-parseEntries ctx = do
-  n <- parseVarInt
-  body <- lift (AP.take n)
-  liftEither (parseWhole (entries ctx) body)
-
-entries :: PropertyContext -> Parser [Entry]
-entries ctx = do
-  done <- lift AP.atEnd
-  if done
-    then pure []
-    else do
-      ident <- parseVarInt
-      rule <- maybe (throwError (MalformedPacket "unknown property identifier")) pure (IntMap.lookup ident rules)
-      unless (ctx `elem` ruleContexts rule) (throwError (MalformedPacket "property not allowed in this packet"))
-      value <- ruleParser rule
-      ((ruleId rule, value) :) <$> entries ctx
-
-data Rule = Rule
-  { ruleId :: Word8
-  , ruleContexts :: [PropertyContext]
-  , ruleParser :: Parser PropertyValue
-  }
-  deriving stock (Generic)
-
--- | The parser is a function, so only its outermost constructor is forced.
-instance NFData Rule where
-  rnf (Rule i cs p) = rnf i `seq` rnf cs `seq` p `seq` ()
-
--- | The identifier of a property, the contexts it may appear in, and the
--- parser of its value.
-propertyRule :: PropertyIdentifier -> Rule
-propertyRule property =
-  case property of
-    PropPayloadFormatIndicator -> Rule 0x01 [ForPublish, ForWill] (PByte <$> parseWord8)
-    PropMessageExpiryInterval -> Rule 0x02 [ForPublish, ForWill] (PWord32 <$> parseWord32)
-    PropContentType -> Rule 0x03 [ForPublish, ForWill] (PString <$> parseString)
-    PropResponseTopic -> Rule 0x08 [ForPublish, ForWill] (PString <$> parseString)
-    PropCorrelationData -> Rule 0x09 [ForPublish, ForWill] (PBinary <$> parseBinary)
-    PropSubscriptionIdentifier -> Rule 0x0B [ForPublish, ForSubscribe] (PVarInt <$> parseVarInt)
-    PropSessionExpiryInterval -> Rule 0x11 [ForConnect, ForConnack, ForDisconnect] (PWord32 <$> parseWord32)
-    PropAssignedClientIdentifier -> Rule 0x12 [ForConnack] (PString <$> parseString)
-    PropServerKeepAlive -> Rule 0x13 [ForConnack] (PWord16 <$> parseWord16)
-    PropAuthenticationMethod -> Rule 0x15 [ForConnect, ForConnack, ForAuth] (PString <$> parseString)
-    PropAuthenticationData -> Rule 0x16 [ForConnect, ForConnack, ForAuth] (PBinary <$> parseBinary)
-    PropRequestProblemInformation -> Rule 0x17 [ForConnect] (PByte <$> parseWord8)
-    PropWillDelayInterval -> Rule 0x18 [ForWill] (PWord32 <$> parseWord32)
-    PropRequestResponseInformation -> Rule 0x19 [ForConnect] (PByte <$> parseWord8)
-    PropResponseInformation -> Rule 0x1A [ForConnack] (PString <$> parseString)
-    PropServerReference -> Rule 0x1C [ForConnack, ForDisconnect] (PString <$> parseString)
-    PropReasonString -> Rule 0x1F [ForConnack, ForAck, ForDisconnect, ForAuth] (PString <$> parseString)
-    PropReceiveMaximum -> Rule 0x21 [ForConnect, ForConnack] (PWord16 <$> parseWord16)
-    PropTopicAliasMaximum -> Rule 0x22 [ForConnect, ForConnack] (PWord16 <$> parseWord16)
-    PropTopicAlias -> Rule 0x23 [ForPublish] (PWord16 <$> parseWord16)
-    PropMaximumQoS -> Rule 0x24 [ForConnack] (PByte <$> parseWord8)
-    PropRetainAvailable -> Rule 0x25 [ForConnack] (PByte <$> parseWord8)
-    PropUserProperty -> Rule 0x26 [minBound .. maxBound] (uncurry PStringPair <$> parseStringPair)
-    PropMaximumPacketSize -> Rule 0x27 [ForConnect, ForConnack] (PWord32 <$> parseWord32)
-    PropWildcardSubscriptionAvailable -> Rule 0x28 [ForConnack] (PByte <$> parseWord8)
-    PropSubscriptionIdentifierAvailable -> Rule 0x29 [ForConnack] (PByte <$> parseWord8)
-    PropSharedSubscriptionAvailable -> Rule 0x2A [ForConnack] (PByte <$> parseWord8)
-
-propertyId :: PropertyIdentifier -> Word8
-propertyId = ruleId . propertyRule
-
-rules :: IntMap Rule
-rules = IntMap.fromList [(fromIntegral (ruleId rule), rule) | rule <- map propertyRule [minBound .. maxBound]]
-
-once :: PropertyIdentifier -> (PropertyValue -> Either DecodeError a) -> [Entry] -> Either DecodeError (Maybe a)
-once property p es = case [v | (i, v) <- es, i == propertyId property] of
-  [] -> Right Nothing
-  [v] -> Just <$> p v
-  _ -> Left (duplicate property)
-
-repeated :: PropertyIdentifier -> (PropertyValue -> Either DecodeError a) -> [Entry] -> Either DecodeError [a]
-repeated property p es = traverse p [v | (i, v) <- es, i == propertyId property]
-
-asByte :: PropertyValue -> Either DecodeError Word8
-asByte (PByte b) = Right b
-asByte _ = Left unexpectedShape
-
-asWord16 :: PropertyValue -> Either DecodeError Word16
-asWord16 (PWord16 n) = Right n
-asWord16 _ = Left unexpectedShape
-
-asWord32 :: PropertyValue -> Either DecodeError Word32
-asWord32 (PWord32 n) = Right n
-asWord32 _ = Left unexpectedShape
-
-asVarInt :: PropertyValue -> Either DecodeError Int
-asVarInt (PVarInt n) = Right n
-asVarInt _ = Left unexpectedShape
-
-asText :: PropertyValue -> Either DecodeError Text
-asText (PString t) = Right t
-asText _ = Left unexpectedShape
-
-asBinary :: PropertyValue -> Either DecodeError ByteString
-asBinary (PBinary b) = Right b
-asBinary _ = Left unexpectedShape
-
-asStringPair :: PropertyValue -> Either DecodeError (Text, Text)
-asStringPair (PStringPair k v) = Right (k, v)
-asStringPair _ = Left unexpectedShape
-
--- | A value of the wrong shape for its identifier. 'propertyRule' gives each
--- identifier one shape, so this is not reached.
-unexpectedShape :: DecodeError
-unexpectedShape = MalformedPacket "unexpected property value"
-
-sessionExpiryValue :: PropertyValue -> Either DecodeError SessionExpiryInterval
-sessionExpiryValue = fmap SessionExpiryInterval . asWord32
-
-keepAliveValue :: PropertyValue -> Either DecodeError KeepAlive
-keepAliveValue = fmap KeepAlive . asWord16
-
-messageExpiryValue :: PropertyValue -> Either DecodeError MessageExpiryInterval
-messageExpiryValue = fmap MessageExpiryInterval . asWord32
-
-topicAliasMaximumValue :: PropertyValue -> Either DecodeError TopicAliasMaximum
-topicAliasMaximumValue = fmap TopicAliasMaximum . asWord16
-
-willDelayIntervalValue :: PropertyValue -> Either DecodeError WillDelayInterval
-willDelayIntervalValue = fmap WillDelayInterval . asWord32
-
--- | A Response Topic must be a valid topic name, so one with a wildcard is a
--- Protocol Error (v5 §3.3.2.3.5).
-responseTopicValue :: PropertyValue -> Either DecodeError Topic
-responseTopicValue v = do
-  txt <- asText v
-  case mkTopicName txt :: Either TopicNameError Topic of
-    Left _ -> Left (ProtocolViolation (InvalidPropertyValue PropResponseTopic))
-    Right topic -> pure topic
-
-assignedClientIdValue :: PropertyValue -> Either DecodeError ClientId
-assignedClientIdValue v = do
-  txt <- asText v
-  case mkClientId txt :: Either ClientIdError ClientId of
-    Left _ -> Left (invalid PropAssignedClientIdentifier)
-    Right cid -> pure cid
-
-receiveMaximumValue :: PropertyValue -> Either DecodeError ReceiveMaximum
-receiveMaximumValue v = ReceiveMaximum <$> (asWord16 v >>= require (InvalidPropertyValue PropReceiveMaximum) (/= 0))
-
-packetSizeValue :: PropertyValue -> Either DecodeError PacketSize
-packetSizeValue v = PacketSize <$> (asWord32 v >>= require (InvalidPropertyValue PropMaximumPacketSize) (/= 0))
-
-topicAliasValue :: PropertyValue -> Either DecodeError TopicAlias
-topicAliasValue v = TopicAlias <$> (asWord16 v >>= requireTopicAlias)
-
-subscriptionIdentifierValue :: PropertyValue -> Either DecodeError SubscriptionIdentifier
-subscriptionIdentifierValue v = do
-  n <- asVarInt v
-  maybe (Left (ProtocolViolation (InvalidPropertyValue PropSubscriptionIdentifier))) pure (integralToSubscriptionIdentifier n)
-
-connectFromEntries :: [Entry] -> Either DecodeError Connect.ConnectProperties
-connectFromEntries es = do
-  sessionExpiryV <- once PropSessionExpiryInterval sessionExpiryValue es
-  authMethod <- once PropAuthenticationMethod asText es
-  authData <- once PropAuthenticationData asBinary es
-  requireAuthMethod authMethod authData
-  problemInfo <- once PropRequestProblemInformation (flagValue (ProtocolViolation (InvalidPropertyValue PropRequestProblemInformation))) es
-  responseInfo <- once PropRequestResponseInformation (flagValue (ProtocolViolation (InvalidPropertyValue PropRequestResponseInformation))) es
-  receiveMax <- once PropReceiveMaximum receiveMaximumValue es
-  aliasMax <- once PropTopicAliasMaximum topicAliasMaximumValue es
-  users <- repeated PropUserProperty asStringPair es
-  maxPacket <- once PropMaximumPacketSize packetSizeValue es
-  pure
-    Connect.ConnectProperties
-      { Connect.propSessionExpiryInterval = fromMaybe SessionEndsOnClose sessionExpiryV,
-        Connect.propAuthenticationMethod = fromMaybe Text.empty authMethod,
-        Connect.propAuthenticationData = fromMaybe ByteString.empty authData,
-        Connect.propRequestProblemInformation = fromMaybe True problemInfo,
-        Connect.propRequestResponseInformation = fromMaybe False responseInfo,
-        Connect.propReceiveMaximum = fromMaybe def receiveMax,
-        Connect.propTopicAliasMaximum = fromMaybe def aliasMax,
-        Connect.propUserProperties = users,
-        Connect.propMaximumPacketSize = fromMaybe def maxPacket
-      }
-
-willFromEntries :: [Entry] -> Either DecodeError Connect.WillProperties
-willFromEntries es = do
-  payloadFormat <- once PropPayloadFormatIndicator (flagValue (invalid PropPayloadFormatIndicator)) es
-  expiry <- once PropMessageExpiryInterval messageExpiryValue es
-  contentType <- once PropContentType asText es
-  responseTopic <- once PropResponseTopic responseTopicValue es
-  correlation <- once PropCorrelationData asBinary es
-  willDelay <- once PropWillDelayInterval willDelayIntervalValue es
-  users <- repeated PropUserProperty asStringPair es
-  pure
-    Connect.WillProperties
-      { Connect.propPayloadFormatIndicator = fromMaybe False payloadFormat,
-        Connect.propMessageExpiryInterval = fromMaybe NoMessageExpiryInterval expiry,
-        Connect.propContentType = contentType,
-        Connect.propResponseTopic = responseTopic,
-        Connect.propCorrelationData = correlation,
-        Connect.propWillDelayInterval = fromMaybe def willDelay,
-        Connect.propUserProperties = users
-      }
-
-connAckFromEntries :: [Entry] -> Either DecodeError ConnAck.ConnAckProperties
-connAckFromEntries es = do
-  sessionExpiryV <- once PropSessionExpiryInterval sessionExpiryValue es
-  clientId <- once PropAssignedClientIdentifier assignedClientIdValue es
-  serverKeepAlive <- once PropServerKeepAlive keepAliveValue es
-  authMethod <- once PropAuthenticationMethod asText es
-  authData <- once PropAuthenticationData asBinary es
-  requireAuthMethod authMethod authData
-  responseInfo <- once PropResponseInformation asText es
-  serverRef <- once PropServerReference asText es
-  reasonString <- once PropReasonString asText es
-  receiveMax <- once PropReceiveMaximum receiveMaximumValue es
-  aliasMax <- once PropTopicAliasMaximum topicAliasMaximumValue es
-  maxQoS <- once PropMaximumQoS maximumQoSValue es
-  retain <- once PropRetainAvailable (flagValue (ProtocolViolation (InvalidPropertyValue PropRetainAvailable))) es
-  users <- repeated PropUserProperty asStringPair es
-  maxPacket <- once PropMaximumPacketSize packetSizeValue es
-  wildcard <- once PropWildcardSubscriptionAvailable (flagValue (ProtocolViolation (InvalidPropertyValue PropWildcardSubscriptionAvailable))) es
-  subIdAvailable <- once PropSubscriptionIdentifierAvailable (flagValue (ProtocolViolation (InvalidPropertyValue PropSubscriptionIdentifierAvailable))) es
-  shared <- once PropSharedSubscriptionAvailable (flagValue (ProtocolViolation (InvalidPropertyValue PropSharedSubscriptionAvailable))) es
-  pure
-    ConnAck.ConnAckProperties
-      { ConnAck.propSessionExpiryInterval = sessionExpiryV,
-        ConnAck.propAssignedClientIdentifier = fromMaybe def clientId,
-        ConnAck.propServerKeepAlive = serverKeepAlive,
-        ConnAck.propAuthenticationMethod = fromMaybe Text.empty authMethod,
-        ConnAck.propAuthenticationData = fromMaybe ByteString.empty authData,
-        ConnAck.propResponseInformation = fromMaybe Text.empty responseInfo,
-        ConnAck.propServerReference = fromMaybe Text.empty serverRef,
-        ConnAck.propReasonString = ReasonString reasonString,
-        ConnAck.propReceiveMaximum = fromMaybe def receiveMax,
-        ConnAck.propTopicAliasMaximum = fromMaybe def aliasMax,
-        ConnAck.propMaximumQoS = fromMaybe ExactlyOnce maxQoS,
-        ConnAck.propRetainAvailable = fromMaybe True retain,
-        ConnAck.propUserProperties = users,
-        ConnAck.propMaximumPacketSize = fromMaybe def maxPacket,
-        ConnAck.propWildcardSubscriptionAvailable = fromMaybe True wildcard,
-        ConnAck.propSubscriptionIdentifierAvailable = fromMaybe True subIdAvailable,
-        ConnAck.propSharedSubscriptionAvailable = fromMaybe True shared
-      }
-
-publishFromEntries :: [Entry] -> Either DecodeError Publish.PublishProperties
-publishFromEntries es = do
-  payloadFormat <- once PropPayloadFormatIndicator (flagValue (invalid PropPayloadFormatIndicator)) es
-  expiry <- once PropMessageExpiryInterval messageExpiryValue es
-  contentType <- once PropContentType asText es
-  responseTopic <- once PropResponseTopic responseTopicValue es
-  correlation <- once PropCorrelationData asBinary es
-  subIds <- repeated PropSubscriptionIdentifier subscriptionIdentifierValue es
-  users <- repeated PropUserProperty asStringPair es
-  pure
-    Publish.PublishProperties
-      { Publish.propPayloadFormatIndicator = fromMaybe False payloadFormat,
-        Publish.propMessageExpiryInterval = fromMaybe NoMessageExpiryInterval expiry,
-        Publish.propContentType = contentType,
-        Publish.propResponseTopic = responseTopic,
-        Publish.propCorrelationData = correlation,
-        Publish.propSubscriptionIdentifiers = subIds,
-        Publish.propUserProperties = users
-      }
-
--- | The Topic Alias of a PUBLISH, which is kept apart from its properties.
-topicAliasFromEntries :: [Entry] -> Either DecodeError (Maybe TopicAlias)
-topicAliasFromEntries = once PropTopicAlias topicAliasValue
-
-ackFromEntries :: [Entry] -> Either DecodeError Ack.AckProperties
-ackFromEntries es = do
-  reasonString <- once PropReasonString asText es
-  users <- repeated PropUserProperty asStringPair es
-  pure Ack.AckProperties {Ack.propReasonString = ReasonString reasonString, Ack.propUserProperties = users}
-
-subscribeFromEntries :: [Entry] -> Either DecodeError Subscribe.SubscribeProperties
-subscribeFromEntries es = do
-  subId <- once PropSubscriptionIdentifier subscriptionIdentifierValue es
-  users <- repeated PropUserProperty asStringPair es
-  pure Subscribe.SubscribeProperties {Subscribe.propSubscriptionIdentifier = fromMaybe NoSubscriptionIdentifier subId, Subscribe.propUserProperties = users}
-
-unsubscribeFromEntries :: [Entry] -> Either DecodeError Unsubscribe.UnsubscribeProperties
-unsubscribeFromEntries es = do
-  users <- repeated PropUserProperty asStringPair es
-  pure Unsubscribe.UnsubscribeProperties {Unsubscribe.propUserProperties = users}
-
-disconnectFromEntries :: [Entry] -> Either DecodeError Disconnect.DisconnectProperties
-disconnectFromEntries es = do
-  sessionExpiryV <- once PropSessionExpiryInterval sessionExpiryValue es
-  serverRef <- once PropServerReference asText es
-  reasonString <- once PropReasonString asText es
-  users <- repeated PropUserProperty asStringPair es
-  pure
-    Disconnect.DisconnectProperties
-      { Disconnect.propSessionExpiryInterval = sessionExpiryV,
-        Disconnect.propServerReference = fromMaybe Text.empty serverRef,
-        Disconnect.propReasonString = ReasonString reasonString,
-        Disconnect.propUserProperties = users
-      }
-
-authFromEntries :: [Entry] -> Either DecodeError Auth.AuthProperties
-authFromEntries es = do
-  authMethod <- once PropAuthenticationMethod asText es
-  authData <- once PropAuthenticationData asBinary es
-  requireAuthMethod authMethod authData
-  reasonString <- once PropReasonString asText es
-  users <- repeated PropUserProperty asStringPair es
-  pure
-    Auth.AuthProperties
-      { Auth.propAuthenticationMethod = fromMaybe Text.empty authMethod,
-        Auth.propAuthenticationData = fromMaybe ByteString.empty authData,
-        Auth.propReasonString = ReasonString reasonString,
-        Auth.propUserProperties = users
-      }
+flagValue :: DecodeError -> Word8 -> Either DecodeError Bool
+flagValue _ 0 = pure False
+flagValue _ 1 = pure True
+flagValue err _ = Left err
 
 duplicate :: PropertyIdentifier -> DecodeError
 duplicate property = ProtocolViolation (DuplicateProperty property)
@@ -621,29 +388,222 @@ require err ok v =
     then pure v
     else Left (ProtocolViolation err)
 
-requireAuthMethod :: Maybe Text -> Maybe ByteString -> Either DecodeError ()
-requireAuthMethod method authData
-  | maybe True Text.null method, Just _ <- authData = Left (ProtocolViolation AuthDataWithoutMethod)
-  | otherwise = pure ()
+-- PropertyField ---------------------------------------------------------------
 
-requireTopicAlias :: Word16 -> Either DecodeError Word16
-requireTopicAlias v =
-  if v /= 0
-    then pure v
-    else Left (ProtocolViolation TopicAliasZero)
+-- | A property of a record: the property, and how the record holds its value.
+data PropertyField r where
+  -- | Absent from the wire when the field has the value it has in the
+  -- default record.
+  Defaulted :: Eq a => Property a -> (r -> a) -> (a -> r -> r) -> PropertyField r
+  -- | Absent from the wire when the field is 'Nothing'.
+  Optional :: Property a -> (r -> Maybe a) -> (Maybe a -> r -> r) -> PropertyField r
+  -- | On the wire once for each element of the field.
+  Repeated :: Property a -> (r -> [a]) -> ([a] -> r -> r) -> PropertyField r
 
-flagValue :: DecodeError -> PropertyValue -> Either DecodeError Bool
-flagValue err v = do
-  b <- asByte v
-  case b of
-    0 -> pure False
-    1 -> pure True
-    _ -> Left err
+fieldProperty :: PropertyField r -> PropertyIdentifier
+fieldProperty (Defaulted p _ _) = propertyIdentifier p
+fieldProperty (Optional p _ _) = propertyIdentifier p
+fieldProperty (Repeated p _ _) = propertyIdentifier p
 
-maximumQoSValue :: PropertyValue -> Either DecodeError QoS
-maximumQoSValue v = do
-  b <- asByte v
-  case b of
-    0 -> pure AtMostOnce
-    1 -> pure AtLeastOnce
-    _ -> Left (ProtocolViolation (InvalidPropertyValue PropMaximumQoS))
+-- | A field of a part of a record, as a field of the record.
+focus :: forall s r. (s -> r) -> (r -> s -> s) -> PropertyField r -> PropertyField s
+focus view update field =
+  case field of
+    Defaulted p get set -> Defaulted p (get . view) (within set)
+    Optional p get set -> Optional p (get . view) (within set)
+    Repeated p get set -> Repeated p (get . view) (within set)
+  where
+    within :: (x -> r -> r) -> x -> s -> s
+    within set x whole = update (set x (view whole)) whole
+
+-- | Put a field before the field of this property, or last if there is none.
+insertBefore :: forall r. PropertyIdentifier -> PropertyField r -> [PropertyField r] -> [PropertyField r]
+insertBefore property field fields = before ++ field : after
+  where
+    before, after :: [PropertyField r]
+    (before, after) = break ((== property) . fieldProperty) fields
+
+-- Schema ----------------------------------------------------------------------
+
+-- | The properties of a record, in the order they are written.
+data Schema r = Schema
+  { schemaFields :: [PropertyField r]
+  , schemaDefault :: r
+    -- ^ the record an empty property list decodes to
+  , schemaRule :: (PropertyIdentifier -> Bool) -> r -> Maybe ProtocolError
+    -- ^ a rule over the whole record; the first argument tells whether a
+    -- property is on the wire
+  }
+
+-- | The properties of a record that are on the wire.
+schemaEncode :: forall r. Schema r -> r -> Either EncodeError [Field]
+schemaEncode s r = maybe (Right fields) (Left . EncodeViolation) (schemaRule s (`elem` map fst fields) r)
+  where
+    fields :: [Field]
+    fields = concatMap emit (schemaFields s)
+
+    emit :: PropertyField r -> [Field]
+    emit (Defaulted p get _)
+      | get r == get (schemaDefault s) = []
+      | otherwise = [entry p (get r)]
+    emit (Optional p get _) = map (entry p) (toList (get r))
+    emit (Repeated p get _) = map (entry p) (get r)
+
+    entry :: Property a -> a -> Field
+    entry p x = (propertyIdentifier p, propertyEncode p (propertyName (propertyIdentifier p)) x)
+
+-- A property read from the wire: the position of its field in the schema,
+-- whether the field repeats, and the update of the record, or the rule its
+-- value breaks.
+data Found r = Found
+  { foundField :: Int
+  , foundProperty :: PropertyIdentifier
+  , foundRepeats :: Bool
+  , foundUpdate :: Either DecodeError (r -> r)
+  }
+
+-- | The properties of a record, with their length before them. A property
+-- list that cannot be parsed is Malformed Packet before any rule it breaks is
+-- a Protocol Error (v5 §1.2).
+schemaParser :: forall r. Schema r -> Parser r
+schemaParser s = do
+  n <- parseVarInt
+  body <- lift (AP.take n)
+  liftEither (parseWhole block body >>= settle s)
+  where
+    fields :: [(Int, PropertyField r)]
+    fields = zip [0 ..] (schemaFields s)
+
+    block :: Parser [Found r]
+    block = do
+      done <- lift AP.atEnd
+      if done
+        then pure []
+        else (:) <$> entry <*> block
+
+    entry :: Parser (Found r)
+    entry = do
+      ident <- parseVarInt
+      property <- maybe (throwError (MalformedPacket "unknown property identifier")) pure (toIntegralSized ident >>= word8ToPropertyIdentifier)
+      (i, field) <- maybe (throwError (MalformedPacket "property not allowed in this packet")) pure (find ((== property) . fieldProperty . snd) fields)
+      case field of
+        Defaulted p _ set -> Found i property False . fmap set <$> propertyDecode p
+        Optional p _ set -> Found i property False . fmap (set . Just) <$> propertyDecode p
+        Repeated p get set -> Found i property True . fmap (\x r -> set (x : get r) r) <$> propertyDecode p
+
+-- The record of the properties read. The rules are checked field by field in
+-- the order of the schema, a property given twice before the value of either.
+settle :: forall r. Schema r -> [Found r] -> Either DecodeError r
+settle s found = traverse updates (groupBy ((==) `on` foundField) (sortOn foundField found)) >>= check . foldr ($) (schemaDefault s) . concat
+  where
+    updates :: [Found r] -> Either DecodeError [r -> r]
+    updates (x : _ : _) | not (foundRepeats x) = Left (duplicate (foundProperty x))
+    updates xs = traverse foundUpdate xs
+
+    check :: r -> Either DecodeError r
+    check r = maybe (pure r) (Left . ProtocolViolation) (schemaRule s present r)
+
+    present :: PropertyIdentifier -> Bool
+    present property = any ((== property) . foundProperty) found
+
+-- | It is a Protocol Error to include Authentication Data if there is no
+-- Authentication Method (v5 §3.1.2.11.10).
+authRule :: (PropertyIdentifier -> Bool) -> Authentication -> Maybe ProtocolError
+authRule present authentication
+  | Text.null (propAuthenticationMethod authentication), present PropAuthenticationData = Just AuthDataWithoutMethod
+  | otherwise = Nothing
+
+-- Schema - Data ---------------------------------------------------------------
+
+-- | The schema of a record whose fields are named after their properties: a
+-- field @propServerReference@ holds 'PropServerReference'. A field of the
+-- type of the property's value is absent from the wire when it has the value
+-- it has in the given default record; a 'Maybe' of it is absent when
+-- 'Nothing'; a list of it repeats the property. The properties are written
+-- in the order of the fields.
+--
+-- A field of the type 'Authentication', whatever its name, holds the
+-- properties of that record, and the record's rule is a rule of the schema.
+--
+-- Any other field that names no property, or has a type its property cannot
+-- be held in, is an 'error' when the schema is first used.
+dataSchema :: forall r. Data r => r -> Schema r
+dataSchema d =
+  Schema
+    { schemaFields = concat (zipWith3 fields [0 ..] (constrFields (toConstr d)) types)
+    , schemaDefault = d
+    , schemaRule = \present r -> asum [schemaRule nested present (getAt i r) | i <- elemIndices (typeOf (schemaDefault nested)) types]
+    }
+  where
+    types :: [TypeRep]
+    types = gmapQ typeOf d
+
+    nested :: Schema Authentication
+    nested = schema
+
+    fields :: Int -> String -> TypeRep -> [PropertyField r]
+    fields i name ty
+      | ty == typeOf (schemaDefault nested) = map (focus (getAt i) (setAt i)) (schemaFields nested)
+      | otherwise = [field i name ty]
+
+    field :: Int -> String -> TypeRep -> PropertyField r
+    field i name ty =
+      case propertyOf <$> fieldIdentifier name of
+        Nothing -> error ("dataSchema: no property for the field '" <> name <> "'")
+        Just (SomeProperty (p :: Property v))
+          | ty == typeRep (Proxy :: Proxy v) -> Defaulted p (getAt i) (setAt i)
+          | ty == typeRep (Proxy :: Proxy (Maybe v)) -> Optional p (getAt i) (setAt i)
+          | ty == typeRep (Proxy :: Proxy [v]) -> Repeated p (getAt i) (setAt i)
+          | otherwise -> error ("dataSchema: the field '" <> name <> "' cannot hold its property in a " <> show ty)
+
+-- | The property a record field is named after.
+fieldIdentifier :: String -> Maybe PropertyIdentifier
+fieldIdentifier "propUserProperties" = Just PropUserProperty
+fieldIdentifier "propSubscriptionIdentifiers" = Just PropSubscriptionIdentifier
+fieldIdentifier (c : cs) = fromConstr <$> readConstr (dataTypeOf PropUserProperty) (toUpper c : cs)
+fieldIdentifier [] = Nothing
+
+getAt :: forall r x. (Data r, Typeable x) => Int -> r -> x
+getAt i = gmapQi i (fromMaybe (error "dataSchema: field of another type") . cast)
+
+setAt :: forall r x. (Data r, Typeable x) => Int -> x -> r -> r
+setAt i x r = evalState (gmapM step r) 0
+  where
+    step :: forall d. Data d => d -> State Int d
+    step d = state \n -> (if n == i then fromMaybe d (cast x) else d, n + 1)
+
+-- Properties ------------------------------------------------------------------
+
+-- | A record of the properties of a packet.
+class Properties r where
+  schema :: Schema r
+
+-- | A record that takes its schema from its 'Data' instance, by 'dataSchema'
+-- of its 'def'.
+newtype ByData a = ByData a
+
+-- | Implemented via 'dataSchema'.
+instance (Data a, Default a) => Properties (ByData a) where
+  schema = coerce (dataSchema (def :: a))
+
+-- | The Authentication Method is written before the Authentication Data.
+--
+-- @since 1.0.0
+instance Properties Authentication where
+  schema =
+    Schema
+      { schemaFields =
+          [ Defaulted authenticationMethod propAuthenticationMethod \x r -> r {propAuthenticationMethod = x}
+          , Defaulted authenticationData propAuthenticationData \x r -> r {propAuthenticationData = x}
+          ]
+      , schemaDefault = def
+      , schemaRule = authRule
+      }
+
+-- | The properties of a record that are on the wire.
+propertyFields :: Properties r => r -> Either EncodeError [Field]
+propertyFields = schemaEncode schema
+
+-- | The properties of a record, with their length before them.
+parseProperties :: Properties r => Parser r
+parseProperties = schemaParser schema

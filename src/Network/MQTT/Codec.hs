@@ -20,9 +20,8 @@ where
 
 import Network.MQTT.Codec.Error
   ( DecodeError (..),
-    DecodeResult,
     EncodeError (..),
     Parsed (..),
     decodeErrorReason
   )
-import Network.MQTT.Codec.Packet (decodePacket, encodedLength, encodeFrame, encodePacket, frameSize)
+import Network.MQTT.Codec.Packet (DecodeResult, decodePacket, encodedLength, encodeFrame, encodePacket, frameSize)

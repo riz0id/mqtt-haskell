@@ -117,7 +117,7 @@ import Network.MQTT.Packet.Disconnect qualified as Disconnect
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
-import Network.MQTT.Property (ReceiveMaximum (..), SessionExpiryInterval (..))
+import Network.MQTT.Property (Authentication (..), ReceiveMaximum (..), SessionExpiryInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
 
@@ -180,7 +180,7 @@ validateConnect options
   , PersistentSession _ <- optionsSession options =
       Just ConnectEmptyClientId
   | Just _ <- optionsAuth options
-  , Text.null (propAuthenticationMethod (optionsProperties options)) =
+  , Text.null (propAuthenticationMethod (propAuthentication (optionsProperties options))) =
       Just ConnectAuthMethodMissing
   | Left err <- encodedLength (optionsVersion options) (ConnectPacket (connectPacket options)) =
       Just (ConnectLocalFailure (InvalidRequest err))

@@ -16,6 +16,10 @@
 - `ClosedMalformedPacket`, `ClosedEncodeFailed`, and the `ConnectError` constructors `ConnectEmptyClientId`, `ConnectAuthMethodMissing`, `ConnectVersionChanged`, `ConnectClientIdChanged` and `ConnectStateUnavailable`.
 - `Network.MQTT.Topic.TH`, with the `topic` quasi-quoter for topic names with holes. In a pattern, `+name` binds one level and `#name` binds any number of levels, possibly none; in an expression, the same text builds a topic name, `+name` taking a `TopicLevel` and `#name` a list of levels or a `Topic`. A quote has at most one `#`, which may come anywhere in it, so `[topic|#base/session/+sid|]` builds or matches a name under any base. Literal levels are checked when the program compiles.
 - `Network.MQTT.Topic.Template`, the template type behind `topic`, with its parser and its matching and filling functions, and `ToTopicLevels` for the values a `#` takes in an expression.
+- `propertyIdentifierToWord8` and `word8ToPropertyIdentifier`, the identifier of a property on the wire.
+- `Authentication`, a record of the Authentication Method and Authentication Data properties, in `Network.MQTT.Property`.
+- `PacketType`, an enumeration of the control packet types, in `Network.MQTT.Packet`.
+- `Properties`, the class of the property records, in `Network.MQTT.Codec.Property`, with `propertyFields` and `parseProperties`. A record derives it with `deriving (Properties) via ByData`, which reads the record's fields through its `Data` instance: a field `propServerReference` holds the property `PropServerReference`.
 
 ### Changed
 
@@ -28,6 +32,9 @@
 - `childTopic` is defined through `(</>)`; its length check is unchanged.
 - An exception from a `Transport` that is not an `IOError` is reported with its message.
 - Adds a dependency on `hashable`.
+- `Network.MQTT.Codec.Property` describes each property once, as a `Property`, and each record by a `Schema`. `PropertyContext`, `Entry`, `parseEntries` and the `…Fields` and `…FromEntries` functions of each record are removed; use `propertyFields` and `parseProperties`.
+- `ConnectProperties`, `ConnAckProperties` and `AuthProperties` hold the Authentication Method and Authentication Data in one field, `propAuthentication :: Authentication`. `propAuthenticationMethod` and `propAuthenticationData` are fields of `Authentication`.
+- `DecodeResult` is defined in `Network.MQTT.Codec.Packet`. `Network.MQTT` and `Network.MQTT.Codec` still export it; `Network.MQTT.Codec.Error` does not.
 
 ### Fixed
 

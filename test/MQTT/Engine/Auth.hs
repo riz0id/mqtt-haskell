@@ -46,7 +46,7 @@ import Network.MQTT.Packet.ConnAck (ConnAck (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Publish (Publish (..))
-import Network.MQTT.Property (PacketSize (..))
+import Network.MQTT.Property (Authentication (..), PacketSize (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Engine
   ( Trace (..),
@@ -298,7 +298,7 @@ prop_reauthPreconditions = withTests 1000 $ property do
         traceOutputs t === [Complete (RequestId 9) (LocalFailure err)]
         traceEngine t === (traceBefore t) {engineClock = traceTime t}
       Nothing -> do
-        traceOutputs t === [Send (AuthPacket (Auth (ReasonCode 0x19) (authProperties request) {Auth.propAuthenticationMethod = "M"}))]
+        traceOutputs t === [Send (AuthPacket (Auth (ReasonCode 0x19) (usingMethod "M" (authProperties request))))]
         engineAuthExchange (traceEngine t) === Exchange (Reauth (RequestId 9)) ServerTurn
     _ -> failure
 
@@ -321,7 +321,7 @@ prop_authHappy = property do
   annotate (renderTraces traces)
   engineAuthExchange (traceBefore (traces !! 1)) === Exchange ConnectAuth ServerTurn
   traceOutputs (traces !! 1) === [AuthChallenge challenge]
-  traceOutputs (traces !! 2) === [Send (AuthPacket (Auth (ReasonCode 0x18) (dataOf "client-final") {Auth.propAuthenticationMethod = "M"}))]
+  traceOutputs (traces !! 2) === [Send (AuthPacket (Auth (ReasonCode 0x18) (usingMethod "M" (dataOf "client-final"))))]
   traceOutputs (traces !! 3) === [Complete (RequestId 0) (ConnectResult (snd authenticated))]
   engineConnState (traceEngine (traces !! 3)) === Connected
   engineAuthExchange (traceEngine (traces !! 3)) === NoExchange
@@ -340,17 +340,17 @@ prop_reauthHappy = property do
           ( uncurry opening authenticated
               ++ at
                 0
-                [ Command (CmdReauthenticate (RequestId 7) (Auth (ReasonCode 0x00) (dataOf "first") {Auth.propAuthenticationMethod = "other"})),
+                [ Command (CmdReauthenticate (RequestId 7) (Auth (ReasonCode 0x00) (usingMethod "other" (dataOf "first")))),
                   Received (AuthPacket challenge),
                   AuthAnswer (Auth (ReasonCode 0x00) (dataOf "second")),
                   Received (AuthPacket done)
                 ]
           )
   annotate (renderTraces traces)
-  traceOutputs (traces !! 2) === [Send (AuthPacket (Auth (ReasonCode 0x19) (dataOf "first") {Auth.propAuthenticationMethod = "M"}))]
+  traceOutputs (traces !! 2) === [Send (AuthPacket (Auth (ReasonCode 0x19) (usingMethod "M" (dataOf "first"))))]
   engineAuthExchange (traceEngine (traces !! 2)) === Exchange (Reauth (RequestId 7)) ServerTurn
   traceOutputs (traces !! 3) === [AuthChallenge challenge]
-  traceOutputs (traces !! 4) === [Send (AuthPacket (Auth (ReasonCode 0x18) (dataOf "second") {Auth.propAuthenticationMethod = "M"}))]
+  traceOutputs (traces !! 4) === [Send (AuthPacket (Auth (ReasonCode 0x18) (usingMethod "M" (dataOf "second"))))]
   traceOutputs (traces !! 5) === [Complete (RequestId 7) (Reauthenticated done)]
   engineAuthExchange (traceEngine (last traces)) === NoExchange
   engineConnState (traceEngine (last traces)) === Connected
@@ -391,7 +391,12 @@ authenticated = withMethod "M" (connectFor MQTT50, accepting MQTT50 False def)
 
 -- | An AUTH with this reason, Authentication Method and data @d@.
 authWith :: Word8 -> Text -> Auth
-authWith rc method = Auth (ReasonCode rc) def {Auth.propAuthenticationMethod = method, Auth.propAuthenticationData = "d"}
+authWith rc method = Auth (ReasonCode rc) def {Auth.propAuthentication = Authentication {propAuthenticationData = "d", propAuthenticationMethod = method}}
 
 dataOf :: ByteString -> AuthProperties
-dataOf bytes = def {Auth.propAuthenticationData = bytes}
+dataOf bytes = def {Auth.propAuthentication = def {propAuthenticationData = bytes}}
+
+-- | These properties with this Authentication Method.
+usingMethod :: Text -> AuthProperties -> AuthProperties
+usingMethod method properties =
+  properties {Auth.propAuthentication = (Auth.propAuthentication properties) {propAuthenticationMethod = method}}

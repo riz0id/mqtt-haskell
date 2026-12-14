@@ -1,3 +1,5 @@
+{-# LANGUAGE DerivingVia #-}
+
 module Network.MQTT.Packet.Unsubscribe
   ( -- * Unsubscribe
     Unsubscribe (..),
@@ -16,6 +18,7 @@ import Data.Text (Text)
 
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
+import Network.MQTT.Codec.Property (ByData (..), Properties)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Subscription (SubscriptionFilter)
 
@@ -42,6 +45,7 @@ newtype UnsubscribeProperties = UnsubscribeProperties
   deriving newtype (Eq, Monoid, Ord, Semigroup, Show)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
+  deriving (Properties) via ByData UnsubscribeProperties
 
 -- | Implemented via 'defaultUnsubscribeProperties'
 --
@@ -52,4 +56,4 @@ instance Default UnsubscribeProperties where
 -- UnsubscribeProperties - Basic Operations ------------------------------------
 
 defaultUnsubscribeProperties :: UnsubscribeProperties
-defaultUnsubscribeProperties = UnsubscribeProperties []
+defaultUnsubscribeProperties = UnsubscribeProperties { propUserProperties = [] }

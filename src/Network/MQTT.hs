@@ -22,6 +22,7 @@ module Network.MQTT
     ConnAckResult (..),
     ConnectProperties,
     ConnectReturnCode (..),
+    DecodeResult,
     Disconnect (..),
     DisconnectProperties,
     PublishProperties,
@@ -34,6 +35,7 @@ where
 import Network.MQTT.Client
 import Network.MQTT.Client.ConnectOptions
 import Network.MQTT.Codec.Error
+import Network.MQTT.Codec.Packet (DecodeResult)
 import Network.MQTT.Core
   ( ClientId (..),
     ClientIdError (..),

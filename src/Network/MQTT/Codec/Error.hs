@@ -3,7 +3,6 @@ module Network.MQTT.Codec.Error
     DecodeError (..),
     decodeErrorReason,
     Parsed (..),
-    DecodeResult,
     EncodeError (..)
   )
 where
@@ -17,7 +16,6 @@ import Data.Text (Text)
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Diagnostics (ProtocolError, protocolErrorReason)
-import Network.MQTT.Packet (Packet)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( SharedFilterError,
@@ -50,9 +48,6 @@ data Parsed a
     -- ^ the bytes cannot be a valid value
   deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
-
--- | The result of decoding one packet.
-type DecodeResult = Parsed Packet
 
 -- | The reason a packet cannot be encoded. A 'Text' names the field or the
 -- property the error is in.

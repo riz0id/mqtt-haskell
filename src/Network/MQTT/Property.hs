@@ -4,6 +4,9 @@
 module Network.MQTT.Property
   ( -- * PropertyIdentifier
     PropertyIdentifier (..),
+    -- ** Basic Operations
+    propertyIdentifierToWord8,
+    word8ToPropertyIdentifier,
     -- ** Query
     propertyName,
     -- * PacketSize
@@ -43,6 +46,10 @@ module Network.MQTT.Property
     -- ** Basic Operations
     mkSubscriptionIdentifier,
     integralToSubscriptionIdentifier,
+    -- * Authentication
+    Authentication (..),
+    -- ** Basic Operations
+    defaultAuthentication,
   )
 where
 
@@ -50,14 +57,17 @@ import Control.Applicative (Alternative (..))
 
 import Control.DeepSeq (NFData)
 import Data.Bits (Bits, finiteBitSize, toIntegralSized)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Coerce (coerce)
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Hashable (Hashable)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Text.Foreign (lengthWord8)
-import Data.Word (Word16, Word32)
+import Data.Word (Word16, Word32, Word8)
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 
@@ -113,6 +123,76 @@ data PropertyIdentifier
 
 -- | @since 1.0.0
 instance Hashable PropertyIdentifier
+
+-- PropertyIdentifier - Basic Operations ---------------------------------------
+
+-- | The identifier of a property as its value on the wire.
+--
+-- @since 1.0.0
+propertyIdentifierToWord8 :: PropertyIdentifier -> Word8
+propertyIdentifierToWord8 property =
+  case property of
+    PropPayloadFormatIndicator -> 0x01
+    PropMessageExpiryInterval -> 0x02
+    PropContentType -> 0x03
+    PropResponseTopic -> 0x08
+    PropCorrelationData -> 0x09
+    PropSubscriptionIdentifier -> 0x0B
+    PropSessionExpiryInterval -> 0x11
+    PropAssignedClientIdentifier -> 0x12
+    PropServerKeepAlive -> 0x13
+    PropAuthenticationMethod -> 0x15
+    PropAuthenticationData -> 0x16
+    PropRequestProblemInformation -> 0x17
+    PropWillDelayInterval -> 0x18
+    PropRequestResponseInformation -> 0x19
+    PropResponseInformation -> 0x1A
+    PropServerReference -> 0x1C
+    PropReasonString -> 0x1F
+    PropReceiveMaximum -> 0x21
+    PropTopicAliasMaximum -> 0x22
+    PropTopicAlias -> 0x23
+    PropMaximumQoS -> 0x24
+    PropRetainAvailable -> 0x25
+    PropUserProperty -> 0x26
+    PropMaximumPacketSize -> 0x27
+    PropWildcardSubscriptionAvailable -> 0x28
+    PropSubscriptionIdentifierAvailable -> 0x29
+    PropSharedSubscriptionAvailable -> 0x2A
+
+-- | The property with this identifier on the wire. There is none for a value
+-- that Table 2-4 does not list.
+--
+-- @since 1.0.0
+word8ToPropertyIdentifier :: Alternative m => Word8 -> m PropertyIdentifier
+word8ToPropertyIdentifier 0x01 = pure PropPayloadFormatIndicator
+word8ToPropertyIdentifier 0x02 = pure PropMessageExpiryInterval
+word8ToPropertyIdentifier 0x03 = pure PropContentType
+word8ToPropertyIdentifier 0x08 = pure PropResponseTopic
+word8ToPropertyIdentifier 0x09 = pure PropCorrelationData
+word8ToPropertyIdentifier 0x0B = pure PropSubscriptionIdentifier
+word8ToPropertyIdentifier 0x11 = pure PropSessionExpiryInterval
+word8ToPropertyIdentifier 0x12 = pure PropAssignedClientIdentifier
+word8ToPropertyIdentifier 0x13 = pure PropServerKeepAlive
+word8ToPropertyIdentifier 0x15 = pure PropAuthenticationMethod
+word8ToPropertyIdentifier 0x16 = pure PropAuthenticationData
+word8ToPropertyIdentifier 0x17 = pure PropRequestProblemInformation
+word8ToPropertyIdentifier 0x18 = pure PropWillDelayInterval
+word8ToPropertyIdentifier 0x19 = pure PropRequestResponseInformation
+word8ToPropertyIdentifier 0x1A = pure PropResponseInformation
+word8ToPropertyIdentifier 0x1C = pure PropServerReference
+word8ToPropertyIdentifier 0x1F = pure PropReasonString
+word8ToPropertyIdentifier 0x21 = pure PropReceiveMaximum
+word8ToPropertyIdentifier 0x22 = pure PropTopicAliasMaximum
+word8ToPropertyIdentifier 0x23 = pure PropTopicAlias
+word8ToPropertyIdentifier 0x24 = pure PropMaximumQoS
+word8ToPropertyIdentifier 0x25 = pure PropRetainAvailable
+word8ToPropertyIdentifier 0x26 = pure PropUserProperty
+word8ToPropertyIdentifier 0x27 = pure PropMaximumPacketSize
+word8ToPropertyIdentifier 0x28 = pure PropWildcardSubscriptionAvailable
+word8ToPropertyIdentifier 0x29 = pure PropSubscriptionIdentifierAvailable
+word8ToPropertyIdentifier 0x2A = pure PropSharedSubscriptionAvailable
+word8ToPropertyIdentifier _ = empty
 
 -- PropertyIdentifier - Query --------------------------------------------------
 
@@ -595,6 +675,50 @@ mkSubscriptionIdentifier :: Alternative m => Word32 -> m SubscriptionIdentifier
 mkSubscriptionIdentifier n
   | getSubscriptionIdentifier maxBound < n || n < getSubscriptionIdentifier minBound = empty
   | otherwise = pure SubscriptionIdentifier { getSubscriptionIdentifier = n }
+
+-- Authentication --------------------------------------------------------------
+
+-- | The Authentication Method and Authentication Data properties (v5
+-- §3.1.2.11.9, §3.1.2.11.10), which a CONNECT, CONNACK or AUTH packet carries
+-- together. It is a Protocol Error to include Authentication Data if there is
+-- no Authentication Method.
+--
+-- @since 1.0.0
+data Authentication = Authentication
+  { propAuthenticationData :: ByteString
+    -- ^ 0x16, Binary Data. An empty 'propAuthenticationData' (i.e. the bytes
+    -- @16 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
+    -- of a 'propAuthenticationData' property.
+    --
+    -- Default: @ByteString.empty@.
+  , propAuthenticationMethod :: Text
+    -- ^ 0x15, UTF-8 string. An empty 'propAuthenticationMethod' (i.e. the bytes
+    -- @15 00 00@ or the absence of a value) is interpreted as the absence of
+    -- a 'propAuthenticationMethod' property.
+    --
+    -- Default: @Text.empty@.
+  }
+  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving anyclass (NFData)
+
+-- | Implemented via an empty method and empty data, so neither property is on
+-- the wire.
+--
+-- @since 1.0.0
+instance Default Authentication where
+  def = defaultAuthentication
+
+-- Authentication - Basic Operations -------------------------------------------
+
+defaultAuthentication :: Authentication
+defaultAuthentication =
+  Authentication
+    { propAuthenticationData = ByteString.empty
+    , propAuthenticationMethod = Text.empty
+    }
+
+-- | @since 1.0.0
+instance Hashable Authentication
 
 -- Show ------------------------------------------------------------------------
 

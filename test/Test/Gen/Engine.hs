@@ -91,7 +91,8 @@ import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.Property
-  ( TopicAliasMaximum (..), KeepAlive (..),
+  ( Authentication (..),
+    TopicAliasMaximum (..), KeepAlive (..),
     MessageExpiryInterval (..),
     SubscriptionIdentifier (..),
     PacketSize (..),
@@ -168,22 +169,25 @@ genHandshake version = do
   limits <- case version of
     MQTT311 -> pure def
     MQTT50 -> genConnAckProperties
-  pure (connect, (acceptFor connect) {CA.connAckProperties = limits {CA.propAuthenticationMethod = connectMethod connect}})
+  pure (connect, (acceptFor connect) {CA.connAckProperties = limits {CA.propAuthentication = (CA.propAuthentication limits) {propAuthenticationMethod = connectMethod connect}}})
   where
     connectMethod :: C.Connect -> Text
-    connectMethod = C.propAuthenticationMethod . C.connectProperties
+    connectMethod = propAuthenticationMethod . C.propAuthentication . C.connectProperties
 
 -- | The handshake with this Authentication Method in the CONNECT and its
 -- CONNACK, which on 5.0 starts an AUTH exchange (v5 §4.12).
 withMethod :: Text -> (C.Connect, CA.ConnAck) -> (C.Connect, CA.ConnAck)
 withMethod m (connect, accepted) =
-  ( connect {C.connectProperties = (C.connectProperties connect) {C.propAuthenticationMethod = m, C.propAuthenticationData = authData}},
-    accepted {CA.connAckProperties = (CA.connAckProperties accepted) {CA.propAuthenticationMethod = m}}
+  ( connect {C.connectProperties = (C.connectProperties connect) {C.propAuthentication = Authentication {propAuthenticationData = authData, propAuthenticationMethod = m}}},
+    accepted {CA.connAckProperties = limits {CA.propAuthentication = (CA.propAuthentication limits) {propAuthenticationMethod = m}}}
   )
   where
+    limits :: ConnAckProperties
+    limits = CA.connAckProperties accepted
+
     -- Authentication Data goes only with a method (v5 §3.1.2.11.10).
     authData :: ByteString
-    authData = if m == "" then "" else C.propAuthenticationData (C.connectProperties connect)
+    authData = if m == "" then "" else propAuthenticationData (C.propAuthentication (C.connectProperties connect))
 
 -- | The handshake with no Maximum Packet Size, so the server's limit
 -- refuses nothing.
@@ -476,8 +480,11 @@ connAck version engine move =
       MQTT311 -> def
       MQTT50 ->
         (connAckLimits move)
-          { CA.propAuthenticationMethod =
-              if connAckEchoes move then negotiatedAuthMethod (engineNegotiated engine) else ""
+          { CA.propAuthentication =
+              (CA.propAuthentication (connAckLimits move))
+                { propAuthenticationMethod =
+                    if connAckEchoes move then negotiatedAuthMethod (engineNegotiated engine) else ""
+                }
           }
 
 -- | The PUBLISH of a move. An alias in range is the nth of 1 to our Topic
@@ -544,7 +551,7 @@ authWith :: Word8 -> Maybe Text -> A.Auth
 authWith rc m =
   A.Auth
     { A.authReason = ReasonCode rc,
-      A.authProperties = def {A.propAuthenticationMethod = fromMaybe "" m, A.propAuthenticationData = "d"}
+      A.authProperties = def {A.propAuthentication = Authentication {propAuthenticationData = "d", propAuthenticationMethod = fromMaybe "" m}}
     }
 
 -- Generators ------------------------------------------------------------------
@@ -699,7 +706,7 @@ genConnect version = do
           { C.propReceiveMaximum = receiveMaximum,
             C.propMaximumPacketSize = maximumPacketSize,
             C.propTopicAliasMaximum = TopicAliasMaximum topicAliasMaximum,
-            C.propAuthenticationMethod = authMethod,
+            C.propAuthentication = def {propAuthenticationMethod = authMethod},
             C.propSessionExpiryInterval = sessionExpiry
           }
   pure

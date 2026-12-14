@@ -1,3 +1,5 @@
+{-# LANGUAGE DerivingVia #-}
+
 module Network.MQTT.Packet.Disconnect
   ( -- * Disconnect
     Disconnect (..),
@@ -16,6 +18,7 @@ import Data.Text qualified as Text
 
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
+import Network.MQTT.Codec.Property (ByData (..), Properties)
 import Network.MQTT.Property (ReasonString (..), SessionExpiryInterval)
 import Network.MQTT.ReasonCode (ReasonCode)
 
@@ -55,6 +58,7 @@ data DisconnectProperties = DisconnectProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
+  deriving (Properties) via ByData DisconnectProperties
 
 -- | Implemented via 'defaultDisconnectProperties'.
 --

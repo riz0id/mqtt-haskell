@@ -121,6 +121,7 @@ import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect)
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
+import Network.MQTT.Property (Authentication (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Engine (accepting, ackOf, renderPacket)
 import Test.Gen.Packet (message)
@@ -272,7 +273,7 @@ authOf :: Word8 -> ByteString -> Auth
 authOf code bytes =
   Auth
     { authReason = ReasonCode code,
-      authProperties = def {Auth.propAuthenticationMethod = "M", Auth.propAuthenticationData = bytes}
+      authProperties = def {Auth.propAuthentication = Authentication {propAuthenticationData = bytes, propAuthenticationMethod = "M"}}
     }
 
 -- | A 5.0 server for method @M@. It challenges the CONNECT with AUTH 0x18 when
@@ -292,7 +293,7 @@ authServer challengeConnect packet =
     _ -> []
   where
     connAckM :: Packet
-    connAckM = ConnAckPacket (accepting MQTT50 False def {ConnAck.propAuthenticationMethod = "M"})
+    connAckM = ConnAckPacket (accepting MQTT50 False def {ConnAck.propAuthentication = def {propAuthenticationMethod = "M"}})
 
 -- | A PUBLISH from the server on topic @t@, with DUP, this identifier, which
 -- QoS 0 drops, and this payload.
@@ -377,7 +378,7 @@ storedOptions version store transport = (persistentOptions version transport) {o
 authOptions :: Maybe AuthHandler -> Transport -> ConnectOptions
 authOptions handler transport =
   (options MQTT50 transport)
-    { optionsProperties = def {Connect.propAuthenticationMethod = "M"},
+    { optionsProperties = def {Connect.propAuthentication = def {propAuthenticationMethod = "M"}},
       optionsAuth = handler
     }
 

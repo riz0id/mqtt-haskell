@@ -106,7 +106,7 @@ import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.Packet.Publish qualified as Publish
-import Network.MQTT.Property (ReasonString (..), getReasonString)
+import Network.MQTT.Property (Authentication (..), ReasonString (..), getReasonString)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Client
 import Test.Engine (accepting, ackOf, renderPacket)
@@ -401,7 +401,7 @@ prop_authExchange = property do
     (handler, seen) <- recording "client-final"
     observed <- runClient MQTT50 (authServer True) (authOptions (Just handler)) (const (pure ()))
     (observed,) <$> readIORef seen
-  observedResult observed === Connected (accepting MQTT50 False def {ConnAck.propAuthenticationMethod = "M"})
+  observedResult observed === Connected (accepting MQTT50 False def {ConnAck.propAuthentication = def {propAuthenticationMethod = "M"}})
   challenges === [authOf 0x18 "server-first"]
   [a | AuthPacket a <- observedSent observed] === [authOf 0x18 "client-final"]
   wire (observedSent observed) === [cleanConnect, renderPacket (AuthPacket (authOf 0x18 "client-final")), disconnectOf ReasonNormalDisconnection]
@@ -438,7 +438,7 @@ prop_reauthRoundTrip = property do
   [a | AuthPacket a <- observedSent observed] === [authOf 0x19 "first", authOf 0x18 "reauth-answer"]
   where
     start :: Auth
-    start = Auth (ReasonCode 0) def {Auth.propAuthenticationMethod = "other", Auth.propAuthenticationData = "first"}
+    start = Auth (ReasonCode 0) def {Auth.propAuthentication = Authentication {propAuthenticationData = "first", propAuthenticationMethod = "other"}}
 
 -- | A handler that throws during a re-authentication, synchronously or not:
 -- the client sends DISCONNECT 0x80 and closes with 'ClosedAuthFailed', and the
@@ -1042,7 +1042,7 @@ prop_reconnectAfterGap = property do
     reconnecting (3 :: Int) client
   forM_ (zip [1 :: Int ..] rounds) \(n, (result, open, written)) -> do
     annotate ("round " <> show n)
-    result === Connected (accepting MQTT50 False def {ConnAck.propAuthenticationMethod = "M"})
+    result === Connected (accepting MQTT50 False def {ConnAck.propAuthentication = def {propAuthenticationMethod = "M"}})
     open === Just True
     wire written === [cleanConnect, disconnectOf ReasonNormalDisconnection]
   length rounds === 3

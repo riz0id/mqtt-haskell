@@ -1,3 +1,5 @@
+{-# LANGUAGE DerivingVia #-}
+
 module Network.MQTT.Packet.Publish
   ( -- * Publish
     Publish (..),
@@ -18,6 +20,7 @@ import Data.Text (Text)
 
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
+import Network.MQTT.Codec.Property (ByData (..), Properties)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (MessageExpiryInterval, SubscriptionIdentifier, TopicAlias)
@@ -81,6 +84,7 @@ data PublishProperties = PublishProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
+  deriving (Properties) via ByData PublishProperties
 
 -- | Implemented via 'defaultPublishProperties'
 --

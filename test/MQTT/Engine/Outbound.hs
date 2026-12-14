@@ -58,7 +58,7 @@ import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopi
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties (..))
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (MessageExpiryInterval (..), PacketSize (..), ReasonString (..), ReceiveMaximum (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..), TopicAliasMaximum (..))
+import Network.MQTT.Property (Authentication (..), MessageExpiryInterval (..), PacketSize (..), ReasonString (..), ReceiveMaximum (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
   ( RetainHandling (..),
@@ -228,7 +228,7 @@ genSized =
       Subscribing <$> genFilterText,
       Unsubscribing <$> genFilterText,
       Disconnecting <$> Gen.maybe (Text.pack <$> Gen.string (Range.linear 0 60) Gen.alpha),
-      Reauthenticating . (\bytes -> def {Auth.propAuthenticationData = bytes}) <$> genBytes (Range.linear 0 60)
+      Reauthenticating . (\bytes -> def {Auth.propAuthentication = def {propAuthenticationData = bytes}}) <$> genBytes (Range.linear 0 60)
     ]
   where
     genFilterText :: Gen Text
@@ -253,7 +253,7 @@ packet request = case request of
   Subscribing f -> SubscribePacket (Subscribe (PacketId 1) def (Subscription (PlainFilter (filt f)) plainOptions :| []))
   Unsubscribing f -> UnsubscribePacket (Unsubscribe (PacketId 1) def (PlainFilter (filt f) :| []))
   Disconnecting reason -> DisconnectPacket (Disconnect (ReasonCode 0x00) def {Disconnect.propReasonString = ReasonString reason})
-  Reauthenticating properties -> AuthPacket (Auth (ReasonCode 0x19) properties {Auth.propAuthenticationMethod = "M"})
+  Reauthenticating properties -> AuthPacket (Auth (ReasonCode 0x19) properties {Auth.propAuthentication = (Auth.propAuthentication properties) {propAuthenticationMethod = "M"}})
   where
     guardQoS :: Message Topic PublishProperties -> Maybe ()
     guardQoS m = if messageQoS m == AtMostOnce then Nothing else Just ()

@@ -38,7 +38,7 @@ import Network.MQTT.Packet.ConnAck (ConnAck (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
-import Network.MQTT.Property (KeepAlive (..))
+import Network.MQTT.Property (Authentication (..), KeepAlive (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Engine
   ( Timed (..),
@@ -138,7 +138,7 @@ prop_pingBeforeConnAck = property do
           MQTT50
           ( at 0 [Command (CmdConnect (RequestId 0) (keepingAlive 1 (scram (connectFor MQTT50))))]
               ++ ticks
-              ++ at 1200 [Received (ConnAckPacket (accepting MQTT50 False def {ConnAck.propAuthenticationMethod = "scram"}))]
+              ++ at 1200 [Received (ConnAckPacket (accepting MQTT50 False def {ConnAck.propAuthentication = def {propAuthenticationMethod = "scram"}}))]
           )
   annotate (renderTraces plain)
   annotate (renderTraces authenticating)
@@ -147,7 +147,7 @@ prop_pingBeforeConnAck = property do
   [c | t <- authenticating, c@ClosedConnectSilence <- closed (traceOutputs t)] === [ClosedConnectSilence]
   where
     scram :: Connect -> Connect
-    scram connect = connect {connectProperties = def {Connect.propAuthenticationMethod = "scram"}}
+    scram connect = connect {connectProperties = def {Connect.propAuthentication = def {propAuthenticationMethod = "scram"}}}
 
 -- | With an Authentication Method, the silence before CONNACK closes the
 -- connection where a PINGREQ would have gone out. An AUTH reply sent at
@@ -155,7 +155,7 @@ prop_pingBeforeConnAck = property do
 prop_authReplyRestartsSilence :: Property
 prop_authReplyRestartsSilence = property do
   spec "MQTT-3.1.2-20, MQTT-3.1.2-30"
-  let connect = keepingAlive 1 (connectFor MQTT50) {connectProperties = def {Connect.propAuthenticationMethod = "M"}}
+  let connect = keepingAlive 1 (connectFor MQTT50) {connectProperties = def {Connect.propAuthentication = def {propAuthenticationMethod = "M"}}}
       traces =
         run
           MQTT50
@@ -168,7 +168,7 @@ prop_authReplyRestartsSilence = property do
   [millis t | t <- traces, ClosedConnectSilence `elem` closed (traceOutputs t)] === [1440]
   where
     auth :: ByteString -> Auth
-    auth bytes = Auth (ReasonCode 0x18) def {Auth.propAuthenticationMethod = "M", Auth.propAuthenticationData = bytes}
+    auth bytes = Auth (ReasonCode 0x18) def {Auth.propAuthentication = Authentication {propAuthenticationData = bytes, propAuthenticationMethod = "M"}}
 
 -- | A resumed session keeps the keep-alive clock of its CONNECT: the CONNACK
 -- is received, not sent. The CONNECT goes at 1000 ms, the CONNACK with
