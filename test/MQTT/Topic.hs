@@ -39,6 +39,7 @@ import Network.MQTT.Topic
     TopicLevel (..),
     Topic,
     TopicNameError (..),
+    WildcardError (..),
     childFilter,
     childTopic,
     exactFilter,
@@ -170,7 +171,8 @@ prop_topicNameValid = withTests 1000 $ property do
     refTopicName t
       | Text.null t = Left TopicNameEmpty
       | Text.elem '\0' t = Left TopicNameContainsNull
-      | Text.any (`elem` ['+', '#']) t = Left TopicNameContainsWildcard
+      | Text.elem '+' t = Left (TopicNameWildcard PlusNotAllowed)
+      | Text.elem '#' t = Left (TopicNameWildcard HashNotAllowed)
       | otherwise = Right ()
 
 -- | The limit is 65,535 bytes of UTF-8 (v5 [MQTT-4.7.3-3]).
@@ -212,8 +214,8 @@ prop_mkTopicLevelRejects :: Property
 prop_mkTopicLevelRejects = property do
   levelOf "" === Right (TopicLevel "")
   levelOf "a/b" === Left TopicNameContainsSeparator
-  levelOf "a+" === Left TopicNameContainsWildcard
-  levelOf "#" === Left TopicNameContainsWildcard
+  levelOf "a+" === Left (TopicNameWildcard PlusNotAllowed)
+  levelOf "#" === Left (TopicNameWildcard HashNotAllowed)
   levelOf "a\0b" === Left TopicNameContainsNull
   where
     levelOf :: Text -> Either TopicNameError TopicLevel

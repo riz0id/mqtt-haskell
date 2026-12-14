@@ -27,7 +27,7 @@ import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Subscription
-import Network.MQTT.Topic (renderTopicFilter)
+import Network.MQTT.Topic (WildcardError (..), renderTopicFilter)
 import Test.Gen.Property (genRetainHandling)
 import Test.Gen.Topic (genFilterish, genSubscriptionFilter, genTopicFilter)
 import Test.Laws (laws)
@@ -68,9 +68,9 @@ refTopicFilter t
 
     levelErrors :: Text -> [Text] -> [TopicFilterError]
     levelErrors level rest =
-      [TopicFilterPlusNotWholeLevel | Text.elem '+' level, level /= "+"]
-        <> [TopicFilterHashNotWholeLevel | Text.elem '#' level, level /= "#"]
-        <> [TopicFilterHashNotLast | level == "#", not (null rest)]
+      [TopicFilterWildcard PlusNotWholeLevel | Text.elem '+' level, level /= "+"]
+        <> [TopicFilterWildcard HashNotWholeLevel | Text.elem '#' level, level /= "#"]
+        <> [TopicFilterWildcard HashNotLast | level == "#", not (null rest)]
 
 -- | A share name is non-empty, with no U+0000, @/@, @+@ or @#@.
 refShareGroup :: Text -> Either SharedFilterError ()
@@ -161,8 +161,8 @@ prop_parseExamples = property do
         ("$share/g\0/x", Left (SubscriptionFilterInvalidShareName SharedGroupContainsNull)),
         ("$share/g", Left SubscriptionFilterShareWithoutFilter),
         ("$share/g/", Left (SubscriptionFilterInvalidFilter TopicFilterEmpty)),
-        ("$share/g/a#", Left (SubscriptionFilterInvalidFilter TopicFilterHashNotWholeLevel)),
-        ("a/#/b", Left (SubscriptionFilterInvalidFilter TopicFilterHashNotLast)),
+        ("$share/g/a#", Left (SubscriptionFilterInvalidFilter (TopicFilterWildcard HashNotWholeLevel))),
+        ("a/#/b", Left (SubscriptionFilterInvalidFilter (TopicFilterWildcard HashNotLast))),
         ("$share", Right (PlainFilter (tf "$share")))
       ]
 

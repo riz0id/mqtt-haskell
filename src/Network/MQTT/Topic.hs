@@ -29,6 +29,8 @@ module Network.MQTT.Topic
     renderTopicFilter,
     -- ** Query
     matches,
+    -- * WildcardError
+    WildcardError (..),
     -- * TopicNameError
     TopicNameError (..),
     -- * TopicFilterError
@@ -53,6 +55,7 @@ import Network.MQTT.Topic.Core
     TopicFilterError (..),
     TopicLevel (..),
     TopicNameError (..),
+    WildcardError (..),
     mkTopicFilter,
     mkTopicName,
     renderTopicFilter,
@@ -64,9 +67,6 @@ import Network.MQTT.Topic.Core
 
 isValidTopicLevelChar :: Char -> Bool
 isValidTopicLevelChar c = c == '+' || c == '#'
-
-isValidTopicChar :: Char -> Bool
-isValidTopicChar = _
 
 -- TopicLevel - Basic Operations -----------------------------------------------
 

@@ -29,7 +29,7 @@ import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property (KeepAlive (..), PropertyIdentifier (..), ReasonString (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
-import Network.MQTT.Topic (Topic, TopicNameError (..))
+import Network.MQTT.Topic (Topic, TopicNameError (..), WildcardError (..))
 import Test.Vectors
 
 publish :: Message Topic Publish.PublishProperties -> Packet
@@ -106,9 +106,9 @@ tests =
         (ConnectPacket (connectWith MQTT311) {connectPassword = Just "p"})
         (UnsupportedInV311 "Password without User Name"),
       rejects "topic name with +" MQTT311
-        (publish (msg "a/+" "" AtMostOnce False)) (InvalidTopicName TopicNameContainsWildcard),
+        (publish (msg "a/+" "" AtMostOnce False)) (InvalidTopicName (TopicNameWildcard PlusNotAllowed)),
       rejects "topic name with #" MQTT50
-        (publish (msg "a/#" "" AtMostOnce False)) (InvalidTopicName TopicNameContainsWildcard),
+        (publish (msg "a/#" "" AtMostOnce False)) (InvalidTopicName (TopicNameWildcard HashNotAllowed)),
       rejects "empty topic name" MQTT311
         (publish (msg "" "" AtMostOnce False)) (InvalidTopicName TopicNameEmpty),
       rejects "empty topic name in 5.0 without a Topic Alias" MQTT50
@@ -119,7 +119,7 @@ tests =
         (publish (msg (Text.replicate 65536 "a") "" AtMostOnce False)) (InvalidTopicName (TopicNameTooLong 65536)),
       rejects "Will topic with a wildcard" MQTT311
         (ConnectPacket (connectWith MQTT311) {connectWill = Just (msg "a/#" "" AtMostOnce False)})
-        (InvalidTopicName TopicNameContainsWildcard),
+        (InvalidTopicName (TopicNameWildcard HashNotAllowed)),
       rejects "PUBLISH with Subscription Identifier 0" MQTT50
         (publish (withProps publishProps {Publish.propSubscriptionIdentifiers = [SubscriptionIdentifier 0]}))
         (EncodeViolation (InvalidPropertyValue PropSubscriptionIdentifier)),
@@ -144,7 +144,7 @@ tests =
         (PubAckPacket (SomeAck (pid 0) (ReasonCode 0) def)) (EncodeViolation PacketIdentifierZero),
       rejects "topic filter with # not last" MQTT311
         (UnsubscribePacket (Unsubscribe (pid 1) def (plain "a/#/b" :| [])))
-        (InvalidTopicFilter TopicFilterHashNotLast),
+        (InvalidTopicFilter (TopicFilterWildcard HashNotLast)),
       rejects "empty topic filter" MQTT50
         (UnsubscribePacket (Unsubscribe (pid 1) def (plain "" :| [])))
         (InvalidTopicFilter TopicFilterEmpty),
@@ -181,10 +181,10 @@ tests =
         (UnsubscribePacket (Unsubscribe (pid 1) def (plain "$share/g/a" :| []))),
       rejects "PUBLISH Response Topic with +" MQTT50
         (publish (withProps publishProps {Publish.propResponseTopic = Just (rawTopicName "r/+")}))
-        (InvalidResponseTopic TopicNameContainsWildcard),
+        (InvalidResponseTopic (TopicNameWildcard PlusNotAllowed)),
       rejects "Will Response Topic with #" MQTT50
         (ConnectPacket (connectWith MQTT50) {connectWill = Just (msgWith "w" "" AtMostOnce False willProps {Connect.propResponseTopic = Just (rawTopicName "r/#")})})
-        (InvalidResponseTopic TopicNameContainsWildcard),
+        (InvalidResponseTopic (TopicNameWildcard HashNotAllowed)),
       accepts "PUBLISH Response Topic without wildcards" MQTT50
         (publish (withProps publishProps {Publish.propResponseTopic = Just "r/s"})),
       rejects "PUBLISH Payload Format Indicator 1 with a payload that is not UTF-8" MQTT50

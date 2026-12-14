@@ -19,15 +19,16 @@ import Data.String (IsString (..))
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (QoS)
+import Data.Bifunctor (Bifunctor (..))
 
 -- Payload ---------------------------------------------------------------------
 
 -- | Application message body. May be empty.
 newtype Payload = Payload
   { getPayload :: ByteString }
+  deriving anyclass (NFData)
   deriving newtype (Eq, IsString, Monoid, Ord, Semigroup, Show)
   deriving stock (Data, Generic, Lift)
-  deriving anyclass (NFData)
 
 -- | Implemented via 'defaultPayload'.
 --
@@ -58,6 +59,13 @@ data Message topic props = Message
   , messageProperties :: props
     -- ^ the properties of the packet the message travels in
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
+  deriving stock (Data, Eq, Generic, Functor, Lift, Ord, Show)
+
+instance Bifunctor Message where
+  bimap f g message =
+    message
+      { messageTopic = f (messageTopic message)
+      , messageProperties = g (messageProperties message)
+      }
 

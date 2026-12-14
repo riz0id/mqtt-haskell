@@ -1,17 +1,22 @@
 module Network.MQTT.Topic.Core
   ( -- * TopicLevel
     TopicLevel (..),
+    -- ** Basic Operations
     textToTopicLevel,
     -- * Topic
     Topic (..),
+    -- ** Basic Operations
+    unsafeTopicName,
     mkTopicName,
     renderTopicName,
     -- * TopicFilter
     TopicFilter (..),
     FilterLevel (..),
+    -- ** Basic Operations
     mkTopicFilter,
     renderTopicFilter,
     -- * Errors
+    WildcardError (..),
     TopicNameError (..),
     TopicFilterError (..)
   )
@@ -34,6 +39,7 @@ import Data.Text.Foreign (lengthWord8)
 import GHC.Generics (Generic)
 
 import Language.Haskell.TH.Syntax (Lift)
+import Data.Coerce (coerce)
 
 -- TopicLevel ------------------------------------------------------------------
 
@@ -53,7 +59,8 @@ textToTopicLevel :: MonadError TopicNameError m => Text -> m TopicLevel
 textToTopicLevel text = do
   when (Text.any (== '\0') text) (throwError TopicNameContainsNull)
   when (Text.any (== '/') text) (throwError TopicNameContainsSeparator)
-  when (Text.any (\c -> c == '+' || c == '#') text) (throwError TopicNameContainsWildcard)
+  when (Text.any (== '+') text) (throwError (TopicNameWildcard PlusNotAllowed))
+  when (Text.any (== '#') text) (throwError (TopicNameWildcard HashNotAllowed))
   pure TopicLevel { getTopicLevel = text }
 
 -- Topic -----------------------------------------------------------------------
@@ -65,43 +72,38 @@ newtype Topic = Topic
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
--- | Parse a literal. An invalid literal is an 'error', since 'fromString' cannot
--- report one; use 'mkTopicName' to check text at run time.
---
--- @since 1.0.0
+-- | @since 1.0.0
 instance IsString Topic where
   fromString = either (error . show) id . mkTopicName . Text.pack
 
--- | Join two topic names, the levels of the second after those of the first.
--- The result is not checked against the 65,535-byte limit, which the encoder
--- checks when the topic is sent.
---
--- @since 1.0.0
+-- | @since 1.0.0
 instance Semigroup Topic where
-  Topic a <> Topic b = Topic (a <> b)
+  (<>) = coerce @(NonEmpty Text -> _) @(Topic -> _) (<>)
 
 instance Show Topic where
   showsPrec d = showsPrec d . renderTopicName
 
 -- Topic - Basic Operations ----------------------------------------------------
 
+-- | Construct a 'Topic' from the given 'Text' string without checking the
+-- invariants specified by MQTT 5.0 and 3.1.1.
+unsafeTopicName :: Text -> Topic
+unsafeTopicName = coerce splitLevels
+
 -- | Validate a topic name. It must be non-empty, contain no U+0000 and no
 -- wildcard character, and encode to at most 65,535 bytes of UTF-8 (v3 §4.7.3;
 -- v5 MQTT-4.7.3-1 to MQTT-4.7.3-3, MQTT-3.3.2-2).
 mkTopicName :: MonadError TopicNameError m => Text -> m Topic
-mkTopicName text = do
-  when (Text.null text) (throwError TopicNameEmpty)
-  when (Text.any (== '\0') text) (throwError TopicNameContainsNull)
-  when (len > 65535) (throwError (TopicNameTooLong len))
-  when (Text.any invalidChar text) (throwError TopicNameContainsWildcard)
-  levels <- traverse textToTopicLevel (splitLevels text)
-  pure Topic { topicLevels = levels }
+mkTopicName text
+  | Text.null text = throwError TopicNameEmpty
+  | Text.any (== '\0') text = throwError TopicNameContainsNull
+  | len > 65535 = throwError (TopicNameTooLong len)
+  | Text.any (== '+') text = throwError (TopicNameWildcard PlusNotAllowed)
+  | Text.any (== '#') text = throwError (TopicNameWildcard HashNotAllowed)
+  | otherwise = pure (unsafeTopicName text)
   where
     len :: Int
     len = lengthWord8 text
-
-    invalidChar :: Char -> Bool
-    invalidChar c = c == '+' || c == '#'
 
 -- | The text of a topic name, with its levels joined by @/@.
 renderTopicName :: Topic -> Text
@@ -169,11 +171,11 @@ mkTopicFilter txt = do
     checkLevels [] = pure ()
     checkLevels (level : rest) = do
       when (Text.any (== '+') level && level /= Text.singleton '+')
-        (throwError TopicFilterPlusNotWholeLevel)
+        (throwError (TopicFilterWildcard PlusNotWholeLevel))
       when (Text.any (== '#') level && level /= Text.singleton '#')
-        (throwError TopicFilterHashNotWholeLevel)
+        (throwError (TopicFilterWildcard HashNotWholeLevel))
       when (level == Text.singleton '#' && not (null rest))
-        (throwError TopicFilterHashNotLast)
+        (throwError (TopicFilterWildcard HashNotLast))
       checkLevels rest
 
     -- The levels of a checked filter, and whether the last one is @#@.
@@ -213,6 +215,24 @@ splitLevels text = case Text.breakOn (Text.singleton '/') text of
 joinLevels :: [Text] -> Text
 joinLevels = Text.intercalate (Text.singleton '/')
 
+-- WildcardError --------------------------------------------------------------
+
+-- | A @+@ or @#@ that is not allowed where it appears. Topic names and topic
+-- filters both report these.
+data WildcardError
+  = PlusNotAllowed
+    -- ^ a @+@ in a topic name
+  | PlusNotWholeLevel
+    -- ^ a @+@ shares a level with other characters
+  | HashNotAllowed
+    -- ^ a @#@ in a topic name
+  | HashNotWholeLevel
+    -- ^ a @#@ shares a level with other characters
+  | HashNotLast
+    -- ^ a @#@ level is followed by another level
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
+  deriving anyclass (NFData)
+
 -- TopicNameError --------------------------------------------------------------
 
 -- | The reason a 'Text' is not a valid topic name.
@@ -223,8 +243,8 @@ data TopicNameError
     -- ^ the name contains U+0000
   | TopicNameTooLong Int
     -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
-  | TopicNameContainsWildcard
-    -- ^ the name contains @+@ or @#@
+  | TopicNameWildcard WildcardError
+    -- ^ the name contains a wildcard
   | TopicNameContainsSeparator
     -- ^ a level contains @/@
   deriving stock (Data, Eq, Generic, Lift, Show)
@@ -240,11 +260,7 @@ data TopicFilterError
     -- ^ the filter contains U+0000
   | TopicFilterTooLong Int
     -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
-  | TopicFilterPlusNotWholeLevel
-    -- ^ a @+@ shares a level with other characters
-  | TopicFilterHashNotWholeLevel
-    -- ^ a @#@ shares a level with other characters
-  | TopicFilterHashNotLast
-    -- ^ a @#@ level is followed by another level
+  | TopicFilterWildcard WildcardError
+    -- ^ a @+@ or @#@ is misplaced
   deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
