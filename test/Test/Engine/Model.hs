@@ -47,11 +47,11 @@ module Test.Engine.Model
 where
 
 import Control.DeepSeq (NFData)
-import Data.Data (Data)
-import Data.List.NonEmpty (NonEmpty (..))
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Foldable (toList)
 import Data.List (mapAccumL, nub)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -62,7 +62,8 @@ import Nanotime (MonoTime (..), tdMag)
 
 import Network.MQTT.Codec (encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
-import Network.MQTT.Engine (Engine (..), FlightTotals, InFlight (..), Negotiated (..), flightTotals, quotaLeft)
+import Network.MQTT.Engine (Engine (..), FlightTotals, InFlight (..),
+                            Negotiated (..), flightTotals, quotaLeft)
 import Network.MQTT.Engine qualified as Engine (Stage (..))
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
@@ -75,34 +76,32 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Auth qualified as A
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..),
+                                    ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as CA
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as C
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as D
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties,
+                                    PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as S
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property
-  ( Authentication (..),
-    TopicAliasMaximum (..), MessageExpiryInterval (..),
-    SessionExpiryInterval (..),
-    SubscriptionIdentifier (NoSubscriptionIdentifier),
-    TopicAlias (..),
-    packetSizeToWord32,
-  )
+import Network.MQTT.Property (Authentication (..), MessageExpiryInterval (..),
+                              SessionExpiryInterval (..),
+                              SubscriptionIdentifier (NoSubscriptionIdentifier),
+                              TopicAlias (..), TopicAliasMaximum (..),
+                              packetSizeToWord32)
 import Network.MQTT.Property qualified as Property
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription
-  ( SharedFilter (..),
-    Subscription (..),
-    SubscriptionFilter (..),
-  )
-import Network.MQTT.Topic (TopicLevel (..), Topic (..), renderTopicFilter, renderTopicName)
-import Test.Engine (Trace (..), closeCode, closed, completed, delivered, renderOutput, sent, testConfig)
+import Network.MQTT.Subscription (SharedFilter (..), Subscription (..),
+                                  SubscriptionFilter (..))
+import Network.MQTT.Topic (Topic (..), TopicLevel (..), renderTopicFilter,
+                           renderTopicName)
+import Test.Engine (Trace (..), closeCode, closed, completed, delivered,
+                    renderOutput, sent, testConfig)
 
 -- Invariant -------------------------------------------------------------------
 
@@ -215,7 +214,7 @@ firstViolation = go 0 initialModel
     go i model (t : rest) =
       case observe model t of
         (_, (invariant, message) : _) -> Just (i, invariant, message)
-        (model', []) -> go (i + 1) model' rest
+        (model', [])                  -> go (i + 1) model' rest
 
 -- Model -----------------------------------------------------------------------
 
@@ -344,14 +343,14 @@ data Stage
   deriving anyclass (NFData)
 
 isSubStage :: Stage -> Bool
-isSubStage (AwaitSuback _) = True
+isSubStage (AwaitSuback _)   = True
 isSubStage (AwaitUnsuback _) = True
-isSubStage _ = False
+isSubStage _                 = False
 
 publishStage :: Stage -> Bool
 publishStage (AwaitPuback _) = True
 publishStage (AwaitPubrec _) = True
-publishStage _ = False
+publishStage _               = False
 
 -- | What the engine must do with a PUBLISH it receives on an open connection.
 data Verdict
@@ -413,7 +412,7 @@ settle outputs model =
 
 isConnAck :: Input -> Bool
 isConnAck (Received (ConnAckPacket _)) = True
-isConnAck _ = False
+isConnAck _                            = False
 
 -- | What a received packet changes. The engine acts on packets only on an
 -- open connection, and on CONNACK only while waiting for it.
@@ -482,11 +481,11 @@ input (Received packet) model =
   where
     isPuback, isSuback, isUnsuback :: Stage -> Bool
     isPuback (AwaitPuback _) = True
-    isPuback _ = False
+    isPuback _               = False
     isSuback (AwaitSuback _) = True
-    isSuback _ = False
+    isSuback _               = False
     isUnsuback (AwaitUnsuback _) = True
-    isUnsuback _ = False
+    isUnsuback _                 = False
 input _ model = model
 
 -- | Free an identifier if its stage is the one the acknowledgement ends. Its
@@ -707,7 +706,7 @@ sentPacket t packet model =
     owned pid m =
       m {modelOwner = [(pid, r) | Just r <- [ownerOf (traceEngine t) pid]] ++ filter ((/= pid) . fst) (modelOwner m)}
     isPubrec (AwaitPubrec _) = True
-    isPubrec _ = False
+    isPubrec _               = False
     discarded =
       model
         { modelOut = filter (isSubStage . snd) (modelOut model),
@@ -750,10 +749,10 @@ checkSend resume version model packet =
 
     identifiers =
       case packet of
-        PublishPacket p -> publish p
-        SubscribePacket s -> fresh (subscribePacketId s)
+        PublishPacket p     -> publish p
+        SubscribePacket s   -> fresh (subscribePacketId s)
         UnsubscribePacket u -> fresh (unsubscribePacketId u)
-        _ -> []
+        _                   -> []
 
     fresh pid =
       case lookup pid (modelOut model) of
@@ -875,7 +874,7 @@ checkLimits version before packet =
     filterText (PlainFilter filt) = renderTopicFilter filt
     filterText (SharedSubscription (SharedFilter _ filt)) = renderTopicFilter filt
     shared (SharedSubscription _) = True
-    shared (PlainFilter _) = False
+    shared (PlainFilter _)        = False
     -- The model after the send holds the publish's unit of quota.
     held = length (modelQuotaHeld before) + fromEnum newUnit
     newUnit = case packet of
@@ -959,7 +958,7 @@ disconnectOnError conn connAckStep t =
     outputs = traceOutputs t
     awaiting = case conn of
       AwaitingConnAck _ -> True
-      _ -> False
+      _                 -> False
     open50 = engineVersion (traceEngine t) == MQTT50 && (conn == Open || (connAckStep && awaiting))
     disconnects = [(i, d) | (i, Send (DisconnectPacket d)) <- zip [0 :: Int ..] outputs]
     check i (Close reason) =
@@ -997,9 +996,9 @@ reasonCounts model t =
   where
     outputs = traceOutputs t
     results = [(r, o) | (r, o) <- completed outputs, isResult o]
-    isResult (SubscribeResult _) = True
+    isResult (SubscribeResult _)   = True
     isResult (UnsubscribeResult _) = True
-    isResult _ = False
+    isResult _                     = False
     answer name pid n reasons result
       | length reasons == n =
           [ (ReasonCounts, name ++ " with " ++ show n ++ " reason codes completed " ++ show results ++ ", expected " ++ show expected)
@@ -1098,12 +1097,12 @@ completesOnce model t =
     outcomes = [(r, o) | (r, o) <- done, acknowledged o]
 
     acknowledged (PublishAcknowledged _) = True
-    acknowledged (PublishRejected _) = True
-    acknowledged _ = False
+    acknowledged (PublishRejected _)     = True
+    acknowledged _                       = False
 
     qos0Request r = case traceInput t of
       Command (CmdPublish r' m) -> r == r' && messageQoS m == AtMostOnce
-      _ -> False
+      _                         -> False
 
     -- The acknowledgement that ends a flow completes its request, if the
     -- request still waits (v5 §3.4.2.1, §3.5.2.1, §3.7.2.1).
@@ -1204,7 +1203,7 @@ keepAliveGap model t =
 -- | Whether CONNACK accepts the connection: only reason code 0x00 on 5.0.
 accepted :: ConnAckResult -> Bool
 accepted (ConnAckV311 rc) = rc == ReturnAccepted
-accepted (ConnAckV50 rc) = getReasonCode rc == 0x00
+accepted (ConnAckV50 rc)  = getReasonCode rc == 0x00
 
 textToMaybe :: Text -> Maybe Text
 textToMaybe t
@@ -1220,6 +1219,6 @@ plainMessage :: Message PublishTopic p -> Message Topic p
 plainMessage m = m {messageTopic = named (messageTopic m)}
   where
     named :: PublishTopic -> Topic
-    named (Named name) = name
+    named (Named name)            = name
     named (NamedWithAlias name _) = name
-    named (AliasOnly _) = Topic (TopicLevel Text.empty :| [])
+    named (AliasOnly _)           = Topic (TopicLevel Text.empty :| [])

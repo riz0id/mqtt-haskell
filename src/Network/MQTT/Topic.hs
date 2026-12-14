@@ -48,20 +48,11 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Foreign (lengthWord8)
 
-import Network.MQTT.Topic.Core
-  ( FilterLevel (..),
-    Topic (..),
-    TopicFilter (..),
-    TopicFilterError (..),
-    TopicLevel (..),
-    TopicNameError (..),
-    WildcardError (..),
-    mkTopicFilter,
-    mkTopicName,
-    renderTopicFilter,
-    renderTopicName,
-    textToTopicLevel,
-  )
+import Network.MQTT.Topic.Core (FilterLevel (..), Topic (..), TopicFilter (..),
+                                TopicFilterError (..), TopicLevel (..),
+                                TopicNameError (..), WildcardError (..),
+                                mkTopicFilter, mkTopicName, renderTopicFilter,
+                                renderTopicName, textToTopicLevel)
 
 --------------------------------------------------------------------------------
 
@@ -180,14 +171,14 @@ matches filt name
     dollarBlocked :: Bool
     dollarBlocked = case filterLevels filt of
       AnyLevel : _ -> True
-      [] -> filterMultiLevel filt
-      _ -> False
+      []           -> filterMultiLevel filt
+      _            -> False
 
     go :: [FilterLevel] -> [TopicLevel] -> Bool
-    go [] levels = filterMultiLevel filt || null levels
-    go _ [] = False
+    go [] levels                 = filterMultiLevel filt || null levels
+    go _ []                      = False
     go (f : fs) (level : levels) = levelMatches f level && go fs levels
 
     levelMatches :: FilterLevel -> TopicLevel -> Bool
-    levelMatches AnyLevel _ = True
+    levelMatches AnyLevel _               = True
     levelMatches (Literal expected) level = expected == level

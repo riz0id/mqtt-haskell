@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE QuasiQuotes #-}
-{-# LANGUAGE ViewPatterns #-}
+{-# LANGUAGE QuasiQuotes       #-}
+{-# LANGUAGE ViewPatterns      #-}
 
 -- | Benchmarks for topic names and filters: parsing and rendering them as
 -- they deepen, 'matches' on its own and over many filters, and templates,
@@ -15,21 +15,15 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 
 import Bench.Fixtures (expect, fixture)
-import Network.MQTT.Subscription (SubscriptionFilterError, parseSubscriptionFilter)
-import Network.MQTT.Topic
-  ( Topic,
-    TopicFilter,
-    TopicFilterError,
-    TopicLevel (..),
-    TopicNameError,
-    matches,
-    mkTopicFilter,
-    mkTopicName,
-    renderTopicFilter,
-    renderTopicName,
-  )
+import Network.MQTT.Subscription (SubscriptionFilterError,
+                                  parseSubscriptionFilter)
+import Network.MQTT.Topic (Topic, TopicFilter, TopicFilterError,
+                           TopicLevel (..), TopicNameError, matches,
+                           mkTopicFilter, mkTopicName, renderTopicFilter,
+                           renderTopicName)
+import Network.MQTT.Topic.Template (Template, fillTemplate, matchTemplate,
+                                    parseTemplate)
 import Network.MQTT.Topic.TH (topic)
-import Network.MQTT.Topic.Template (Template, fillTemplate, matchTemplate, parseTemplate)
 
 benchmarks :: Benchmark
 benchmarks =
@@ -146,7 +140,7 @@ quoted =
 
 sensorRoom :: Topic -> Maybe TopicLevel
 sensorRoom [topic|sensors/+room/temp|] = Just room
-sensorRoom _ = Nothing
+sensorRoom _                           = Nothing
 
 sensorTopic :: TopicLevel -> Topic
 sensorTopic room = [topic|sensors/+room/temp|]

@@ -28,7 +28,8 @@ import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.Session (endSession)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
-import Network.MQTT.Packet.Disconnect (Disconnect (..), DisconnectProperties (..))
+import Network.MQTT.Packet.Disconnect (Disconnect (..),
+                                       DisconnectProperties (..))
 import Network.MQTT.Property (SessionExpiryInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode (..), clientDisconnectReason)
 
@@ -90,14 +91,14 @@ abandonSubRequests = do
   mapM_ (notConnected . waitingPublishId) (engineWaitingPublishes engine)
   case engineAuthExchange engine of
     Exchange (Reauth requestId) _ -> notConnected requestId
-    _ -> pure ()
+    _                             -> pure ()
   where
     subRequest :: InFlight -> Bool
     subRequest flight =
       case flightStage flight of
-        AwaitingSuback _ -> True
+        AwaitingSuback _   -> True
         AwaitingUnsuback _ -> True
-        _ -> False
+        _                  -> False
 
     notConnected :: RequestId -> Transition ()
     notConnected requestId = complete requestId (LocalFailure NotConnected)
@@ -144,7 +145,7 @@ onMalformed :: DecodeError -> Transition ()
 onMalformed err = do
   engine <- get
   when (live engine) case err of
-    MalformedPacket detail -> closeMalformed detail
+    MalformedPacket detail      -> closeMalformed detail
     ProtocolViolation violation -> protocolError violation
 
 onOversized :: Transition ()

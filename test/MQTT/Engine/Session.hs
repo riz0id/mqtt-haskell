@@ -22,33 +22,27 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.Data (Data)
-import GHC.Generics (Generic)
-import Language.Haskell.TH.Syntax (Lift)
-import Test.Vectors (named)
 import Data.Default (def)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust)
 import Data.Word (Word16, Word32, Word64)
-import Hedgehog (Gen, Property, annotate, cover, forAll, property, withTests, (===))
+import GHC.Generics (Generic)
+import Hedgehog (Gen, Property, annotate, cover, forAll, property, withTests,
+                 (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Tasty (TestTree, testGroup)
+import Test.Vectors (named)
 
-import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..),
+                          QoS (..))
 import Network.MQTT.Diagnostics (ProtocolError (..))
-import Network.MQTT.Engine
-  ( ConnState (..),
-    Engine (..),
-    Hold (Holding),
-    InFlight (..),
-    PublishWait (..),
-    SavedFlow (..),
-    SessionState (..),
-    Stage (..),
-    quotaLeft,
-    savedFlows,
-  )
+import Network.MQTT.Engine (ConnState (..), Engine (..), Hold (Holding),
+                            InFlight (..), PublishWait (..), SavedFlow (..),
+                            SessionState (..), Stage (..), quotaLeft,
+                            savedFlows)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
@@ -56,37 +50,27 @@ import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties,
+                                    ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties,
+                                    PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
-import Network.MQTT.Property (TopicAliasMaximum (..), MessageExpiryInterval (..), ReceiveMaximum (..), SessionExpiryInterval (..), TopicAlias (..))
+import Network.MQTT.Property (MessageExpiryInterval (..), ReceiveMaximum (..),
+                              SessionExpiryInterval (..), TopicAlias (..),
+                              TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription (SubscribeOptions (..), Subscription (..), SubscriptionFilter (..), RetainHandling (..))
-import Network.MQTT.Topic (Topic, TopicLevel (..), Topic (..))
-import Test.Engine
-  ( Timed,
-    Trace (..),
-    accepting,
-    ackOf,
-    at,
-    closed,
-    completed,
-    connectFor,
-    disconnectsThenCloses,
-    inbound,
-    outbound,
-    persistent,
-    renderTraces,
-    run,
-    sendsNothing,
-    sent,
-  )
+import Network.MQTT.Subscription (RetainHandling (..), SubscribeOptions (..),
+                                  Subscription (..), SubscriptionFilter (..))
+import Network.MQTT.Topic (Topic (..), TopicLevel (..))
+import Test.Engine (Timed, Trace (..), accepting, ackOf, at, closed, completed,
+                    connectFor, disconnectsThenCloses, inbound, outbound,
+                    persistent, renderTraces, run, sendsNothing, sent)
 import Test.Gen.Core (genVersion)
 import Test.Tree (example, prop, spec)
 
@@ -114,10 +98,10 @@ tests =
 
 -- | The first accepted connection, with a QoS 1 PUBLISH left in flight.
 data First = First
-  { firstClean :: Bool,
-    firstExpiry :: SessionExpiryInterval,
+  { firstClean        :: Bool,
+    firstExpiry       :: SessionExpiryInterval,
     firstServerExpiry :: Maybe SessionExpiryInterval,
-    firstEnding :: Ending
+    firstEnding       :: Ending
   }
   deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
@@ -133,9 +117,9 @@ data Ending
 -- | An accepted connection, perhaps; reconnects the server refuses, each
 -- with its Clean Start; and a last reconnect, accepted with Session Present.
 data History = History
-  { historyFirst :: Maybe First,
+  { historyFirst   :: Maybe First,
     historyRefused :: [Bool],
-    historyClean :: Bool,
+    historyClean   :: Bool,
     historyPresent :: Bool
   }
   deriving stock (Data, Eq, Generic, Lift, Show)
@@ -169,7 +153,7 @@ prop_sessionPresentRule = withTests 1000 $ property do
   case (historyPresent history, holds) of
     (True, False) -> do
       case version of
-        MQTT50 -> disconnectsThenCloses ReasonProtocolError outputs
+        MQTT50  -> disconnectsThenCloses ReasonProtocolError outputs
         MQTT311 -> sendsNothing outputs
       completed outputs === [(finalRequest, LocalFailure NotConnected)]
       closed outputs === [ClosedProtocolError SessionPresentWithoutSession]
@@ -196,7 +180,7 @@ prop_sessionPresentRule = withTests 1000 $ property do
 
     disconnectExpiry :: Ending -> Maybe SessionExpiryInterval
     disconnectExpiry (UserDisconnect interval) = interval
-    disconnectExpiry _ = Nothing
+    disconnectExpiry _                         = Nothing
 
     keptByDisconnect :: First -> Bool
     keptByDisconnect first = firstServerExpiry first /= disconnectExpiry (firstEnding first) && isJust (disconnectExpiry (firstEnding first))
@@ -240,7 +224,7 @@ prop_sessionPresentRule = withTests 1000 $ property do
 
     refused :: ProtocolVersion -> ConnAck
     refused MQTT311 = ConnAck False (ConnAckV311 ReturnServerUnavailable) def
-    refused MQTT50 = ConnAck False (ConnAckV50 (ReasonCode 0x87)) def
+    refused MQTT50  = ConnAck False (ConnAckV50 (ReasonCode 0x87)) def
 
     reconnect :: ProtocolVersion -> Bool -> Connect
     reconnect version clean = (persistent version) {connectCleanStart = clean}
@@ -632,11 +616,11 @@ sentAliases t =
   ]
   where
     name :: PublishTopic -> Topic
-    name (Named n) = n
+    name (Named n)            = n
     name (NamedWithAlias n _) = n
-    name (AliasOnly _) = Topic (TopicLevel "" :| [])
+    name (AliasOnly _)        = Topic (TopicLevel "" :| [])
 
     alias :: PublishTopic -> Maybe Word16
-    alias (Named _) = Nothing
+    alias (Named _)            = Nothing
     alias (NamedWithAlias _ a) = Just (getTopicAlias a)
-    alias (AliasOnly a) = Just (getTopicAlias a)
+    alias (AliasOnly a)        = Just (getTopicAlias a)

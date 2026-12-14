@@ -12,21 +12,9 @@ import Criterion.Main (Benchmark, bgroup, env, nf)
 import Data.Default (def)
 import Nanotime (MonoTime (..))
 
-import Bench.Fixtures
-  ( ackOf,
-    benchConfig,
-    connAckFor,
-    connected,
-    connectedBy,
-    connectFor,
-    fixture,
-    fresh,
-    message,
-    named,
-    stepAll,
-    versionName,
-    versions,
-  )
+import Bench.Fixtures (ackOf, benchConfig, connAckFor, connectFor, connected,
+                       connectedBy, fixture, fresh, message, named, stepAll,
+                       versionName, versions)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine (Engine, step)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
@@ -165,4 +153,4 @@ settled name result@(_, outputs)
   where
     closes :: Output -> Bool
     closes (Close _) = True
-    closes _ = False
+    closes _         = False

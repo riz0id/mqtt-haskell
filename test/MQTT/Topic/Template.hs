@@ -27,18 +27,10 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree)
 
+import Network.MQTT.Topic (FilterLevel (Literal), Topic, TopicFilter (..),
+                           TopicLevel (..), TopicNameError, isDollarTopic,
+                           matches, mkTopicName, topicLevels)
 import Network.MQTT.Topic qualified as Topic
-import Network.MQTT.Topic
-  ( FilterLevel (Literal),
-    TopicFilter (..),
-    TopicLevel (..),
-    Topic,
-    TopicNameError,
-    isDollarTopic,
-    matches,
-    mkTopicName,
-    topicLevels,
-  )
 import Network.MQTT.Topic.Template
 import Test.Gen.Topic (genFilterish, genTopicLevel, genTopicName)
 import Test.Tree (example, prop, stages)
@@ -154,7 +146,7 @@ toFilter template =
   where
     level :: Level -> FilterLevel
     level (Fixed text) = Literal (TopicLevel text)
-    level _ = Topic.AnyLevel
+    level _            = Topic.AnyLevel
 
 -- Parse -----------------------------------------------------------------------
 

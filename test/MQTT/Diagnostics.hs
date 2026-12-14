@@ -11,7 +11,8 @@ import Data.Set qualified as Set
 import Hedgehog (Gen, Property, property, (===))
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Diagnostics (ProtocolError (..), protocolErrorReason, protocolErrorText)
+import Network.MQTT.Diagnostics (ProtocolError (..), protocolErrorReason,
+                                 protocolErrorText)
 import Network.MQTT.Property (PropertyIdentifier)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Gen.Core (enumerated)

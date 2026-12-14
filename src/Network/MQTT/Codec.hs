@@ -18,10 +18,7 @@ module Network.MQTT.Codec
   )
 where
 
-import Network.MQTT.Codec.Error
-  ( DecodeError (..),
-    EncodeError (..),
-    Parsed (..),
-    decodeErrorReason
-  )
-import Network.MQTT.Codec.Packet (DecodeResult, decodePacket, encodedLength, encodeFrame, encodePacket, frameSize)
+import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..),
+                                 Parsed (..), decodeErrorReason)
+import Network.MQTT.Codec.Packet (DecodeResult, decodePacket, encodeFrame,
+                                  encodePacket, encodedLength, frameSize)

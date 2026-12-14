@@ -17,7 +17,8 @@ import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Packet
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..),
+                                    ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
@@ -28,17 +29,11 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property
-  ( KeepAlive (..),
-    ReasonString (..),
-    MessageExpiryInterval (..),
-    PacketSize (..),
-    ReceiveMaximum (..),
-    SessionExpiryInterval (..),
-    TopicAliasMaximum (..),
-    WillDelayInterval (..),
-    SubscriptionIdentifier (..),
-  )
+import Network.MQTT.Property (KeepAlive (..), MessageExpiryInterval (..),
+                              PacketSize (..), ReasonString (..),
+                              ReceiveMaximum (..), SessionExpiryInterval (..),
+                              SubscriptionIdentifier (..),
+                              TopicAliasMaximum (..), WillDelayInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
 import Test.Vectors

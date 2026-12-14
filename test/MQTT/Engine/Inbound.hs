@@ -13,17 +13,18 @@ module MQTT.Engine.Inbound
   )
 where
 
-import Test.Vectors (named)
 import Control.Monad (forM_, when)
 import Data.Bits (shiftR)
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
 import Data.Text.Encoding qualified as Text
 import Data.Word (Word16, Word8)
-import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property, withTests, (===))
+import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property,
+                 withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
+import Test.Vectors (named)
 
 import Network.MQTT.Codec (encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
@@ -39,28 +40,13 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
-import Network.MQTT.Property (ReceiveMaximum (..), TopicAlias (..), TopicAliasMaximum (..))
+import Network.MQTT.Property (ReceiveMaximum (..), TopicAlias (..),
+                              TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Test.Engine
-  ( Trace (..),
-    accepting,
-    ackOf,
-    at,
-    closed,
-    connectFor,
-    connectedBy,
-    delivered,
-    disconnectsThenCloses,
-    inbound,
-    opening,
-    outbound,
-    renderTraces,
-    run,
-    runFrom,
-    runWith,
-    sent,
-    testConfig,
-  )
+import Test.Engine (Trace (..), accepting, ackOf, at, closed, connectFor,
+                    connectedBy, delivered, disconnectsThenCloses, inbound,
+                    opening, outbound, renderTraces, run, runFrom, runWith,
+                    sent, testConfig)
 import Test.Gen.Core (genSmallBytes, genSmallText, genVersion)
 import Test.Gen.Engine (genHandshake)
 import Test.Tree (example, prop, spec)
@@ -220,4 +206,4 @@ prop_acksSuccessNoProperties = property do
     isAck (PubAckPacket _) = True
     isAck (PubRecPacket _) = True
     isAck (PubRelPacket _) = True
-    isAck _ = False
+    isAck _                = False

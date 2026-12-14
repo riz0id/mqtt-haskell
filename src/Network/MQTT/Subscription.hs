@@ -47,13 +47,15 @@ import GHC.Generics (Generic)
 
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (QoS (..))
-import Network.MQTT.Topic (FilterLevel (..), TopicFilter (..), TopicFilterError (..), mkTopicFilter, renderTopicFilter)
+import Network.MQTT.Topic (FilterLevel (..), TopicFilter (..),
+                           TopicFilterError (..), mkTopicFilter,
+                           renderTopicFilter)
 
 -- Subscription ----------------------------------------------------------------
 
 -- | One filter with its options, as sent in SUBSCRIBE.
 data Subscription = Subscription
-  { subscriptionFilter :: SubscriptionFilter
+  { subscriptionFilter  :: SubscriptionFilter
     -- ^ the filter to subscribe to
   , subscriptionOptions :: SubscribeOptions
     -- ^ options for this filter
@@ -68,13 +70,13 @@ instance Hashable Subscription
 
 -- | Per-filter subscription options. MQTT 3.1.1 uses only 'subOptMaxQoS'.
 data SubscribeOptions = SubscribeOptions
-  { subOptMaxQoS :: QoS
+  { subOptMaxQoS            :: QoS
     -- ^ highest QoS the client accepts
-  , subOptNoLocal :: Bool
+  , subOptNoLocal           :: Bool
     -- ^ do not deliver the client's own publishes (MQTT 5.0)
   , subOptRetainAsPublished :: Bool
     -- ^ keep the RETAIN flag as published (MQTT 5.0)
-  , subOptRetainHandling :: RetainHandling
+  , subOptRetainHandling    :: RetainHandling
     -- ^ when retained messages are sent (MQTT 5.0)
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
@@ -156,11 +158,11 @@ sharePrefix = Text.pack "$share/"
 -- | Is the filter a shared subscription?
 isShared :: SubscriptionFilter -> Bool
 isShared SharedSubscription {} = True
-isShared PlainFilter {} = False
+isShared PlainFilter {}        = False
 
 -- | Does the filter, or the filter a group shares, have a wildcard?
 hasWildcard :: SubscriptionFilter -> Bool
-hasWildcard (PlainFilter filt) = wild filt
+hasWildcard (PlainFilter filt)          = wild filt
 hasWildcard (SharedSubscription shared) = wild (sharedFilter shared)
 
 wild :: TopicFilter -> Bool
@@ -188,7 +190,7 @@ shapeParser = do
 
 -- | Shared subscription, written @$share/{group}/{filter}@ (v5 §4.8.2).
 data SharedFilter = SharedFilter
-  { sharedGroup :: Text
+  { sharedGroup  :: Text
     -- ^ the share name; non-empty, with no @/@, @+@ or @#@
   , sharedFilter :: TopicFilter
     -- ^ the filter the group subscribes to

@@ -5,9 +5,9 @@ module Test.Vectors.Rejected
   )
 where
 
+import Data.ByteString qualified as ByteString
 import Data.List.NonEmpty (NonEmpty (..))
-import qualified Data.ByteString as ByteString
-import qualified Data.Text as Text
+import Data.Text qualified as Text
 import Test.Tasty (TestTree, testGroup)
 
 import Data.Default (def)
@@ -26,7 +26,10 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (Authentication (..), KeepAlive (..), PropertyIdentifier (..), ReasonString (..), ReceiveMaximum (..), SessionExpiryInterval (..), SubscriptionIdentifier (..), TopicAlias (..))
+import Network.MQTT.Property (Authentication (..), KeepAlive (..),
+                              PropertyIdentifier (..), ReasonString (..),
+                              ReceiveMaximum (..), SessionExpiryInterval (..),
+                              SubscriptionIdentifier (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription
 import Network.MQTT.Topic (Topic, TopicNameError (..), WildcardError (..))

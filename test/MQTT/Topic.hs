@@ -24,39 +24,24 @@ module MQTT.Topic
 where
 
 import Control.Monad (forM_)
+import Data.Either (isRight)
 import Data.Foldable (toList)
 import Data.Hashable (hash)
-import Data.Either (isRight)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Property, annotate, cover, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Test.Tasty (TestTree)
 
-import Network.MQTT.Topic
-  ( FilterLevel (..),
-    TopicFilter (..),
-    TopicLevel (..),
-    Topic,
-    TopicNameError (..),
-    WildcardError (..),
-    childFilter,
-    childTopic,
-    exactFilter,
-    matches,
-    mkTopicFilter,
-    textToTopicLevel,
-    mkTopicName,
-    renderTopicFilter,
-    renderTopicName,
-    stripTopicPrefix,
-    topicLast,
-    topicLevels,
-    topicParent,
-    topicNameBytes,
-    (</>)
-  )
-import Test.Gen.Topic (MatchPair (..), genFilterish, genMatchPair, genTopicFilter, genTopicLevel, genTopicName)
+import Network.MQTT.Topic (FilterLevel (..), Topic, TopicFilter (..),
+                           TopicLevel (..), TopicNameError (..),
+                           WildcardError (..), childFilter, childTopic,
+                           exactFilter, matches, mkTopicFilter, mkTopicName,
+                           renderTopicFilter, renderTopicName, stripTopicPrefix,
+                           textToTopicLevel, topicLast, topicLevels,
+                           topicNameBytes, topicParent, (</>))
+import Test.Gen.Topic (MatchPair (..), genFilterish, genMatchPair,
+                       genTopicFilter, genTopicLevel, genTopicName)
 import Test.Tree (example, prop, spec, stages)
 
 --------------------------------------------------------------------------------
@@ -99,10 +84,10 @@ refMatches filt topic = not (dollar && wildFirst) && ok (levels filt) (levels to
     wildFirst = take 1 (levels filt) `elem` [["+"], ["#"]]
 
     ok :: [Text] -> [Text] -> Bool
-    ok ["#"] _ = True
-    ok [] ts = null ts
+    ok ["#"] _           = True
+    ok [] ts             = null ts
     ok (f : fs) (x : xs) = (f == "+" || f == x) && ok fs xs
-    ok _ [] = False
+    ok _ []              = False
 
 -- | The examples of v3 §4.7 and v5 §4.7: filter, topic, whether they match.
 specExamples :: [(Text, Text, Bool)]

@@ -1,4 +1,4 @@
-{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE DerivingVia           #-}
 {-# LANGUAGE DuplicateRecordFields #-}
 
 module Network.MQTT.Packet.Connect
@@ -26,26 +26,29 @@ import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Property (ByData (..), Properties)
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
-import Network.MQTT.Property (Authentication, KeepAlive, MessageExpiryInterval, PacketSize, ReceiveMaximum, SessionExpiryInterval, TopicAliasMaximum (NoTopicAliasMaximum), WillDelayInterval)
+import Network.MQTT.Property (Authentication, KeepAlive, MessageExpiryInterval,
+                              PacketSize, ReceiveMaximum, SessionExpiryInterval,
+                              TopicAliasMaximum (NoTopicAliasMaximum),
+                              WillDelayInterval)
 import Network.MQTT.Topic (Topic)
 
 -- Connect ---------------------------------------------------------------------
 
 -- | CONNECT (v3 §3.1; v5 §3.1).
 data Connect = Connect
-  { connectVersion :: ProtocolVersion
+  { connectVersion    :: ProtocolVersion
     -- ^ protocol version the packet is encoded for
   , connectCleanStart :: Bool
     -- ^ MQTT 3.1.1 calls this CleanSession
-  , connectKeepAlive :: KeepAlive
+  , connectKeepAlive  :: KeepAlive
     -- ^ seconds; 0 disables keep-alive
-  , connectClientId :: ClientId
+  , connectClientId   :: ClientId
     -- ^ client identifier; may be empty in MQTT 5.0
-  , connectWill :: Maybe (Message Topic WillProperties)
+  , connectWill       :: Maybe (Message Topic WillProperties)
     -- ^ Will message, published by the server if the connection ends abnormally
-  , connectUserName :: Maybe Text
+  , connectUserName   :: Maybe Text
     -- ^ user name, if the client supplies one
-  , connectPassword :: Maybe ByteString
+  , connectPassword   :: Maybe ByteString
     -- ^ password, if the client supplies one
   , connectProperties :: ConnectProperties
     -- ^ MQTT 5.0 properties; must be empty for MQTT 3.1.1
@@ -57,15 +60,15 @@ data Connect = Connect
 
 -- | The properties allowed in a CONNECT packet (v5 §3.1.2.11, Table 2-4).
 data ConnectProperties = ConnectProperties
-  { propSessionExpiryInterval :: SessionExpiryInterval
+  { propSessionExpiryInterval      :: SessionExpiryInterval
     -- ^ 0x11, Four Byte Integer
     --
     -- Default: 0.
-  , propAuthentication :: Authentication
+  , propAuthentication             :: Authentication
     -- ^ 0x15 and 0x16, the Authentication Method and Authentication Data
     --
     -- Default: neither.
-  , propRequestProblemInformation :: Bool
+  , propRequestProblemInformation  :: Bool
     -- ^ 0x17, Byte
     --
     -- Default: 'True'.
@@ -73,19 +76,19 @@ data ConnectProperties = ConnectProperties
     -- ^ 0x19, Byte
     --
     -- Default: 'False'.
-  , propReceiveMaximum :: ReceiveMaximum
+  , propReceiveMaximum             :: ReceiveMaximum
     -- ^ 0x21, Two Byte Integer
     --
     -- Default: @65_535@.
-  , propTopicAliasMaximum :: TopicAliasMaximum
+  , propTopicAliasMaximum          :: TopicAliasMaximum
     -- ^ 0x22, Two Byte Integer
     --
     -- Default: 'NoTopicAliasMaximum', so no Topic Aliases.
-  , propUserProperties :: [(Text, Text)]
+  , propUserProperties             :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable
     --
     -- Default: the empty list, @[]@.
-  , propMaximumPacketSize :: PacketSize
+  , propMaximumPacketSize          :: PacketSize
     -- ^ 0x27, Four Byte Integer
     --
     -- Default: @PacketSizeUnspecified@, no limit beyond the protocol's own.
@@ -123,21 +126,21 @@ data WillProperties = WillProperties
     -- ^ 0x01, Byte; True means UTF-8
     --
     -- Default: False, unspecified bytes.
-  , propMessageExpiryInterval :: MessageExpiryInterval
+  , propMessageExpiryInterval  :: MessageExpiryInterval
     -- ^ 0x02, Four Byte Integer. The lifetime of the Will Message in seconds
     -- (v5 §3.1.3.2.4), sent as the Message Expiry Interval when the server
     -- publishes the Will Message.
-  , propContentType :: Maybe Text
+  , propContentType            :: Maybe Text
     -- ^ 0x03, UTF-8 string
-  , propResponseTopic :: Maybe Topic
+  , propResponseTopic          :: Maybe Topic
     -- ^ 0x08, UTF-8 string
-  , propCorrelationData :: Maybe ByteString
+  , propCorrelationData        :: Maybe ByteString
     -- ^ 0x09, Binary Data
-  , propWillDelayInterval :: WillDelayInterval
+  , propWillDelayInterval      :: WillDelayInterval
     -- ^ 0x18, Four Byte Integer
     --
     -- Default: 0.
-  , propUserProperties :: [(Text, Text)]
+  , propUserProperties         :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable
     --
     -- Default: the empty list, @[]@.

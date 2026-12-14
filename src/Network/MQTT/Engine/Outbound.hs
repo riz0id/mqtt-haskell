@@ -30,33 +30,28 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Nanotime (MonoTime)
 
-import Network.MQTT.Core
-  ( PacketId (..),
-    ProtocolVersion (..),
-    QoS (..),
-    integralToPacketId
-  )
+import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..),
+                          integralToPacketId)
 import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Close (protocolError)
-import Network.MQTT.Engine.Expiry (ageMessage, ageSent, expiryDeadline, remainingExpiry)
+import Network.MQTT.Engine.Expiry (ageMessage, ageSent, expiryDeadline,
+                                   remainingExpiry)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.State
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..), SubAck, UnsubAck)
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..), PublishTopic (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..),
+                                    PublishTopic (..))
 import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..), UnsubscribeProperties)
-import Network.MQTT.Property (SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..))
+import Network.MQTT.Property (SubscriptionIdentifier (NoSubscriptionIdentifier),
+                              TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode, reasonIsFailure)
-import Network.MQTT.Subscription
-  ( Subscription (..),
-    SubscriptionFilter,
-    hasWildcard,
-    isShared
-  )
+import Network.MQTT.Subscription (Subscription (..), SubscriptionFilter,
+                                  hasWildcard, isShared)
 import Network.MQTT.Topic (Topic (..))
 
 startPublish :: RequestId -> Message Topic PublishProperties -> Transition ()
@@ -118,7 +113,7 @@ sendTracked requestId message deadline packetId = do
     wait =
       case messageQoS message of
         ExactlyOnce -> AwaitingRec
-        _ -> AwaitingAck
+        _           -> AwaitingAck
 
 publishRefusal :: Engine -> Message Topic PublishProperties -> Maybe LocalError
 publishRefusal engine message

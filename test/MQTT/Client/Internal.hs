@@ -12,11 +12,13 @@ module MQTT.Client.Internal
 where
 
 import Data.Maybe (fromMaybe, isJust)
-import Hedgehog (Gen, MonadTest, Property, cover, forAll, forAllWith, property, withTests, (===))
+import Hedgehog (Gen, MonadTest, Property, cover, forAll, forAllWith, property,
+                 withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Client.Internal (Phase (..), closePhase, endPhase, finishPhase, phaseEnded, phaseReason)
+import Network.MQTT.Client.Internal (Phase (..), closePhase, endPhase,
+                                     finishPhase, phaseEnded, phaseReason)
 import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Engine (Engine (..), defaultEngine)
 import Test.Engine (connected)
@@ -86,10 +88,10 @@ prop_outOfOrderNoop = withTests 1000 $ property do
   coverPhase phase
   endPhase phase === case phase of
     Closing reason -> Ended reason
-    _ -> phase
+    _              -> phase
   finishPhase kept phase === case phase of
     Ended reason -> Finished reason kept
-    _ -> phase
+    _            -> phase
   phaseReason (endPhase phase) === phaseReason phase
   phaseReason (finishPhase kept phase) === phaseReason phase
 

@@ -21,7 +21,8 @@ import Data.List (tails)
 import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (Gen, Property, annotate, cover, forAll, property, withTests, (===))
+import Hedgehog (Gen, Property, annotate, cover, forAll, property, withTests,
+                 (===))
 import Hedgehog.Gen qualified as Gen
 import Test.Tasty (TestTree, testGroup)
 
@@ -138,11 +139,11 @@ prop_queries = withTests 1000 $ property do
   f <- forAll (genSubscriptionFilter MQTT50)
   isShared f === case f of
     SharedSubscription {} -> True
-    PlainFilter {} -> False
+    PlainFilter {}        -> False
   hasWildcard f === Text.any (`elem` ['+', '#']) (renderTopicFilter (inner f))
   where
     inner :: SubscriptionFilter -> TopicFilter
-    inner (PlainFilter t) = t
+    inner (PlainFilter t)        = t
     inner (SharedSubscription s) = sharedFilter s
 
 prop_parseExamples :: Property

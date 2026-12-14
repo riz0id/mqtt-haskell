@@ -17,46 +17,34 @@ module MQTT.Client.Threads
   )
 where
 
-import Control.DeepSeq (NFData)
-import Data.Data (Data)
-import GHC.Generics (Generic)
-import Language.Haskell.TH.Syntax (Lift)
-import Test.Vectors (named)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, tryPutMVar)
 import Control.Concurrent.STM (atomically, writeTQueue)
+import Control.DeepSeq (NFData)
 import Control.Exception (throwIO)
 import Control.Monad (forM_, replicateM, void)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Default (def)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (nub, sort)
-import Network.MQTT.Topic (Topic)
 import Data.Maybe (isJust)
-import Hedgehog (Gen, Property, annotate, cover, evalEither, evalIO, forAll, forAllWith, property, withTests, (===))
+import GHC.Generics (Generic)
+import Hedgehog (Gen, Property, annotate, cover, evalEither, evalIO, forAll,
+                 forAllWith, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Language.Haskell.TH.Syntax (Lift)
+import Network.MQTT.Topic (Topic)
 import Test.Tasty (TestTree, testGroup)
+import Test.Vectors (named)
 
-import Network.MQTT
-  ( Client (..),
-    CloseReason (..),
-    ConnectOptions (..),
-    EncodeError (..),
-    KeepAlive (..),
-    LocalError (..),
-    Message (..),
-    Payload (..),
-    PacketSize (..),
-    PublishResult,
-    ReceiveMaximum (..),
-    TopicAlias (..),
-    Transport (..),
-    closeReason,
-    disconnect,
-    publish,
-  )
+import Network.MQTT (Client (..), CloseReason (..), ConnectOptions (..),
+                     EncodeError (..), KeepAlive (..), LocalError (..),
+                     Message (..), PacketSize (..), Payload (..), PublishResult,
+                     ReceiveMaximum (..), TopicAlias (..), Transport (..),
+                     closeReason, disconnect, publish)
 import Network.MQTT.Client.Internal (Write (..))
 import Network.MQTT.Codec (encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
@@ -64,7 +52,8 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Connect (ConnectProperties)
 import Network.MQTT.Packet.Connect qualified as Connect
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties,
+                                    PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Property (TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
@@ -158,10 +147,10 @@ genInbound version =
 -- | An inbound protocol error: our CONNECT's properties, what the server
 -- answers our PUBLISH with, and the reason code it is closed with.
 data InboundError = InboundError
-  { inboundName :: String,
+  { inboundName       :: String,
     inboundProperties :: ConnectProperties,
-    inboundAnswer :: [Packet],
-    inboundCode :: ReasonCode
+    inboundAnswer     :: [Packet],
+    inboundCode       :: ReasonCode
   }
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
@@ -206,10 +195,10 @@ prop_inboundErrors = property do
 
 -- | What 'prop_pausedReceiveStaysOpen' saw.
 data Paused = Paused
-  { pausedPinged :: Bool,
-    pausedReason :: Maybe Reason,
+  { pausedPinged   :: Bool,
+    pausedReason   :: Maybe Reason,
     pausedMessages :: [Maybe (Either Reason Payload)],
-    pausedDrained :: Maybe Reason
+    pausedDrained  :: Maybe Reason
   }
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
@@ -225,7 +214,7 @@ prop_pausedReceiveStaysOpen = property do
     pinged <- newEmptyMVar
     let hook :: Packet -> IO ()
         hook PingReqPacket = void (tryPutMVar pinged ())
-        hook _ = pure ()
+        hook _             = pure ()
     (transport, _) <- fakeTransportHooked MQTT311 hook script
     whileConnected (guarded (options MQTT311 transport) {optionsKeepAlive = KeepAlive 1, optionsPingTimeout = Just 0.1, optionsDeliveryCapacity = ReceiveMaximum 1}) \client -> do
       sawPing <- isJust <$> within (readMVar pinged)
@@ -307,7 +296,7 @@ prop_writeFailureCloses = property do
   where
     failing :: Packet -> IO ()
     failing (PublishPacket _) = throwIO (userError "write failed")
-    failing _ = pure ()
+    failing _                 = pure ()
 
 -- | A packet the writer cannot encode closes the connection with
 -- 'ClosedEncodeFailed' and the encoder's error.

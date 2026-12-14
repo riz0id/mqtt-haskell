@@ -13,33 +13,13 @@ module Network.MQTT.Client.Threads
 where
 
 import Control.Concurrent.Async (Async, waitCatch, waitCatchSTM, withAsync)
-import Control.Concurrent.STM
-  ( STM,
-    atomically,
-    check,
-    flushTQueue,
-    modifyTVar',
-    newEmptyTMVarIO,
-    orElse,
-    putTMVar,
-    readTMVar,
-    readTQueue,
-    readTVar,
-    retry,
-    swapTVar,
-    tryPutTMVar,
-    unGetTQueue,
-    writeTBQueue,
-    writeTQueue,
-    writeTVar
-  )
-import Control.Exception
-  ( SomeException,
-    displayException,
-    fromException,
-    throwIO,
-    try
-  )
+import Control.Concurrent.STM (STM, atomically, check, flushTQueue, modifyTVar',
+                               newEmptyTMVarIO, orElse, putTMVar, readTMVar,
+                               readTQueue, readTVar, retry, swapTVar,
+                               tryPutTMVar, unGetTQueue, writeTBQueue,
+                               writeTQueue, writeTVar)
+import Control.Exception (SomeException, displayException, fromException,
+                          throwIO, try)
 import Control.Exception.Safe (tryAny, withException)
 import Control.Monad (forM_, forever, unless, void, when)
 import Data.Bifunctor (first)
@@ -50,40 +30,30 @@ import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Word (Word64)
-import Nanotime (TimeDelta, currentTime, tdMag, threadDelayDelta, timeDeltaFromNanos)
+import Nanotime (TimeDelta, currentTime, tdMag, threadDelayDelta,
+                 timeDeltaFromNanos)
 import System.IO.Error (eofErrorType, mkIOError)
 import System.Timeout (timeout)
 
 import Network.MQTT.Client.ConnectOptions (AuthHandler, Transport (..))
-import Network.MQTT.Client.Internal
-  ( Client (..),
-    InboxEntry,
-    Write (..),
-    awaitFinished,
-    clientAuth,
-    clientInboxLimit,
-    clientInboxSize,
-    clientReceiveLimit,
-    clientTransport,
-    clientVersion,
-    closePhase,
-    endPhase,
-    extractInbox,
-    finishPhase,
-    forcePacket,
-    phaseReason,
-    pushInbox,
-    tryTakeInbox
-  )
+import Network.MQTT.Client.Internal (Client (..), InboxEntry, Write (..),
+                                     awaitFinished, clientAuth,
+                                     clientInboxLimit, clientInboxSize,
+                                     clientReceiveLimit, clientTransport,
+                                     clientVersion, closePhase, endPhase,
+                                     extractInbox, finishPhase, forcePacket,
+                                     phaseReason, pushInbox, tryTakeInbox)
 import Network.MQTT.Client.Session (persistSession)
 import Network.MQTT.Client.Transport (closeQuietly)
-import Network.MQTT.Codec (EncodeError, Parsed (..), decodePacket, encodeFrame, frameSize)
+import Network.MQTT.Codec (EncodeError, Parsed (..), decodePacket, encodeFrame,
+                           frameSize)
 import Network.MQTT.Core (QoS (..))
 import Network.MQTT.Engine (Engine (..), forgetInbound, step)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..), Output (..))
+import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..),
+                                   Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
@@ -130,7 +100,7 @@ engineThread config client engine = withAuth do
     withAuth :: IO a -> IO a
     withAuth body =
       case clientAuth client of
-        Nothing -> body
+        Nothing      -> body
         Just handler -> withAsync (authThread client handler) (const body)
 
     failed :: SomeException -> IO ()
@@ -189,7 +159,7 @@ engineLoop config client = go
           atomically
             case clientAuth client of
               Nothing -> post client (AuthFailed AuthHandlerMissing)
-              Just _ -> writeTQueue (clientChallenges client) auth
+              Just _  -> writeTQueue (clientChallenges client) auth
           perform sending rest
         Close reason -> do
           _ <- perform sending rest
@@ -227,7 +197,7 @@ writeBatch client writes = do
         (later, laterDones, laterFailure) = batch rest
     batch (WritePacket packet : rest) =
       case encodeFrame (clientVersion client) packet of
-        Left err -> ([], [], Just err)
+        Left err    -> ([], [], Just err)
         Right frame -> (frame ++ later, laterDones, laterFailure)
       where
         (later, laterDones, laterFailure) = batch rest
@@ -245,16 +215,16 @@ flushWrites config client writer = do
 -- queued. After a ping timeout, connect silence or a transport failure the
 -- peer is taken to be gone.
 flushable :: CloseReason -> Bool
-flushable ClosedByUser = True
-flushable ClosedByServer {} = True
-flushable ClosedRefused {} = True
+flushable ClosedByUser             = True
+flushable ClosedByServer {}        = True
+flushable ClosedRefused {}         = True
 flushable ClosedMalformedPacket {} = True
-flushable ClosedProtocolError {} = True
-flushable ClosedAuthFailed {} = True
-flushable ClosedEncodeFailed {} = False
-flushable ClosedPingTimeout = False
-flushable ClosedConnectSilence = False
-flushable ClosedTransport {} = False
+flushable ClosedProtocolError {}   = True
+flushable ClosedAuthFailed {}      = True
+flushable ClosedEncodeFailed {}    = False
+flushable ClosedPingTimeout        = False
+flushable ClosedConnectSilence     = False
+flushable ClosedTransport {}       = False
 
 -- | Answer the server's challenges with the handler, one at a time. Each call
 -- runs in a thread of its own, so that any exception it throws, asynchronous
@@ -331,7 +301,7 @@ readerThread client = readMore ByteString.empty
       received <- tryAny (transportRecv (clientTransport client) readSize)
       case received of
         Right chunk | not (ByteString.null chunk) -> discard
-        _ -> pure ()
+        _                                         -> pure ()
 
     -- | Wait while the inbox is full, and tell the engine of the wait, so
     -- that a PINGRESP not read meanwhile does not count as a ping timeout.

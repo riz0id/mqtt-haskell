@@ -10,16 +10,16 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
-import Data.ByteString qualified  as ByteString
+import Data.ByteString qualified as ByteString
 import Data.Coerce (coerce)
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.String (IsString (..))
 
+import Data.Bifunctor (Bifunctor (..))
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (QoS)
-import Data.Bifunctor (Bifunctor (..))
 
 -- Payload ---------------------------------------------------------------------
 
@@ -48,13 +48,13 @@ defaultPayload = coerce ByteString.empty
 -- topic type is 'Network.MQTT.Topic.Topic' for a message the application
 -- sees, and a PUBLISH topic on the wire.
 data Message topic props = Message
-  { messageTopic :: topic
+  { messageTopic      :: topic
     -- ^ topic the message is published to
-  , messagePayload :: Payload
+  , messagePayload    :: Payload
     -- ^ application data
-  , messageQoS :: QoS
+  , messageQoS        :: QoS
     -- ^ delivery guarantee
-  , messageRetain :: Bool
+  , messageRetain     :: Bool
     -- ^ whether the server keeps this as the retained message for the topic
   , messageProperties :: props
     -- ^ the properties of the packet the message travels in

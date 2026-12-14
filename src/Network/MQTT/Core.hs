@@ -41,8 +41,8 @@ import Data.Maybe (fromMaybe)
 import Data.String (IsString)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Word (Word16, Word8)
 import Data.Text.Foreign (lengthWord8)
+import Data.Word (Word16, Word8)
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 
@@ -74,7 +74,7 @@ defaultProtocolVersion = MQTT50
 -- | The Protocol Level of CONNECT (v3 §3.1.2.2; v5 §3.1.2.2).
 protocolLevel :: ProtocolVersion -> Word8
 protocolLevel MQTT311 = 4
-protocolLevel MQTT50 = 5
+protocolLevel MQTT50  = 5
 
 -- QoS -------------------------------------------------------------------------
 

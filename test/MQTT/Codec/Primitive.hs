@@ -27,7 +27,8 @@ import Data.ByteString qualified as ByteString
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Data.Word (Word8)
-import Hedgehog (Gen, Property, annotate, cover, evalMaybe, forAll, property, withTests, (===))
+import Hedgehog (Gen, Property, annotate, cover, evalMaybe, forAll, property,
+                 withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
@@ -82,7 +83,7 @@ decodes parser encoded rest = parsedWith parser (encoded <> rest)
 
 reasonOf :: Parsed a -> Maybe ReasonCode
 reasonOf (DecodeFailed e) = Just (decodeErrorReason e)
-reasonOf _ = Nothing
+reasonOf _                = Nothing
 
 --------------------------------------------------------------------------------
 

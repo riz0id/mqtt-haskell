@@ -14,7 +14,8 @@ module MQTT.Client.Session
 where
 
 import Control.Concurrent (forkIO)
-import Control.Concurrent.MVar (MVar, isEmptyMVar, newEmptyMVar, putMVar, readMVar)
+import Control.Concurrent.MVar (MVar, isEmptyMVar, newEmptyMVar, putMVar,
+                                readMVar)
 import Control.DeepSeq (NFData)
 import Control.Exception (SomeException, throwIO, try)
 import Control.Monad (forM_, void, when)
@@ -28,23 +29,13 @@ import Hedgehog (Property, annotate, evalIO, property, (===))
 import Language.Haskell.TH.Syntax (Lift)
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT
-  ( ConnectError (..),
-    ConnectOptions (..),
-    LocalError (..),
-    Message (..),
-    Payload (..),
-    SessionExpiryInterval (..),
-    SessionFailure (..),
-    SessionPolicy (..),
-    PublishResult,
-    SessionStore (..),
-    Snapshot (..),
-    SnapshotError (..),
-    disconnect,
-    encodeSnapshot,
-  )
-import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT (ConnectError (..), ConnectOptions (..), LocalError (..),
+                     Message (..), Payload (..), PublishResult,
+                     SessionExpiryInterval (..), SessionFailure (..),
+                     SessionPolicy (..), SessionStore (..), Snapshot (..),
+                     SnapshotError (..), disconnect, encodeSnapshot)
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..),
+                          QoS (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..))
@@ -91,15 +82,15 @@ data Effect
 -- | A connect over a store: what the store holds, the options, the server,
 -- and what must come of it.
 data StoreCase = StoreCase
-  { caseName :: String,
+  { caseName    :: String,
     caseVersion :: ProtocolVersion,
-    caseSeed :: Seed,
+    caseSeed    :: Seed,
     caseOptions :: ConnectOptions -> ConnectOptions,
-    caseScript :: Script,
-    caseResult :: Result,
-    caseEffect :: Effect,
+    caseScript  :: Script,
+    caseResult  :: Result,
+    caseEffect  :: Effect,
     -- | The PUBLISHes the connection sends.
-    caseResent :: [(Maybe PacketId, Bool, QoS, Payload)]
+    caseResent  :: [(Maybe PacketId, Bool, QoS, Payload)]
   }
   deriving stock (Generic)
   deriving anyclass (NFData)
@@ -108,8 +99,8 @@ data StoreCase = StoreCase
 data Stored = Stored
   { storedBefore :: Maybe ByteString,
     storedResult :: Result,
-    storedAfter :: Maybe ByteString,
-    storedSent :: [Packet]
+    storedAfter  :: Maybe ByteString,
+    storedSent   :: [Packet]
   }
   deriving stock (Generic)
   deriving anyclass (NFData)
@@ -239,18 +230,18 @@ prop_sessionFailuresReported = property do
     unavailable = throwIO (userError "store unavailable")
 
     label :: SessionFailure -> String
-    label (SessionLoadFailed _) = "load"
-    label (SessionSaveFailed _) = "save"
-    label (SessionDeleteFailed _) = "delete"
-    label (SessionRejected SnapshotExpired) = "expired"
+    label (SessionLoadFailed _)                     = "load"
+    label (SessionSaveFailed _)                     = "save"
+    label (SessionDeleteFailed _)                   = "delete"
+    label (SessionRejected SnapshotExpired)         = "expired"
     label (SessionRejected SnapshotVersionMismatch) = "version"
-    label (SessionRejected (SnapshotMalformed _)) = "malformed"
-    label (SessionForOtherClient _) = "other client"
+    label (SessionRejected (SnapshotMalformed _))   = "malformed"
+    label (SessionForOtherClient _)                 = "other client"
 
 -- | What 'prop_blockedSaveEnds' saw.
 data BlockedSave = BlockedSave
-  { blockedPublish :: Maybe (Either LocalError PublishResult),
-    blockedReceive :: Maybe (Either Reason Payload),
+  { blockedPublish  :: Maybe (Either LocalError PublishResult),
+    blockedReceive  :: Maybe (Either Reason Payload),
     blockedReturned :: Bool,
     blockedReleased :: Bool
   }
@@ -292,10 +283,10 @@ prop_blockedSaveEnds = property do
 -- | What 'prop_storeStrandedQoS2' saw.
 data Stranded = Stranded
   { strandedRecorded :: Bool,
-    strandedWaiting :: Bool,
-    strandedNew :: Maybe (Maybe (Either Reason Payload), Bool),
-    strandedOld :: Maybe (Either Reason Payload),
-    strandedSent :: [Packet]
+    strandedWaiting  :: Bool,
+    strandedNew      :: Maybe (Maybe (Either Reason Payload), Bool),
+    strandedOld      :: Maybe (Either Reason Payload),
+    strandedSent     :: [Packet]
   }
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)

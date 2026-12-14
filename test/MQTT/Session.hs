@@ -18,19 +18,21 @@ where
 
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
-import Data.Foldable (toList)
 import Data.Either (isRight)
+import Data.Foldable (toList)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Word (Word32, Word8)
-import Hedgehog (Property, annotate, cover, evalEither, evalMaybe, forAll, forAllWith, property, withTests, (===))
+import Hedgehog (Property, annotate, cover, evalEither, evalMaybe, forAll,
+                 forAllWith, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Nanotime (MonoTime (..))
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Topic (Topic)
-import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
-import Network.MQTT.Engine (Engine (..), PublishWait (..), SavedFlow (..), Snapshot (..), restoredEngine, savedFlows, snapshot)
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..),
+                          QoS (..))
+import Network.MQTT.Engine (Engine (..), PublishWait (..), SavedFlow (..),
+                            Snapshot (..), restoredEngine, savedFlows, snapshot)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Message (Message (..))
@@ -39,9 +41,12 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.Packet.Publish qualified as Publish
-import Network.MQTT.Property (MessageExpiryInterval (..), SessionExpiryInterval (..))
+import Network.MQTT.Property (MessageExpiryInterval (..),
+                              SessionExpiryInterval (..))
 import Network.MQTT.Session (SnapshotError (..), decodeSnapshot, encodeSnapshot)
-import Test.Engine (Trace (..), accepting, ackOf, at, fresh, inbound, outbound, persistent, renderTraces, run, runFrom, sent)
+import Network.MQTT.Topic (Topic)
+import Test.Engine (Trace (..), accepting, ackOf, at, fresh, inbound, outbound,
+                    persistent, renderTraces, run, runFrom, sent)
 import Test.Gen.Engine (Scenario (..), genScenario, renderScenario, runScenario)
 import Test.Tree (example, prop, requires, spec)
 
@@ -73,7 +78,7 @@ held scenario = (engine, fromMaybe whole (snapshot engine))
   where
     engine :: Engine
     engine = case runScenario scenario of
-      [] -> fresh (scenarioVersion scenario)
+      []     -> fresh (scenarioVersion scenario)
       traces -> traceEngine (last traces)
 
     whole :: Snapshot
@@ -100,7 +105,7 @@ prop_snapshotRoundTrip = withTests 1000 $ property do
   where
     isRelease :: SavedFlow -> Bool
     isRelease (SavedRelease _) = True
-    isRelease _ = False
+    isRelease _                = False
 
 -- | A session read some seconds after it was written has lost them: gone
 -- once its Session Expiry Interval has passed; a message's Message Expiry
@@ -170,7 +175,7 @@ prop_snapshotRejects = withTests 1000 $ property do
   where
     malformed :: Either SnapshotError a -> Bool
     malformed (Left (SnapshotMalformed _)) = True
-    malformed _ = False
+    malformed _                            = False
 
 --------------------------------------------------------------------------------
 

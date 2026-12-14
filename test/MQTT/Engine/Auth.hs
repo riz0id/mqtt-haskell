@@ -16,27 +16,30 @@ module MQTT.Engine.Auth
 where
 
 import Control.DeepSeq (NFData)
-import Data.Data (Data)
-import GHC.Generics (Generic)
-import Language.Haskell.TH.Syntax (Lift)
-import Test.Vectors (named)
 import Data.ByteString (ByteString)
+import Data.Data (Data)
 import Data.Default (def)
 import Data.Maybe (isNothing)
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word8)
-import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property, withTests, (===))
+import GHC.Generics (Generic)
+import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property,
+                 withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Tasty (TestTree, testGroup)
+import Test.Vectors (named)
 
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
-import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..), ConnState (..), Engine (..))
+import Network.MQTT.Engine (AuthExchange (..), AuthKind (..), AuthTurn (..),
+                            ConnState (..), Engine (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..), Output (..))
+import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..),
+                                   Output (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Engine.State (disconnectWith)
 import Network.MQTT.Packet (Packet (..))
@@ -48,26 +51,10 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.Property (Authentication (..), PacketSize (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Test.Engine
-  ( Trace (..),
-    accepting,
-    at,
-    closeCode,
-    closed,
-    completed,
-    connectFor,
-    disconnectsThenCloses,
-    finalEngine,
-    fresh,
-    inbound,
-    opening,
-    outbound,
-    renderTraces,
-    run,
-    runFrom,
-    sendsNothing,
-    sent,
-  )
+import Test.Engine (Trace (..), accepting, at, closeCode, closed, completed,
+                    connectFor, disconnectsThenCloses, finalEngine, fresh,
+                    inbound, opening, outbound, renderTraces, run, runFrom,
+                    sendsNothing, sent)
 import Test.Gen.Core (genSmallText, genVersion)
 import Test.Gen.Engine (genHandshake, unlimited, withMethod)
 import Test.Gen.Property (genAuthProperties, genReasonCode)
@@ -103,9 +90,9 @@ data Turn
 -- (@M@). An exchange runs only with a method, and before CONNACK one always
 -- does.
 data Stage = Stage
-  { stageOpen :: Bool,
+  { stageOpen   :: Bool,
     stageMethod :: Bool,
-    stageTurn :: Turn
+    stageTurn   :: Turn
   }
   deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)

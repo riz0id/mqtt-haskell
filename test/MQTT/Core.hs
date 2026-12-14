@@ -18,16 +18,9 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Core
-  ( ClientId (..),
-    ClientIdError (..),
-    PacketId (..),
-    integralToPacketId,
-    mkClientId,
-    qosToWord8,
-    word16ToPacketId,
-    word8ToQoS,
-  )
+import Network.MQTT.Core (ClientId (..), ClientIdError (..), PacketId (..),
+                          integralToPacketId, mkClientId, qosToWord8,
+                          word16ToPacketId, word8ToQoS)
 import Test.Gen.Core (genAround, genPacketId, genQoS, genVersion)
 import Test.Laws (laws)
 import Test.Tree (example, prop)

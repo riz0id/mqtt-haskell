@@ -25,7 +25,7 @@ import Network.MQTT.ReasonCode (ReasonCode)
 
 -- | AUTH (v5 §3.15). MQTT 5.0 only.
 data Auth = Auth
-  { authReason :: ReasonCode
+  { authReason     :: ReasonCode
     -- ^ 0x00 success, 0x18 continue authentication, 0x19 re-authenticate
   , authProperties :: AuthProperties
     -- ^ authentication method and data, plus other MQTT 5.0 properties
@@ -41,7 +41,7 @@ data AuthProperties = AuthProperties
     -- ^ 0x15 and 0x16, the Authentication Method and Authentication Data
     --
     -- Default: neither.
-  , propReasonString :: ReasonString
+  , propReasonString   :: ReasonString
     -- ^ 0x1F, UTF-8 string
   , propUserProperties :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable

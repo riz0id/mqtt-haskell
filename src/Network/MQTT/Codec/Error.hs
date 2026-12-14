@@ -17,10 +17,7 @@ import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Diagnostics (ProtocolError, protocolErrorReason)
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription
-  ( SharedFilterError,
-    TopicFilterError
-  )
+import Network.MQTT.Subscription (SharedFilterError, TopicFilterError)
 import Network.MQTT.Topic (TopicNameError)
 
 -- | The reason bytes are not a valid packet.
@@ -35,7 +32,7 @@ data DecodeError
 -- | The Reason Code a connection is closed with for a packet that does not
 -- decode.
 decodeErrorReason :: DecodeError -> ReasonCode
-decodeErrorReason (MalformedPacket _) = ReasonMalformedPacket
+decodeErrorReason (MalformedPacket _)     = ReasonMalformedPacket
 decodeErrorReason (ProtocolViolation err) = protocolErrorReason err
 
 -- | The result of decoding one value from the front of a buffer.

@@ -38,67 +38,51 @@ module MQTT.Client
   )
 where
 
-import Control.DeepSeq (NFData)
-import Data.Data (Data)
-import GHC.Generics (Generic)
-import Language.Haskell.TH.Syntax (Lift)
-import Test.Vectors (named)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, readMVar, tryPutMVar)
 import Control.Concurrent.STM (atomically, readTVarIO, writeTQueue)
-import Control.Exception (AsyncException (..), IOException, onException, throw, throwIO, toException, try)
+import Control.DeepSeq (NFData)
+import Control.Exception (AsyncException (..), IOException, onException, throw,
+                          throwIO, toException, try)
 import Control.Monad (forM, forM_, replicateM, void)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Default (def)
 import Data.Either (fromRight)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Maybe (isJust, isNothing)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32)
-import Hedgehog (Gen, Property, annotate, cover, evalIO, forAll, property, withTests, (===))
+import GHC.Generics (Generic)
+import Hedgehog (Gen, Property, annotate, cover, evalIO, forAll, property,
+                 withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Language.Haskell.TH.Syntax (Lift)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
+import Test.Vectors (named)
 
 import MQTT.Client.Internal qualified as Internal
 import MQTT.Client.Session qualified as Session
 import MQTT.Client.Threads qualified as Threads
-import Network.MQTT.Topic (Topic)
-import Network.MQTT
-  ( Auth (..),
-    AuthHandler,
-    Client (..),
-    ClientId (..),
-    ConnectError (..),
-    ConnectOptions (..),
-    KeepAlive (..),
-    LocalError (..),
-    Message (..),
-    Payload (..),
-    PublishResult (..),
-    ReceiveMaximum (..),
-    SessionExpiryInterval (..),
-    SessionPolicy (..),
-    TopicAlias (..),
-    TopicAliasMaximum (..),
-    Transport (..),
-    closeReason,
-    connect,
-    disconnect,
-    disconnectWith,
-    publish,
-    reauthenticate,
-    serverReference,
-  )
+import Network.MQTT (Auth (..), AuthHandler, Client (..), ClientId (..),
+                     ConnectError (..), ConnectOptions (..), KeepAlive (..),
+                     LocalError (..), Message (..), Payload (..),
+                     PublishResult (..), ReceiveMaximum (..),
+                     SessionExpiryInterval (..), SessionPolicy (..),
+                     TopicAlias (..), TopicAliasMaximum (..), Transport (..),
+                     closeReason, connect, disconnect, disconnectWith, publish,
+                     reauthenticate, serverReference)
 import Network.MQTT.Codec (encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth qualified as Auth
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..),
+                                    ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
@@ -106,13 +90,16 @@ import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.Packet.Publish qualified as Publish
-import Network.MQTT.Property (Authentication (..), ReasonString (..), getReasonString)
+import Network.MQTT.Property (Authentication (..), ReasonString (..),
+                              getReasonString)
 import Network.MQTT.ReasonCode (ReasonCode (..))
+import Network.MQTT.Topic (Topic)
 import Test.Client
 import Test.Engine (accepting, ackOf, renderPacket)
 import Test.Gen.Core (genVersion)
 import Test.Gen.Packet (message)
-import Test.Gen.Property (genConnAckProperties, genDisconnectProperties, genReasonCode)
+import Test.Gen.Property (genConnAckProperties, genDisconnectProperties,
+                          genReasonCode)
 import Test.Tree (example, prop, requires, spec)
 
 --------------------------------------------------------------------------------
@@ -196,12 +183,12 @@ prop_connects = property do
 -- | A connect that fails: its server, whether its writes block, its options,
 -- and the result and packets written it must come to.
 data Failing = Failing
-  { failingName :: String,
+  { failingName    :: String,
     failingVersion :: ProtocolVersion,
-    failingScript :: Script,
+    failingScript  :: Script,
     failingBlocked :: Bool,
     failingOptions :: Transport -> ConnectOptions,
-    failingResult :: Result,
+    failingResult  :: Result,
     failingWritten :: [String]
   }
   deriving stock (Generic)
@@ -477,11 +464,11 @@ prop_lazyPublishThrows = property do
 -- | What 'prop_receiveMaximumOnWire' saw.
 data OnWire = OnWire
   { onWireRequested :: Bool,
-    onWireTwo :: Bool,
-    onWireHeld :: [Payload],
-    onWireThree :: Bool,
-    onWireSent :: [Payload],
-    onWireResults :: [Maybe (Either LocalError PublishResult)]
+    onWireTwo       :: Bool,
+    onWireHeld      :: [Payload],
+    onWireThree     :: Bool,
+    onWireSent      :: [Payload],
+    onWireResults   :: [Maybe (Either LocalError PublishResult)]
   }
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
@@ -527,10 +514,10 @@ payloadOf (_, _, _, payload) = payload
 -- | A server close: its DISCONNECT, and whether it answers the client's
 -- PUBLISH or comes right after the CONNACK.
 data ServerClose = ServerClose
-  { serverCloseName :: String,
+  { serverCloseName       :: String,
     serverCloseDisconnect :: Disconnect,
-    serverCloseOnPublish :: Bool,
-    serverCloseReference :: Maybe Text.Text
+    serverCloseOnPublish  :: Bool,
+    serverCloseReference  :: Maybe Text.Text
   }
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
@@ -610,12 +597,12 @@ prop_acceptedThenClosed = property do
 
 -- | What 'prop_disconnectWithReason' saw.
 data Disconnecting = Disconnecting
-  { refusedReason :: Maybe (Either LocalError ()),
+  { refusedReason      :: Maybe (Either LocalError ()),
     afterRefusedReason :: Maybe CloseReason,
-    refusedExpiry :: Maybe (Either LocalError ()),
+    refusedExpiry      :: Maybe (Either LocalError ()),
     afterRefusedExpiry :: Maybe CloseReason,
-    accepted :: Maybe (Either LocalError ()),
-    afterAccepted :: Maybe CloseReason
+    accepted           :: Maybe (Either LocalError ()),
+    afterAccepted      :: Maybe CloseReason
   }
   deriving stock (Generic)
   deriving anyclass (NFData)
@@ -655,25 +642,25 @@ prop_disconnectWithReason = property do
 -- | A reconnect that is refused: what happens to the old connection first,
 -- the new options, and what must come of it.
 data Refusal = Refusal
-  { refusalName :: String,
-    refusalEnd :: Client -> IO (),
+  { refusalName    :: String,
+    refusalEnd     :: Client -> IO (),
     refusalVersion :: ProtocolVersion,
     refusalOptions :: Transport -> ConnectOptions,
-    refusalError :: Result,
+    refusalError   :: Result,
     -- | Whether the old connection is still open after the refusal.
     refusalOldOpen :: Bool,
     -- | The result of a reconnect with the old connection's options after.
-    refusalRetry :: Result
+    refusalRetry   :: Result
   }
   deriving stock (Generic)
   deriving anyclass (NFData)
 
 -- | What a refused reconnect saw.
 data RefusedReconnect = RefusedReconnect
-  { refusedObserved :: Observed (),
-    refusedOldOpen :: Bool,
+  { refusedObserved  :: Observed (),
+    refusedOldOpen   :: Bool,
     refusedOldClosed :: Bool,
-    refusedRetry :: Result
+    refusedRetry     :: Result
   }
   deriving stock (Generic)
   deriving anyclass (NFData)
@@ -769,8 +756,8 @@ twoInFlight version = do
 -- | What a reconnect after 'twoInFlight' saw.
 data Resent = Resent
   { resentOutcomes :: [Maybe (Either LocalError PublishResult)],
-    resentOld :: [Packet],
-    resentNew :: Observed (Maybe (Either LocalError PublishResult))
+    resentOld      :: [Packet],
+    resentNew      :: Observed (Maybe (Either LocalError PublishResult))
   }
   deriving stock (Generic)
   deriving anyclass (NFData)
@@ -895,11 +882,11 @@ prop_reconnectQuotaAliases = property do
 -- | What 'prop_reconnectNoLoss' saw.
 data NoLoss = NoLoss
   { noLossRecorded :: Bool,
-    noLossWaiting :: Bool,
-    noLossNew :: Maybe [Maybe (Either Reason Payload)],
-    noLossOld :: [Maybe (Either Reason Payload)],
-    noLossOldSent :: [Packet],
-    noLossNewSent :: [Packet]
+    noLossWaiting  :: Bool,
+    noLossNew      :: Maybe [Maybe (Either Reason Payload)],
+    noLossOld      :: [Maybe (Either Reason Payload)],
+    noLossOldSent  :: [Packet],
+    noLossNewSent  :: [Packet]
   }
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
@@ -1052,7 +1039,7 @@ prop_reconnectAfterGap = property do
 
     late :: Packet -> IO ()
     late (ConnectPacket _) = threadDelay 300000
-    late _ = pure ()
+    late _                 = pure ()
 
     gapOptions :: Transport -> ConnectOptions
     gapOptions transport = (authOptions Nothing transport) {optionsKeepAlive = KeepAlive 1}

@@ -1,4 +1,4 @@
-{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Tests for "Network.MQTT.Engine". The handshake runs first and every other
@@ -16,7 +16,8 @@ where
 import Control.Monad (forM_)
 import Data.Foldable (toList)
 import Data.String (fromString)
-import Hedgehog (Property, annotate, cover, failure, footnote, forAllWith, property, withTests)
+import Hedgehog (Property, annotate, cover, failure, footnote, forAllWith,
+                 property, withTests)
 import Hedgehog.Internal.Property (CoverPercentage)
 import Test.Tasty (TestTree, testGroup)
 
@@ -28,7 +29,8 @@ import MQTT.Engine.Keepalive qualified as Keepalive
 import MQTT.Engine.Outbound qualified as Outbound
 import MQTT.Engine.Session qualified as Session
 import Network.MQTT.Core (ProtocolVersion (..))
-import Network.MQTT.Engine (ConnState (..), Engine (..), InFlight (..), Stage (..))
+import Network.MQTT.Engine (ConnState (..), Engine (..), InFlight (..),
+                            Stage (..))
 import Network.MQTT.Engine.Input (Input (..))
 import Network.MQTT.Engine.Outcome (Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
@@ -37,7 +39,8 @@ import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..))
 import Network.MQTT.Packet.Publish (Publish (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Test.Engine (Trace (..), challenged, closed, completed, renderTrace, sent)
+import Test.Engine (Trace (..), challenged, closed, completed, renderTrace,
+                    sent)
 import Test.Engine.Model (firstViolation)
 import Test.Gen.Engine (Scenario (..), genScenario, renderScenario, runScenario)
 import Test.Tree (prop, requires)
@@ -93,8 +96,8 @@ reach dense traces =
 
     resent :: Packet -> Bool
     resent (PublishPacket p) = publishDup p
-    resent (PubRelPacket _) = True
-    resent _ = False
+    resent (PubRelPacket _)  = True
+    resent _                 = False
 
     qos2Completed :: Trace -> Bool
     qos2Completed t = case traceInput t of
@@ -124,9 +127,9 @@ reach dense traces =
 
     suback, unsuback :: Stage -> Maybe Int
     suback (AwaitingSuback n) = Just n
-    suback _ = Nothing
+    suback _                  = Nothing
     unsuback (AwaitingUnsuback n) = Just n
-    unsuback _ = Nothing
+    unsuback _                    = Nothing
 
     closeReasons :: [(String, CoverPercentage, CloseReason -> Bool)]
     closeReasons =
@@ -160,7 +163,7 @@ authCompleted = go False
 
     isConnect :: Packet -> Bool
     isConnect (ConnectPacket _) = True
-    isConnect _ = False
+    isConnect _                 = False
 
 -- | No step of any scenario violates an invariant of "Test.Engine.Model".
 -- The earliest violation is reported, with its invariant and step.

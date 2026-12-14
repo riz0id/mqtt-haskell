@@ -20,11 +20,11 @@ import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
-import Network.MQTT.Topic (Topic)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (ConnectProperties, WillProperties)
 import Network.MQTT.Property (KeepAlive (..), ReceiveMaximum)
 import Network.MQTT.Session (SessionFailure, SessionStore (..))
+import Network.MQTT.Topic (Topic)
 
 data SessionPolicy
   = CleanSession
@@ -39,8 +39,8 @@ type AuthHandler = Auth -> IO Auth
 -- That carries an 'IOError': an exception of another type is reported as a
 -- 'userError' with the exception's message.
 data Transport = Transport
-  { transportSend :: ByteString -> IO ()
-  , transportRecv :: Int -> IO ByteString
+  { transportSend  :: ByteString -> IO ()
+  , transportRecv  :: Int -> IO ByteString
   , transportClose :: IO ()
   }
   deriving stock (Generic)
@@ -50,27 +50,27 @@ instance NFData Transport where
   rnf = rwhnf
 
 data ConnectOptions = ConnectOptions
-  { optionsVersion :: ProtocolVersion
-  , optionsClientId :: ClientId
-  , optionsKeepAlive :: KeepAlive
-  , optionsSession :: SessionPolicy
-  , optionsWill :: Maybe (Message Topic WillProperties)
-  , optionsUserName :: Maybe Text
-  , optionsPassword :: Maybe ByteString
-  , optionsProperties :: ConnectProperties
+  { optionsVersion            :: ProtocolVersion
+  , optionsClientId           :: ClientId
+  , optionsKeepAlive          :: KeepAlive
+  , optionsSession            :: SessionPolicy
+  , optionsWill               :: Maybe (Message Topic WillProperties)
+  , optionsUserName           :: Maybe Text
+  , optionsPassword           :: Maybe ByteString
+  , optionsProperties         :: ConnectProperties
     -- ^ for MQTT 5.0, the Session Expiry Interval and Receive Maximum are set
     -- from 'optionsSession' and 'optionsDeliveryCapacity', so any value given
     -- here for them is replaced
-  , optionsDeliveryCapacity :: ReceiveMaximum
-  , optionsPingTimeout :: Maybe DiffTime
+  , optionsDeliveryCapacity   :: ReceiveMaximum
+  , optionsPingTimeout        :: Maybe DiffTime
     -- ^ how long to wait for PINGRESP. 'Nothing', or zero or less, is 30 s.
-  , optionsConnectTimeout :: Maybe DiffTime
+  , optionsConnectTimeout     :: Maybe DiffTime
     -- ^ how long to wait for CONNACK. 'Nothing', or zero or less, is 30 s.
   , optionsPayloadFormatCheck :: Bool
-  , optionsAuth :: Maybe AuthHandler
-  , optionsTransport :: Transport
-  , optionsSessionStore :: Maybe SessionStore
-  , optionsSessionFailure :: SessionFailure -> IO ()
+  , optionsAuth               :: Maybe AuthHandler
+  , optionsTransport          :: Transport
+  , optionsSessionStore       :: Maybe SessionStore
+  , optionsSessionFailure     :: SessionFailure -> IO ()
     -- ^ called when 'optionsSessionStore' throws, or holds a session that
     -- cannot be resumed. The connection goes on without the stored session.
     -- An exception this throws is dropped.

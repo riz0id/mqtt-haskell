@@ -16,17 +16,9 @@ import Data.Text qualified as Text
 
 import Bench.Fixtures (expect, fixture)
 import Network.MQTT.Codec (EncodeError)
-import Network.MQTT.Codec.Primitive
-  ( decodeVarInt,
-    encodeBinary,
-    encodeVarInt,
-    encodeWord16,
-    maxVarInt,
-    parseBinary,
-    parseString,
-    parsedWith,
-    putString,
-  )
+import Network.MQTT.Codec.Primitive (decodeVarInt, encodeBinary, encodeVarInt,
+                                     encodeWord16, maxVarInt, parseBinary,
+                                     parseString, parsedWith, putString)
 
 benchmarks :: Benchmark
 benchmarks =

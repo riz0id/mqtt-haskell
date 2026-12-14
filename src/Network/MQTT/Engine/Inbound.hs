@@ -26,7 +26,8 @@ import Network.MQTT.Engine.State
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..))
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..), PublishTopic (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..),
+                                    PublishTopic (..))
 import Network.MQTT.Property (ReceiveMaximum (..), TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Topic (Topic (..))
@@ -64,7 +65,7 @@ resolveAlias message engine =
     AliasOnly alias
       | tooHigh alias -> Left TopicAliasAboveMaximum
       | otherwise -> case Map.lookup alias table of
-          Nothing -> Left UnknownTopicAlias
+          Nothing    -> Left UnknownTopicAlias
           Just topic -> Right (resolved topic, engine)
   where
     table = engineAliasReceive engine
@@ -168,7 +169,7 @@ flushAcks = do
     ackFor p =
       case pendingQoS p of
         ExactlyOnce -> PubRecPacket (successAck (pendingPacketId p))
-        _ -> PubAckPacket (successAck (pendingPacketId p))
+        _           -> PubAckPacket (successAck (pendingPacketId p))
 
 receivePubRel :: Ack -> Transition ()
 receivePubRel ack = do

@@ -11,18 +11,14 @@ where
 import Data.ByteString qualified as ByteString
 import Data.Default (def)
 import Data.Text qualified as Text
-import Hedgehog (Gen, Property, PropertyT, annotate, evalEither, forAll, property, withTests, (===))
+import Hedgehog (Gen, Property, PropertyT, annotate, evalEither, forAll,
+                 property, withTests, (===))
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Codec.Primitive (parseWhole)
-import Network.MQTT.Codec.Property
-  ( Properties (..),
-    Schema (..),
-    encodeFields,
-    fieldProperty,
-    parseProperties,
-    propertyFields,
-  )
+import Network.MQTT.Codec.Property (Properties (..), Schema (..), encodeFields,
+                                    fieldProperty, parseProperties,
+                                    propertyFields)
 import Network.MQTT.Packet.Ack (AckProperties)
 import Network.MQTT.Packet.Auth (AuthProperties)
 import Network.MQTT.Packet.ConnAck (ConnAckProperties)

@@ -14,8 +14,8 @@ import Nanotime (MonoTime, TimeDelta, diffTime)
 
 import Network.MQTT.Engine.Close (closeWith)
 import Network.MQTT.Engine.Config (Config (..))
-import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
+import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Property (KeepAlive (..))

@@ -16,8 +16,9 @@ import Data.Text qualified as Text
 
 import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine.Close (closeWithDisconnect, protocolError)
-import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..), Output (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
+import Network.MQTT.Engine.Output (AuthFailure (..), CloseReason (..),
+                                   Output (..))
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
@@ -117,4 +118,4 @@ awaitingAnswer :: Engine -> Maybe AuthKind
 awaitingAnswer engine =
   case engineAuthExchange engine of
     Exchange kind HandlerTurn | live engine -> Just kind
-    _ -> Nothing
+    _                                       -> Nothing

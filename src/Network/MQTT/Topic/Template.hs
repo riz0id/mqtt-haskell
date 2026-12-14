@@ -37,7 +37,8 @@ import Data.Text qualified as Text
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 
-import Network.MQTT.Topic (TopicLevel (..), Topic (..), TopicNameError, textToTopicLevel)
+import Network.MQTT.Topic (Topic (..), TopicLevel (..), TopicNameError,
+                           textToTopicLevel)
 
 -- Template --------------------------------------------------------------------
 
@@ -46,7 +47,7 @@ import Network.MQTT.Topic (TopicLevel (..), Topic (..), TopicNameError, textToTo
 data Template = Template
   { templateLevels :: [Level]
     -- ^ the levels before the @#@, or all the levels without one
-  , templateMulti :: Maybe (Multi, [Level])
+  , templateMulti  :: Maybe (Multi, [Level])
     -- ^ the @#@ and the levels after it
   }
   deriving stock (Data, Eq, Generic, Lift, Show)
@@ -134,7 +135,7 @@ parseTemplate text = do
 
 literalLevel :: Text -> Either TemplateError Level
 literalLevel piece = case textToTopicLevel piece of
-  Left err -> Left (TemplateInvalidLevel err)
+  Left err    -> Left (TemplateInvalidLevel err)
   Right level -> pure (Fixed (getTopicLevel level))
 
 -- A name is a Haskell variable name: a lower-case letter or @_@, then letters,
@@ -147,7 +148,7 @@ holeName name = do
     validStart :: Bool
     validStart = case Text.uncons name of
       Just (c, _) -> c == '_' || isAsciiLower c
-      Nothing -> False
+      Nothing     -> False
 
     isNameChar :: Char -> Bool
     isNameChar c = isAsciiLower c || isAsciiUpper c || isDigit c || c `elem` ['_', '\'']
@@ -164,7 +165,7 @@ checkPattern :: Template -> Either TemplateError ()
 checkPattern template =
   case [name | name <- names, length (filter (== name) names) > 1] of
     name : _ -> Left (TemplateDuplicateHole name)
-    [] -> pure ()
+    []       -> pure ()
   where
     names :: [Text]
     names = [name | Hole name <- singleLevels template] <> [name | Just (MultiBind name, _) <- [templateMulti template]]
@@ -182,7 +183,7 @@ checkExpression template = do
     bareHash :: Bool
     bareHash = case templateMulti template of
       Just (MultiAny, _) -> True
-      _ -> False
+      _                  -> False
 
 -- Match and fill -------------------------------------------------------------
 
@@ -235,7 +236,7 @@ fillTemplate template holes middle = do
     bindsMulti :: Bool
     bindsMulti = case templateMulti template of
       Just (MultiBind _, _) -> True
-      _ -> False
+      _                     -> False
 
     fill :: [Level] -> [TopicLevel] -> Maybe ([TopicLevel], [TopicLevel])
     fill [] values = pure ([], values)
@@ -262,14 +263,14 @@ renderTemplate template =
   where
     renderLevel :: Level -> Text
     renderLevel (Fixed text) = text
-    renderLevel (Hole name) = "+" <> name
-    renderLevel Wildcard = "+"
+    renderLevel (Hole name)  = "+" <> name
+    renderLevel Wildcard     = "+"
 
     renderMulti :: [Text]
     renderMulti = case templateMulti template of
-      Nothing -> []
+      Nothing             -> []
       Just (multi, after) -> hash multi : map renderLevel after
 
     hash :: Multi -> Text
     hash (MultiBind name) = "#" <> name
-    hash MultiAny = "#"
+    hash MultiAny         = "#"

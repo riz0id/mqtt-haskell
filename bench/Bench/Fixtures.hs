@@ -45,7 +45,8 @@ import Data.Word (Word16, Word64)
 import Nanotime (MonoTime (..), timeDeltaFromNanos)
 
 import Network.MQTT.Codec (encodePacket)
-import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..),
+                          QoS (..))
 import Network.MQTT.Engine (Engine (..), defaultEngine, step)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
@@ -56,22 +57,22 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Auth qualified as Auth
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..),
+                                    ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..), PublishTopic (..), defaultPublishProperties)
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..),
+                                    PublishTopic (..), defaultPublishProperties)
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (Authentication (..), KeepAlive (..), MessageExpiryInterval (..), SessionExpiryInterval (..))
+import Network.MQTT.Property (Authentication (..), KeepAlive (..),
+                              MessageExpiryInterval (..),
+                              SessionExpiryInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription
-  ( RetainHandling (..),
-    SubscribeOptions (..),
-    Subscription (..),
-    SubscriptionFilter (..),
-    mkTopicFilter,
-  )
+import Network.MQTT.Subscription (RetainHandling (..), SubscribeOptions (..),
+                                  Subscription (..), SubscriptionFilter (..),
+                                  mkTopicFilter)
 import Network.MQTT.Topic (Topic)
 
 -- Fixtures --------------------------------------------------------------------
@@ -91,7 +92,7 @@ versions = [MQTT311, MQTT50]
 
 versionName :: ProtocolVersion -> String
 versionName MQTT311 = "v3"
-versionName MQTT50 = "v5"
+versionName MQTT50  = "v5"
 
 -- Messages --------------------------------------------------------------------
 
@@ -244,7 +245,7 @@ connAckFor version =
     { connAckSessionPresent = False,
       connAckResult = case version of
         MQTT311 -> ConnAckV311 ReturnAccepted
-        MQTT50 -> ConnAckV50 (ReasonCode 0x00),
+        MQTT50  -> ConnAckV50 (ReasonCode 0x00),
       connAckProperties = def
     }
 

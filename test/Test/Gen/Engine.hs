@@ -58,21 +58,12 @@ import Language.Haskell.TH.Syntax (Lift)
 import Nanotime (MonoTime (..))
 
 import Network.MQTT.Codec (DecodeError (..), EncodeError (..))
-import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
-import Network.MQTT.Engine
-  ( AuthExchange (..),
-    AuthTurn (..),
-    ConnState (..),
-    Engine (..),
-    InFlight (..),
-    Negotiated (..),
-    PendingAck (..),
-    PublishWait (..),
-    SessionState (..),
-    Stage (..),
-    Timers (..),
-    step,
-  )
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..),
+                          QoS (..))
+import Network.MQTT.Engine (AuthExchange (..), AuthTurn (..), ConnState (..),
+                            Engine (..), InFlight (..), Negotiated (..),
+                            PendingAck (..), PublishWait (..),
+                            SessionState (..), Stage (..), Timers (..), step)
 import Network.MQTT.Engine.Input (Command (..), Input)
 import Network.MQTT.Engine.Input qualified as Input
 import Network.MQTT.Engine.Outcome (LocalError (..))
@@ -90,29 +81,21 @@ import Network.MQTT.Packet.Publish (PublishProperties, PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as P
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Subscribe qualified as S
-import Network.MQTT.Property
-  ( Authentication (..),
-    TopicAliasMaximum (..), KeepAlive (..),
-    MessageExpiryInterval (..),
-    SubscriptionIdentifier (..),
-    PacketSize (..),
-    ReceiveMaximum (..),
-    SessionExpiryInterval (..),
-    TopicAlias (..),
-  )
+import Network.MQTT.Property (Authentication (..), KeepAlive (..),
+                              MessageExpiryInterval (..), PacketSize (..),
+                              ReceiveMaximum (..), SessionExpiryInterval (..),
+                              SubscriptionIdentifier (..), TopicAlias (..),
+                              TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription
-  ( RetainHandling (..),
-    SharedFilter (..),
-    SubscribeOptions (..),
-    Subscription (..),
-    SubscriptionFilter (..),
-  )
-import Network.MQTT.Topic (Topic, Topic (..), mkTopicFilter, mkTopicName)
+import Network.MQTT.Subscription (RetainHandling (..), SharedFilter (..),
+                                  SubscribeOptions (..), Subscription (..),
+                                  SubscriptionFilter (..))
+import Network.MQTT.Topic (Topic (..), mkTopicFilter, mkTopicName)
 import Test.Engine (Trace (..), acceptFor, fresh, renderTraces, testConfig)
 import Test.Gen.Core (enumerated, genSmallText, genVersion)
 import Test.Gen.Packet qualified as Packet
-import Test.Gen.Property (genConnAckProperties, genDisconnectProperties, genReasonCode, genReturnCode)
+import Test.Gen.Property (genConnAckProperties, genDisconnectProperties,
+                          genReasonCode, genReturnCode)
 
 -- Scenario --------------------------------------------------------------------
 
@@ -121,8 +104,8 @@ import Test.Gen.Property (genConnAckProperties, genDisconnectProperties, genReas
 -- ticks are common, as the runtime's are.
 data Scenario = Scenario
   { scenarioVersion :: ProtocolVersion,
-    scenarioDense :: Bool,
-    scenarioSteps :: [Step]
+    scenarioDense   :: Bool,
+    scenarioSteps   :: [Step]
   }
   deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
@@ -168,7 +151,7 @@ genHandshake version = do
   connect <- Packet.genConnect version
   limits <- case version of
     MQTT311 -> pure def
-    MQTT50 -> genConnAckProperties
+    MQTT50  -> genConnAckProperties
   pure (connect, (acceptFor connect) {CA.connAckProperties = limits {CA.propAuthentication = (CA.propAuthentication limits) {propAuthenticationMethod = connectMethod connect}}})
   where
     connectMethod :: C.Connect -> Text
@@ -202,18 +185,18 @@ unlimited (connect, accepted) =
 -- exchange overrides all three, and on an open connection the server's
 -- answer to what it owes overrides the action.
 data Step = Step
-  { stepGap :: Word64,
+  { stepGap        :: Word64,
     -- ^ milliseconds before the step; time moves on any input
-    stepAction :: Action,
+    stepAction     :: Action,
     -- ^ on an open connection
-    stepIdle :: Action,
+    stepIdle       :: Action,
     -- ^ when no connection is open or opening
     stepConnecting :: Action,
     -- ^ while the CONNACK is awaited
-    stepAnswer :: Maybe (Int, Skew),
+    stepAnswer     :: Maybe (Int, Skew),
     -- ^ on an open connection, the server answers the nth thing it owes
     -- (see 'serverAnswer')
-    stepExchange :: Maybe AuthMove
+    stepExchange   :: Maybe AuthMove
     -- ^ the next move of a running AUTH exchange, by turn; on an open
     -- connection with an Authentication Method and no exchange, a
     -- re-authentication
@@ -273,9 +256,9 @@ data Skew
 -- Method echoed or left out; the server's limits.
 data ConnAckMove = ConnAckMove
   { connAckRefusal :: Maybe Word8,
-    connAckAgrees :: Bool,
-    connAckEchoes :: Bool,
-    connAckLimits :: ConnAckProperties
+    connAckAgrees  :: Bool,
+    connAckEchoes  :: Bool,
+    connAckLimits  :: ConnAckProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
@@ -403,15 +386,15 @@ action version engine r a =
 
     isPuback, isPubrec :: Stage -> Bool
     isPuback (Published AwaitingAck _ _) = True
-    isPuback _ = False
+    isPuback _                           = False
     isPubrec (Published AwaitingRec _ _) = True
-    isPubrec _ = False
+    isPubrec _                           = False
 
     isSuback, isUnsuback :: Stage -> Maybe Int
     isSuback (AwaitingSuback n) = Just n
-    isSuback _ = Nothing
+    isSuback _                  = Nothing
     isUnsuback (AwaitingUnsuback n) = Just n
-    isUnsuback _ = Nothing
+    isUnsuback _                    = Nothing
 
     -- A 3.1.1 UNSUBACK has no reason codes; the codec decodes it with a
     -- single 0x00 (v3 §3.11.3).
@@ -438,12 +421,12 @@ subAckFor candidates p skew codes =
 skewed :: Skew -> Int -> Int
 skewed Exact n = n
 skewed Fewer n = max 1 (n - 1)
-skewed More n = n + 1
+skewed More n  = n + 1
 
 pick :: [a] -> Pick -> Either Word16 a
-pick [] (Held n) = Left (fromIntegral (n `mod` 4) + 1)
+pick [] (Held n)         = Left (fromIntegral (n `mod` 4) + 1)
 pick candidates (Held n) = Right (candidates !! (n `mod` length candidates))
-pick _ (Stray w) = Left w
+pick _ (Stray w)         = Left w
 
 pickId :: [PacketId] -> Pick -> PacketId
 pickId candidates p = either PacketId id (pick candidates p)
@@ -472,8 +455,8 @@ connAck version engine move =
     result :: CA.ConnAckResult
     result = case (version, connAckRefusal move) of
       (MQTT311, Nothing) -> CA.ConnAckV311 CA.ReturnAccepted
-      (MQTT311, Just _) -> CA.ConnAckV311 CA.ReturnServerUnavailable
-      (MQTT50, refusal) -> CA.ConnAckV50 (ReasonCode (fromMaybe 0x00 refusal))
+      (MQTT311, Just _)  -> CA.ConnAckV311 CA.ReturnServerUnavailable
+      (MQTT50, refusal)  -> CA.ConnAckV50 (ReasonCode (fromMaybe 0x00 refusal))
 
     properties :: ConnAckProperties
     properties = case version of
@@ -525,13 +508,13 @@ inbound engine (InboundMove plain alias topic dup p) =
     empty :: Word16 -> Bool
     empty a = case topic of
       WithTopic -> False
-      Reused -> Map.member (TopicAlias a) (engineAliasReceive engine)
-      Empty -> True
+      Reused    -> Map.member (TopicAlias a) (engineAliasReceive engine)
+      Empty     -> True
 
 method :: Engine -> AuthMove -> Maybe Text
 method engine (AuthMove m _) = case m of
-  Own -> Just (negotiatedAuthMethod (engineNegotiated engine))
-  Other -> Just "N"
+  Own      -> Just (negotiatedAuthMethod (engineNegotiated engine))
+  Other    -> Just "N"
   NoMethod -> Nothing
 
 -- | The server's AUTH; with its own method @M@ when the CONNECT had none.
@@ -540,7 +523,7 @@ serverAuth engine move@(AuthMove _ rc) = authWith rc (fmap own (method engine mo
   where
     own :: Text -> Text
     own "" = "M"
-    own t = t
+    own t  = t
 
 -- | A re-authentication request. Its method is any, since the engine puts
 -- the CONNECT's in its place (v5 [MQTT-4.12.1-1]).
@@ -734,7 +717,7 @@ genConnAck version =
     <*> Gen.frequency [(6, pure True), (1, pure False)]
     <*> case version of
       MQTT311 -> pure def
-      MQTT50 -> Gen.frequency [(1, pure def), (3, genServerLimits)]
+      MQTT50  -> Gen.frequency [(1, pure def), (3, genServerLimits)]
 
 -- | CONNACK properties with each limit present about half the time, with
 -- values the specification allows. Receive Maximum is small, so the send

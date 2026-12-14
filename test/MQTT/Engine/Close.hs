@@ -20,13 +20,15 @@ import Data.Default (def)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Word (Word8)
 import GHC.Generics (Generic)
-import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property, withTests, (===))
+import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property,
+                 withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Language.Haskell.TH.Syntax (Lift)
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Codec (DecodeError (..), EncodeError (..), decodeErrorReason, encodePacket)
+import Network.MQTT.Codec (DecodeError (..), EncodeError (..),
+                           decodeErrorReason, encodePacket)
 import Network.MQTT.Core (ProtocolVersion (..), QoS (..))
 import Network.MQTT.Diagnostics (ProtocolError (..))
 import Network.MQTT.Engine (ConnState (..), Engine (..))
@@ -43,29 +45,15 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
-import Network.MQTT.Property (PacketSize (..), ReasonString (..), SessionExpiryInterval (..), packetSizeToWord32)
+import Network.MQTT.Property (PacketSize (..), ReasonString (..),
+                              SessionExpiryInterval (..), packetSizeToWord32)
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription (SubscribeOptions (..), Subscription (..), SubscriptionFilter (..), RetainHandling (..))
-import Test.Engine
-  ( Trace (..),
-    accepting,
-    ackOf,
-    at,
-    closeCode,
-    closed,
-    completed,
-    connectFor,
-    disconnectsThenCloses,
-    finalEngine,
-    fresh,
-    opening,
-    refuses,
-    renderTraces,
-    run,
-    runFrom,
-    sendsNothing,
-    sent,
-  )
+import Network.MQTT.Subscription (RetainHandling (..), SubscribeOptions (..),
+                                  Subscription (..), SubscriptionFilter (..))
+import Test.Engine (Trace (..), accepting, ackOf, at, closeCode, closed,
+                    completed, connectFor, disconnectsThenCloses, finalEngine,
+                    fresh, opening, refuses, renderTraces, run, runFrom,
+                    sendsNothing, sent)
 import Test.Gen.Core (enumerated, genSmallText, genVersion)
 import Test.Gen.Engine (genDecodeError, genHandshake, unlimited, withMethod)
 import Test.Gen.Packet (genConnect)
@@ -145,19 +133,19 @@ prop_errorClose = withTests 1000 $ property do
         ]
 
     input :: Trigger -> Input
-    input Transport = TransportFailed (userError "gone")
-    input Encode = EncodeFailed DupWithQoS0
-    input (BadBytes err) = Malformed err
-    input TooLarge = Oversized
+    input Transport        = TransportFailed (userError "gone")
+    input Encode           = EncodeFailed DupWithQoS0
+    input (BadBytes err)   = Malformed err
+    input TooLarge         = Oversized
     input (Illegal packet) = Received packet
 
     -- v5 Table 2-6.
     code :: Trigger -> Maybe ReasonCode
-    code Transport = Nothing
-    code Encode = Nothing
+    code Transport      = Nothing
+    code Encode         = Nothing
     code (BadBytes err) = Just (decodeErrorReason err)
-    code TooLarge = Just (ReasonCode 0x95)
-    code (Illegal _) = Just (ReasonCode 0x82)
+    code TooLarge       = Just (ReasonCode 0x95)
+    code (Illegal _)    = Just (ReasonCode 0x82)
 
     -- The close carries the failure, the decoder's error, or the rule an
     -- oversized packet breaks.
@@ -171,9 +159,9 @@ prop_errorClose = withTests 1000 $ property do
 
     isMalformed, isIllegal :: Trigger -> Bool
     isMalformed (BadBytes _) = True
-    isMalformed _ = False
+    isMalformed _            = False
     isIllegal (Illegal _) = True
-    isIllegal _ = False
+    isIllegal _           = False
 
 -- | A request the server's DISCONNECT interrupts.
 data Pending
@@ -215,7 +203,7 @@ prop_serverDisconnect = withTests 1000 $ property do
   where
     needs :: Pending -> (Connect, ConnAck) -> (Connect, ConnAck)
     needs Reauthenticating = withMethod "M"
-    needs _ = id
+    needs _                = id
 
     request :: Pending -> [Input]
     request NoRequest = []
@@ -292,7 +280,7 @@ prop_userDisconnect = withTests 1000 $ property do
 
     isReasonRefusal :: LocalError -> Bool
     isReasonRefusal (InvalidDisconnectReason _) = True
-    isReasonRefusal _ = False
+    isReasonRefusal _                           = False
 
 --------------------------------------------------------------------------------
 

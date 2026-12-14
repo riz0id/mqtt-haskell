@@ -45,9 +45,9 @@ type UnsubAck = SomeAck (NonEmpty ReasonCode)
 
 -- | Body shared by PUBACK, PUBREC, PUBREL and PUBCOMP.
 data SomeAck reason = SomeAck
-  { ackPacketId :: PacketId
+  { ackPacketId   :: PacketId
     -- ^ the packet being acknowledged
-  , ackReason :: reason
+  , ackReason     :: reason
     -- ^ reason code; always 0x00 for MQTT 3.1.1
   , ackProperties :: AckProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
@@ -61,7 +61,7 @@ data SomeAck reason = SomeAck
 -- (v5 §3.4.2.2, §3.5.2.2, §3.6.2.2, §3.7.2.2 and §3.9.2.1, Table 2-4). MQTT
 -- 3.1.1 has none (v3 §3.4.2, §3.9.2).
 data AckProperties = AckProperties
-  { propReasonString :: ReasonString
+  { propReasonString   :: ReasonString
     -- ^ 0x1F, UTF-8 string. At most one, so a repeated Reason String is a
     -- Protocol Error.
     --

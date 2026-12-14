@@ -53,39 +53,21 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Unique (hashUnique, newUnique)
 import Data.Word (Word32)
-import Hedgehog (Gen, Property, annotate, cover, diff, evalIO, forAll, forAllWith, property, withTests, (===))
+import Hedgehog (Gen, Property, annotate, cover, diff, evalIO, forAll,
+                 forAllWith, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT
-  ( Client (..),
-    ClientId (..),
-    ConnAck (..),
-    ConnAckResult (..),
-    ConnectError,
-    ConnectOptions (..),
-    ConnectReturnCode (..),
-    KeepAlive (..),
-    LocalError (..),
-    Message (..),
-    MessageExpiryInterval (..),
-    Payload (..),
-    PublishResult (..),
-    ReceiveMaximum (..),
-    SessionPolicy (..),
-    SubscriptionIdentifier,
-    TopicAlias (..),
-    Topic (..),
-    Transport (..),
-    clientTransport,
-    disconnect,
-    publish,
-    receive,
-    subscribe,
-    unsubscribe,
-  )
+import Network.MQTT (Client (..), ClientId (..), ConnAck (..),
+                     ConnAckResult (..), ConnectError, ConnectOptions (..),
+                     ConnectReturnCode (..), KeepAlive (..), LocalError (..),
+                     Message (..), MessageExpiryInterval (..), Payload (..),
+                     PublishResult (..), ReceiveMaximum (..),
+                     SessionPolicy (..), SubscriptionIdentifier, Topic (..),
+                     TopicAlias (..), Transport (..), clientTransport,
+                     disconnect, publish, receive, subscribe, unsubscribe)
 import Network.MQTT.Core (ProtocolVersion (..), QoS (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
@@ -93,36 +75,22 @@ import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
+import Network.MQTT.Property (Authentication (..), SubscriptionIdentifier (..),
+                              TopicAliasMaximum (..), WillDelayInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription
-  ( RetainHandling (..),
-    SharedFilter (..),
-    SubscribeOptions (..),
-    Subscription,
-    SubscriptionFilter (..),
-    TopicFilter (..),
-  )
-import Network.MQTT.Property (Authentication (..), SubscriptionIdentifier (..), TopicAliasMaximum (..), WillDelayInterval (..))
-import Network.MQTT.Topic (matches, mkTopicFilter, mkTopicName, renderTopicFilter, renderTopicName)
-import Test.Client
-  ( Reason (..),
-    Result (..),
-    forkPublish,
-    guarded,
-    guardedReconnect,
-    options,
-    receiveNext,
-    recordingTransport,
-    resultOf,
-    waitPending,
-    waitUntil,
-    whileConnected,
-    within,
-  )
+import Network.MQTT.Subscription (RetainHandling (..), SharedFilter (..),
+                                  SubscribeOptions (..), Subscription,
+                                  SubscriptionFilter (..), TopicFilter (..))
+import Network.MQTT.Topic (matches, mkTopicFilter, mkTopicName,
+                           renderTopicFilter, renderTopicName)
+import Test.Client (Reason (..), Result (..), forkPublish, guarded,
+                    guardedReconnect, options, receiveNext, recordingTransport,
+                    resultOf, waitPending, waitUntil, whileConnected, within)
 import Test.Gen.Core (genQoS)
 import Test.Gen.Packet (message, subscription)
 import Test.Gen.Topic (MatchPair (..), genMatchPair)
-import Test.Mosquitto (brokerInflight, brokerTopicAliasMaximum, openTransport, withMosquitto)
+import Test.Mosquitto (brokerInflight, brokerTopicAliasMaximum, openTransport,
+                       withMosquitto)
 import Test.Tree (example, exampleAt, hex, propAt, requires, spec)
 
 --------------------------------------------------------------------------------
@@ -175,7 +143,7 @@ features50 =
 
 versionName :: ProtocolVersion -> String
 versionName MQTT311 = "v311"
-versionName MQTT50 = "v50"
+versionName MQTT50  = "v50"
 
 -- Helpers ---------------------------------------------------------------------
 
@@ -271,31 +239,31 @@ clearRetained client topic = void (publishTo client (message topic "" AtMostOnce
 
 -- | The SUBACK code that grants this QoS (v3 §3.9.3; v5 §3.9.3).
 granting :: QoS -> ReasonCode
-granting AtMostOnce = ReasonGrantedQoS0
+granting AtMostOnce  = ReasonGrantedQoS0
 granting AtLeastOnce = ReasonGrantedQoS1
 granting ExactlyOnce = ReasonGrantedQoS2
 
 -- | The outcome of a publish that a subscription matches.
 delivered :: QoS -> PublishResult
 delivered AtMostOnce = Sent
-delivered _ = Acknowledged ReasonSuccess
+delivered _          = Acknowledged ReasonSuccess
 
 -- | The acknowledgement of a QoS 1 or 2 PUBLISH that no subscription matches:
 -- 0x00 on 3.1.1, which has no other code, and 0x10, No matching subscribers,
 -- on 5.0 (v5 §3.4.2.1, §3.5.2.1).
 unmatched :: ProtocolVersion -> PublishResult
 unmatched MQTT311 = Acknowledged ReasonSuccess
-unmatched MQTT50 = Acknowledged ReasonNoMatchingSubscribers
+unmatched MQTT50  = Acknowledged ReasonNoMatchingSubscribers
 
 -- | The CONNACK result that accepts a connection.
 accepted :: ProtocolVersion -> ConnAckResult
 accepted MQTT311 = ConnAckV311 ReturnAccepted
-accepted MQTT50 = ConnAckV50 ReasonSuccess
+accepted MQTT50  = ConnAckV50 ReasonSuccess
 
 -- | The CONNACK result of a refused connect.
 refusal :: Result -> Maybe ConnAckResult
 refusal (Failed (Refused connAck)) = Just (connAckResult connAck)
-refusal _ = Nothing
+refusal _                          = Nothing
 
 -- | The transport, but a CONNECT written in one chunk goes out with its
 -- CleanSession (5.0: Clean Start) bit cleared. The Connect Flags byte is at
@@ -538,7 +506,7 @@ prop_refusedConnection version = property do
 
     expected :: ProtocolVersion -> ConnAckResult
     expected MQTT311 = ConnAckV311 ReturnIdentifierRejected
-    expected MQTT50 = ConnAckV50 ReasonBadAuthenticationMethod
+    expected MQTT50  = ConnAckV50 ReasonBadAuthenticationMethod
 
 -- | With a Keep Alive of 1 second and 5 seconds without application traffic,
 -- the client's PINGREQs keep the connection open, and a QoS 1 round trip

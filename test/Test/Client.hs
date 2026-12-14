@@ -61,51 +61,34 @@ module Test.Client
   )
 where
 
-import Control.DeepSeq (NFData)
-import Data.Data (Data)
-import GHC.Generics (Generic)
-import Language.Haskell.TH.Syntax (Lift)
-import Test.Vectors (named)
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.Chan (newChan, readChan, writeChan)
-import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, tryPutMVar)
-import Control.Concurrent.STM (STM, atomically, check, modifyTVar', newTVarIO, readTVar)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar,
+                                tryPutMVar)
+import Control.Concurrent.STM (STM, atomically, check, modifyTVar', newTVarIO,
+                               readTVar)
+import Control.DeepSeq (NFData)
 import Control.Exception (finally, throwIO, try)
 import Control.Monad (forM_, unless, void, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Default (def)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust)
 import Data.Word (Word16, Word8)
+import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 import System.Timeout (timeout)
+import Test.Vectors (named)
 
-import Network.MQTT.Topic (Topic)
-import Network.MQTT
-  ( AuthHandler,
-    Client (..),
-    ClientId (..),
-    ConnectError (..),
-    ConnectOptions (..),
-    ConnectionClosed (..),
-    KeepAlive (..),
-    LocalError,
-    Message (..),
-    Payload,
-    PublishResult,
-    ReceiveMaximum (..),
-    SessionPolicy (..),
-    SessionStore (..),
-    Transport (..),
-    clientInboxSize,
-    closeReason,
-    connect,
-    disconnect,
-    publish,
-    receive,
-    reconnect,
-  )
+import Network.MQTT (AuthHandler, Client (..), ClientId (..), ConnectError (..),
+                     ConnectOptions (..), ConnectionClosed (..), KeepAlive (..),
+                     LocalError, Message (..), Payload, PublishResult,
+                     ReceiveMaximum (..), SessionPolicy (..), SessionStore (..),
+                     Transport (..), clientInboxSize, closeReason, connect,
+                     disconnect, publish, receive, reconnect)
 import Network.MQTT.Client.Internal (awaitFinished)
 import Network.MQTT.Codec (Parsed (..), decodePacket, encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
@@ -123,6 +106,7 @@ import Network.MQTT.Packet.Disconnect (Disconnect)
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.Property (Authentication (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
+import Network.MQTT.Topic (Topic)
 import Test.Engine (accepting, ackOf, renderPacket)
 import Test.Gen.Packet (message)
 
@@ -142,9 +126,9 @@ data Event
 data Fake = Fake
   { fakeVersion :: ProtocolVersion,
     -- | Every write and the close, newest first.
-    fakeLog :: IORef [Event],
+    fakeLog     :: IORef [Event],
     -- | Send a packet from the server now, outside the script.
-    fakeInject :: Packet -> IO ()
+    fakeInject  :: Packet -> IO ()
   }
   deriving stock (Generic)
   deriving anyclass (NFData)
@@ -235,7 +219,7 @@ packetsIn :: ProtocolVersion -> ByteString -> [Packet]
 packetsIn version bytes =
   case decodePacket version bytes of
     Decoded packet rest -> packet : packetsIn version rest
-    _ -> []
+    _                   -> []
 
 -- | The client packets the server decoded, oldest first.
 sentPackets :: Fake -> IO [Packet]
@@ -255,7 +239,7 @@ silent = const []
 -- | A server that answers CONNECT with this CONNACK, and nothing else.
 answering :: ConnAck -> Script
 answering connAck (ConnectPacket _) = [ConnAckPacket connAck]
-answering _ _ = []
+answering _ _                       = []
 
 -- | A server that accepts CONNECT with this Session Present and these
 -- properties, and answers nothing else.
@@ -265,7 +249,7 @@ resuming version present properties = answering (accepting version present prope
 -- | The script, but the client's PUBLISH is answered with these packets.
 onPublish :: [Packet] -> Script -> Script
 onPublish answer _ (PublishPacket _) = answer
-onPublish _ script packet = script packet
+onPublish _ script packet            = script packet
 
 -- | An AUTH with this reason code, Authentication Method @M@ and this
 -- Authentication Data.
@@ -317,7 +301,7 @@ strandedQoS2 optionsFor = do
   pubrec <- newEmptyMVar
   let hook :: Packet -> IO ()
       hook (PubRecPacket _) = void (tryPutMVar pubrec ())
-      hook _ = pure ()
+      hook _                = pure ()
   (transport, fake) <- fakeTransportHooked MQTT311 hook script
   client <- connectOrFail (guarded (optionsFor transport) {optionsDeliveryCapacity = ReceiveMaximum 1})
   recorded <- isJust <$> within (readMVar pubrec)
@@ -438,11 +422,11 @@ forkPublish client m = do
 data Observed a = Observed
   { observedResult :: Result,
     -- | What the action on the connected client returned.
-    observedValue :: Maybe a,
+    observedValue  :: Maybe a,
     -- | The close reason after the action, before the disconnect.
     observedReason :: Maybe Reason,
     -- | Every client packet, after the disconnect.
-    observedSent :: [Packet],
+    observedSent   :: [Packet],
     observedClosed :: Bool
   }
   deriving stock (Generic)
@@ -475,26 +459,26 @@ data Reason
   deriving anyclass (NFData)
 
 resultOf :: Maybe (Either ConnectError (Client, ConnAck)) -> Result
-resultOf Nothing = NoResult
-resultOf (Just (Right (_, connAck))) = Connected connAck
-resultOf (Just (Left ConnectTimeout)) = TimedOut
+resultOf Nothing                                 = NoResult
+resultOf (Just (Right (_, connAck)))             = Connected connAck
+resultOf (Just (Left ConnectTimeout))            = TimedOut
 resultOf (Just (Left (ConnectLocalFailure err))) = Local err
-resultOf (Just (Left (ConnectClosed reason))) = Failed (reasonOf reason)
-resultOf (Just (Left err)) = Declined err
+resultOf (Just (Left (ConnectClosed reason)))    = Failed (reasonOf reason)
+resultOf (Just (Left err))                       = Declined err
 
 reasonOf :: CloseReason -> Reason
 reasonOf reason =
   case reason of
-    ClosedByUser -> ByUser
-    ClosedByServer d -> ByServer d
-    ClosedRefused connAck -> Refused connAck
+    ClosedByUser            -> ByUser
+    ClosedByServer d        -> ByServer d
+    ClosedRefused connAck   -> Refused connAck
     ClosedMalformedPacket _ -> ProtocolError ReasonMalformedPacket
     ClosedProtocolError err -> ProtocolError (protocolErrorReason err)
-    ClosedAuthFailed _ -> AuthFailed
-    ClosedPingTimeout -> PingTimeout
-    ClosedConnectSilence -> ConnectSilence
-    ClosedTransport _ -> TransportFailed
-    ClosedEncodeFailed _ -> EncodeFailed
+    ClosedAuthFailed _      -> AuthFailed
+    ClosedPingTimeout       -> PingTimeout
+    ClosedConnectSilence    -> ConnectSilence
+    ClosedTransport _       -> TransportFailed
+    ClosedEncodeFailed _    -> EncodeFailed
 
 -- | Connect with these options over the fake's transport, run the action on
 -- the client if it connected, read the close reason, and disconnect.

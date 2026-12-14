@@ -32,14 +32,8 @@ import Hedgehog.Range qualified as Range
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Subscription (SharedFilter (..), SubscriptionFilter (..))
-import Network.MQTT.Topic
-  ( FilterLevel (..),
-    TopicFilter (..),
-    TopicLevel (..),
-    Topic (..),
-    mkTopicFilter,
-    renderTopicFilter
-  )
+import Network.MQTT.Topic (FilterLevel (..), Topic (..), TopicFilter (..),
+                           TopicLevel (..), mkTopicFilter, renderTopicFilter)
 import Test.Gen.Core (genChar)
 
 --------------------------------------------------------------------------------
@@ -71,7 +65,7 @@ genTopicName = do
   pure (Topic (NonEmpty.fromList (TopicLevel <$> noLoneEmpty levels)))
   where
     noLoneEmpty :: [Text] -> [Text]
-    noLoneEmpty [""] = ["a"]
+    noLoneEmpty [""]   = ["a"]
     noLoneEmpty levels = levels
 
 -- | A Response Topic has no wildcards (v5 [MQTT-3.3.2-14]).
@@ -93,7 +87,7 @@ genTopicFilter = do
     -- since a filter has at least one character.
     lone :: [FilterLevel] -> [FilterLevel]
     lone [Literal (TopicLevel "")] = [Literal (TopicLevel "a")]
-    lone levels = levels
+    lone levels                    = levels
 
 -- | A share name: non-empty, no @/@, @+@, @#@ or U+0000 (v5 §4.8.2).
 genShareGroup :: Gen Text
@@ -124,7 +118,7 @@ genPlainFilter = notShare <$> genTopicFilter
 -- time.
 data MatchPair = MatchPair
   { pairFilter :: TopicFilter,
-    pairTopic :: Topic
+    pairTopic  :: Topic
   }
   deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)
@@ -160,8 +154,8 @@ genMatchPair = do
     genEdit = Gen.frequency [(3, pure Keep), (2, pure Plus), (2, Change <$> genSmallLevel)]
 
     apply :: Edit -> Text -> FilterLevel
-    apply Keep level = Literal (TopicLevel level)
-    apply Plus _ = AnyLevel
+    apply Keep level       = Literal (TopicLevel level)
+    apply Plus _           = AnyLevel
     apply (Change level) _ = Literal (TopicLevel level)
 
 -- | Text over a tiny alphabet of the characters that decide validity, so that

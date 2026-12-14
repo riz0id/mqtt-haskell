@@ -83,13 +83,10 @@ import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 import Nanotime (MonoTime (..), TimeDelta, timeDeltaFromNanos)
 
+import Data.Default (Default (..))
 import Network.MQTT.Codec (encodedLength)
-import Network.MQTT.Core
-  ( ClientId,
-    PacketId (..),
-    ProtocolVersion (..),
-    QoS (..)
-  )
+import Network.MQTT.Core (ClientId, PacketId (..), ProtocolVersion (..),
+                          QoS (..))
 import Network.MQTT.Engine.Config (Config)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome)
 import Network.MQTT.Engine.Output (Output (..))
@@ -102,41 +99,35 @@ import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
-import Network.MQTT.Property
-  ( KeepAlive (..),
-    TopicAlias,
-    PacketSize,
-    ReceiveMaximum (..),
-    SessionExpiryInterval (..),
-    word32ToPacketSize
-  )
+import Network.MQTT.Property (KeepAlive (..), PacketSize, ReceiveMaximum (..),
+                              SessionExpiryInterval (..), TopicAlias,
+                              word32ToPacketSize)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
 import Network.MQTT.Topic (Topic)
-import Data.Default (Default (..))
 
 -- Engine ----------------------------------------------------------------------
 
 data Engine = Engine
-  { engineVersion :: ProtocolVersion
-  , engineConnState :: ConnState
-  , engineNegotiated :: Negotiated
-  , engineInFlight :: Seq InFlight
-  , engineFlightTotals :: FlightTotals
+  { engineVersion          :: ProtocolVersion
+  , engineConnState        :: ConnState
+  , engineNegotiated       :: Negotiated
+  , engineInFlight         :: Seq InFlight
+  , engineFlightTotals     :: FlightTotals
   , engineWaitingPublishes :: Seq WaitingPublish
-  , engineWaitingRequests :: Seq WaitingRequest
-  , engineInboundQoS2 :: Set PacketId
-  , engineInboundUnacked :: Set PacketId
-  , engineAckQueue :: Seq PendingAck
-  , engineAliasSend :: Map Topic TopicAlias
-  , engineAliasReceive :: Map TopicAlias Topic
-  , engineTimers :: Maybe Timers
+  , engineWaitingRequests  :: Seq WaitingRequest
+  , engineInboundQoS2      :: Set PacketId
+  , engineInboundUnacked   :: Set PacketId
+  , engineAckQueue         :: Seq PendingAck
+  , engineAliasSend        :: Map Topic TopicAlias
+  , engineAliasReceive     :: Map TopicAlias Topic
+  , engineTimers           :: Maybe Timers
     -- ^ the keep-alive times of the connection, while one is open or opening
-  , engineConnectRequest :: Maybe RequestId
-  , engineSession :: SessionState
-  , engineClock :: MonoTime
+  , engineConnectRequest   :: Maybe RequestId
+  , engineSession          :: SessionState
+  , engineClock            :: MonoTime
     -- ^ the time of the step under way
-  , engineAuthExchange :: AuthExchange
+  , engineAuthExchange     :: AuthExchange
   }
   deriving stock (Eq, Generic, Ord, Show)
   deriving anyclass (NFData)
@@ -232,22 +223,22 @@ data AuthTurn
 -- Negotiated ------------------------------------------------------------------
 
 data Negotiated = Negotiated
-  { negotiatedKeepAlive :: KeepAlive
-  , negotiatedSendMaxPacket :: PacketSize
-  , negotiatedReceiveMaxPacket :: PacketSize
-  , negotiatedSendAliasMax :: Word16
-  , negotiatedReceiveAliasMax :: Word16
-  , negotiatedMaxQoS :: QoS
-  , negotiatedRetainAvailable :: Bool
+  { negotiatedKeepAlive         :: KeepAlive
+  , negotiatedSendMaxPacket     :: PacketSize
+  , negotiatedReceiveMaxPacket  :: PacketSize
+  , negotiatedSendAliasMax      :: Word16
+  , negotiatedReceiveAliasMax   :: Word16
+  , negotiatedMaxQoS            :: QoS
+  , negotiatedRetainAvailable   :: Bool
   , negotiatedWildcardAvailable :: Bool
-  , negotiatedSharedAvailable :: Bool
-  , negotiatedSubIdAvailable :: Bool
-  , negotiatedAuthMethod :: Text
+  , negotiatedSharedAvailable   :: Bool
+  , negotiatedSubIdAvailable    :: Bool
+  , negotiatedAuthMethod        :: Text
     -- ^ the Authentication Method of the CONNECT; empty when it had none
-  , negotiatedReceiveQuota :: ReceiveMaximum
-  , negotiatedServerReceiveMax :: ReceiveMaximum
-  , negotiatedProblemInfoOff :: Bool
-  , negotiatedConnectExpiry :: SessionExpiryInterval
+  , negotiatedReceiveQuota      :: ReceiveMaximum
+  , negotiatedServerReceiveMax  :: ReceiveMaximum
+  , negotiatedProblemInfoOff    :: Bool
+  , negotiatedConnectExpiry     :: SessionExpiryInterval
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
@@ -285,9 +276,9 @@ defaultNegotiated =
 -- | The session the engine holds, and the CONNECT that last opened or resumed
 -- it.
 data SessionState = SessionState
-  { sessionExists :: Bool
+  { sessionExists   :: Bool
   , sessionClientId :: Maybe ClientId
-  , sessionExpiry :: SessionExpiryInterval
+  , sessionExpiry   :: SessionExpiryInterval
   , sessionAccepted :: Bool
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
@@ -316,9 +307,9 @@ defaultSession =
 data InFlight = InFlight
   { flightRequestId :: Maybe RequestId
     -- ^ the request to answer. A publish restored from a store has none.
-  , flightPacketId :: PacketId
-  , flightStage :: Stage
-  , flightHold :: Hold
+  , flightPacketId  :: PacketId
+  , flightStage     :: Stage
+  , flightHold      :: Hold
   }
   deriving stock (Eq, Generic, Ord, Show)
   deriving anyclass (NFData)
@@ -327,7 +318,7 @@ data InFlight = InFlight
 -- sent again on this connection.
 unsent :: InFlight -> Bool
 unsent InFlight {flightStage = Published {}, flightHold = NotHolding} = True
-unsent _ = False
+unsent _                                                              = False
 
 -- Hold ------------------------------------------------------------------------
 
@@ -373,9 +364,9 @@ data PublishWait
 -- not walk every flight. 'engineInFlight' is changed only through
 -- 'setFlights', 'addFlight', 'removeFlight' and 'adjustFlight'.
 data FlightTotals = FlightTotals
-  { totalsInUse :: !(Set PacketId)
+  { totalsInUse  :: !(Set PacketId)
     -- ^ the packet identifiers of the flights
-  , totalsHeld :: !Int
+  , totalsHeld   :: !Int
     -- ^ the flights holding a unit of the send quota
   , totalsUnsent :: !Int
     -- ^ the flights that are 'unsent'
@@ -466,12 +457,12 @@ data WaitingRequest
   deriving anyclass (NFData)
 
 waitingRequestId :: WaitingRequest -> RequestId
-waitingRequestId (WaitingSubscribe requestId _ _) = requestId
+waitingRequestId (WaitingSubscribe requestId _ _)   = requestId
 waitingRequestId (WaitingUnsubscribe requestId _ _) = requestId
 
 data PendingAck = PendingAck
   { pendingPacketId :: PacketId
-  , pendingQoS :: QoS
+  , pendingQoS      :: QoS
   , pendingAwaiting :: Bool
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
@@ -492,13 +483,13 @@ toIdle engine =
 
 -- | The keep-alive times of a connection.
 data Timers = Timers
-  { timersLastSent :: MonoTime
+  { timersLastSent     :: MonoTime
     -- ^ when the last packet was sent
   , timersLastReceived :: MonoTime
     -- ^ when the last packet was received
-  , timersPingSent :: Maybe MonoTime
+  , timersPingSent     :: Maybe MonoTime
     -- ^ when the PINGREQ still awaiting its PINGRESP was sent
-  , timersReadPaused :: Bool
+  , timersReadPaused   :: Bool
     -- ^ the runtime is not reading, so no PINGRESP can arrive
   }
   deriving stock (Eq, Generic, Ord, Show)

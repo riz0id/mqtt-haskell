@@ -49,11 +49,8 @@ import Data.Text.Encoding qualified as Text
 import Data.Text.Foreign (lengthWord8)
 import Data.Word (Word16, Word32, Word8)
 
-import Network.MQTT.Codec.Error
-  ( DecodeError (..),
-    EncodeError (..),
-    Parsed (..)
-  )
+import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..),
+                                 Parsed (..))
 
 -- Parser ----------------------------------------------------------------------
 
@@ -67,9 +64,9 @@ type Parser = ExceptT DecodeError AP.Parser
 -- value is 'NeedMore'.
 parsedWith :: Parser a -> ByteString -> Parsed a
 parsedWith p bs = case AP.parse (runExceptT p) bs of
-  AP.Partial _ -> NeedMore
-  AP.Fail _ ctx msg -> DecodeFailed (attoFailure ctx msg)
-  AP.Done _ (Left e) -> DecodeFailed e
+  AP.Partial _           -> NeedMore
+  AP.Fail _ ctx msg      -> DecodeFailed (attoFailure ctx msg)
+  AP.Done _ (Left e)     -> DecodeFailed e
   AP.Done rest (Right a) -> Decoded a rest
 
 -- | Run a decoder over a buffer that holds exactly one value. A buffer that
@@ -77,7 +74,7 @@ parsedWith p bs = case AP.parse (runExceptT p) bs of
 parseWhole :: Parser a -> ByteString -> Either DecodeError a
 parseWhole p bs = case AP.parseOnly (runExceptT (p <* lift AP.endOfInput)) bs of
   Left msg -> Left (MalformedPacket (Text.pack msg))
-  Right r -> r
+  Right r  -> r
 
 -- The error for an attoparsec failure: its labels, then its message.
 attoFailure :: [String] -> String -> DecodeError

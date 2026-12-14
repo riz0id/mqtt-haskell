@@ -28,26 +28,11 @@ module Network.MQTT.Client
 where
 
 import Control.Concurrent.Async (asyncWithUnmask)
-import Control.Concurrent.STM
-  ( STM,
-    TVar,
-    atomically,
-    check,
-    modifyTVar',
-    newEmptyTMVar,
-    newEmptyTMVarIO,
-    newTBQueueIO,
-    newTQueueIO,
-    newTVarIO,
-    orElse,
-    readTBQueue,
-    readTMVar,
-    readTVar,
-    readTVarIO,
-    retry,
-    stateTVar,
-    writeTQueue
-  )
+import Control.Concurrent.STM (STM, TVar, atomically, check, modifyTVar',
+                               newEmptyTMVar, newEmptyTMVarIO, newTBQueueIO,
+                               newTQueueIO, newTVarIO, orElse, readTBQueue,
+                               readTMVar, readTVar, readTVarIO, retry,
+                               stateTVar, writeTQueue)
 import Control.DeepSeq (NFData)
 import Control.Exception (Exception, mask, onException, throwIO)
 import Control.Monad (void, when)
@@ -65,42 +50,27 @@ import Language.Haskell.TH.Syntax (Lift)
 import Nanotime (TimeDelta, timeDeltaFromNanos)
 import System.Timeout (timeout)
 
-import Network.MQTT.Topic (Topic)
-import Network.MQTT.Client.ConnectOptions
-  ( ConnectOptions (..),
-    SessionPolicy (..),
-    Transport
-  )
-import Network.MQTT.Client.Internal
-  ( Client (..),
-    Phase (..),
-    awaitClosed,
-    awaitFinished,
-    clientAuth,
-    clientInboxLimit,
-    clientInboxSize,
-    clientReceiveLimit,
-    clientSessionStore,
-    clientTransport,
-    clientVersion,
-    deliveryCapacity,
-    forcePacket,
-    newInbox,
-    phaseEnded,
-    phaseReason,
-    returnFinalEngine,
-    takeFinalEngine,
-    tryTakeInbox
-  )
+import Network.MQTT.Client.ConnectOptions (ConnectOptions (..),
+                                           SessionPolicy (..), Transport)
+import Network.MQTT.Client.Internal (Client (..), Phase (..), awaitClosed,
+                                     awaitFinished, clientAuth,
+                                     clientInboxLimit, clientInboxSize,
+                                     clientReceiveLimit, clientSessionStore,
+                                     clientTransport, clientVersion,
+                                     deliveryCapacity, forcePacket, newInbox,
+                                     phaseEnded, phaseReason, returnFinalEngine,
+                                     takeFinalEngine, tryTakeInbox)
 import Network.MQTT.Client.Session (resumedOptions, sameSession, startingEngine)
-import Network.MQTT.Client.Threads (engineThread, microseconds, shutdown, tickInterval)
+import Network.MQTT.Client.Threads (engineThread, microseconds, shutdown,
+                                    tickInterval)
 import Network.MQTT.Client.Transport (closeQuietly, tcpTransport)
 import Network.MQTT.Codec (encodedLength)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), nullClientId)
 import Network.MQTT.Engine (Engine)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Input (Command (..), Input (..))
-import Network.MQTT.Engine.Outbound (draftPublish, subscribePacket, unsubscribePacket)
+import Network.MQTT.Engine.Outbound (draftPublish, subscribePacket,
+                                     unsubscribePacket)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
@@ -117,9 +87,11 @@ import Network.MQTT.Packet.Disconnect qualified as Disconnect
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
-import Network.MQTT.Property (Authentication (..), ReceiveMaximum (..), SessionExpiryInterval (..))
+import Network.MQTT.Property (Authentication (..), ReceiveMaximum (..),
+                              SessionExpiryInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
+import Network.MQTT.Topic (Topic)
 
 connect :: ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
 connect options
@@ -223,16 +195,16 @@ awaitConnect client outcome =
 -- | A close for silence is a timeout, like the one 'optionsConnectTimeout'
 -- sets.
 connectError :: CloseReason -> ConnectError
-connectError ClosedPingTimeout = ConnectTimeout
+connectError ClosedPingTimeout    = ConnectTimeout
 connectError ClosedConnectSilence = ConnectTimeout
-connectError reason = ConnectClosed reason
+connectError reason               = ConnectClosed reason
 
 -- | The error of an outcome that is not the result its request asked for.
 -- The engine answers a request with a result of its own kind or with a
 -- 'LocalFailure', so the second equation is not reached.
 failure :: Outcome -> LocalError
 failure (LocalFailure err) = err
-failure _ = NotConnected
+failure _                  = NotConnected
 
 connectPacket :: ConnectOptions -> Connect
 connectPacket options =
@@ -251,7 +223,7 @@ connectPacket options =
     expiry :: SessionExpiryInterval
     (cleanStart, expiry) =
       case optionsSession options of
-        CleanSession -> (True, SessionEndsOnClose)
+        CleanSession              -> (True, SessionEndsOnClose)
         PersistentSession seconds -> (False, SessionExpiryInterval seconds)
 
     properties :: ConnectProperties
@@ -292,10 +264,10 @@ publish :: Client -> Message Topic PublishProperties -> IO (Either LocalError Pu
 publish client message = call client published (`CmdPublish` message)
   where
     published :: Outcome -> Maybe PublishResult
-    published PublishSent = Just Sent
+    published PublishSent                  = Just Sent
     published (PublishAcknowledged reason) = Just (Acknowledged reason)
-    published (PublishRejected reason) = Just (Rejected reason)
-    published _ = Nothing
+    published (PublishRejected reason)     = Just (Rejected reason)
+    published _                            = Nothing
 
 -- | The reason code the server gave each subscription, in order.
 subscribe :: Client -> NonEmpty Subscription -> SubscribeProperties -> IO (Either LocalError [ReasonCode])
@@ -304,7 +276,7 @@ subscribe client subscriptions properties =
   where
     subscribed :: Outcome -> Maybe [ReasonCode]
     subscribed (SubscribeResult reasons) = Just reasons
-    subscribed _ = Nothing
+    subscribed _                         = Nothing
 
 -- | The reason code the server gave each filter, in order. MQTT 3.1.1 has
 -- none, so the list is empty.
@@ -314,7 +286,7 @@ unsubscribe client filters properties =
   where
     unsubscribed :: Outcome -> Maybe [ReasonCode]
     unsubscribed (UnsubscribeResult reasons) = Just reasons
-    unsubscribed _ = Nothing
+    unsubscribed _                           = Nothing
 
 -- | The next message. Once the connection has closed and nothing is left to
 -- take, throws 'ConnectionClosed'.
@@ -346,12 +318,12 @@ disconnectWith client packet = do
   where
     disconnected :: Outcome -> Maybe ()
     disconnected DisconnectDone = Just ()
-    disconnected _ = Nothing
+    disconnected _              = Nothing
 
     closing :: Either LocalError () -> Bool
     closing (Left NotConnected) = True
-    closing (Left _) = False
-    closing (Right ()) = True
+    closing (Left _)            = False
+    closing (Right ())          = True
 
 reconnect :: Client -> ConnectOptions -> IO (Either ConnectError (Client, ConnAck))
 reconnect old options = do
@@ -395,7 +367,7 @@ reauthenticate client auth = call client reauthenticated (`CmdReauthenticate` au
   where
     reauthenticated :: Outcome -> Maybe Auth
     reauthenticated (Reauthenticated final) = Just final
-    reauthenticated _ = Nothing
+    reauthenticated _                       = Nothing
 
 closeReason :: Client -> IO (Maybe CloseReason)
 closeReason client = phaseReason <$> readTVarIO (clientPhase client)

@@ -9,7 +9,8 @@ where
 
 import Control.DeepSeq (NFData (..), rwhnf)
 import Control.Monad (void)
-import Criterion.Main (Benchmark, Benchmarkable, bench, bgroup, perBatchEnvWithCleanup, whnfIO)
+import Criterion.Main (Benchmark, Benchmarkable, bench, bgroup,
+                       perBatchEnvWithCleanup, whnfIO)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Int (Int64)
@@ -43,7 +44,7 @@ benchmarks =
 
 -- | A client, and the action that releases what its server holds back.
 data Connection = Connection
-  { connectionClient :: Client,
+  { connectionClient  :: Client,
     connectionRelease :: IO ()
   }
 
@@ -71,6 +72,6 @@ inbound qos n = ByteString.concat [encoded MQTT50 (publishOf i) | i <- [0 .. n -
       packet -> packet
 
 qosName :: QoS -> String
-qosName AtMostOnce = "qos0"
+qosName AtMostOnce  = "qos0"
 qosName AtLeastOnce = "qos1"
 qosName ExactlyOnce = "qos2"

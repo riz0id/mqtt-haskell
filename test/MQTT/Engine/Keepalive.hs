@@ -20,7 +20,8 @@ import Data.ByteString (ByteString)
 import Data.Default (def)
 import Data.List (sortOn)
 import Data.Word (Word16, Word64)
-import Hedgehog (Property, annotate, cover, diff, failure, forAll, property, withTests, (===))
+import Hedgehog (Property, annotate, cover, diff, failure, forAll, property,
+                 withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Nanotime (MonoTime (..))
@@ -40,21 +41,9 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Property (Authentication (..), KeepAlive (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Test.Engine
-  ( Timed (..),
-    Trace (..),
-    accepting,
-    at,
-    closed,
-    connectFor,
-    inbound,
-    outbound,
-    persistent,
-    renderTraces,
-    run,
-    sent,
-    tickAt,
-  )
+import Test.Engine (Timed (..), Trace (..), accepting, at, closed, connectFor,
+                    inbound, outbound, persistent, renderTraces, run, sent,
+                    tickAt)
 import Test.Gen.Core (genVersion)
 import Test.Gen.Engine (genHandshake, withMethod)
 import Test.Tree (example, prop, spec)
@@ -249,7 +238,7 @@ prop_resumedPingResp = property do
   annotate (renderTraces traces)
   case timeouts traces of
     [timeout] -> diff timeout (>=) (7850 + 3000 + 250)
-    _ -> failure
+    _         -> failure
 
 --------------------------------------------------------------------------------
 

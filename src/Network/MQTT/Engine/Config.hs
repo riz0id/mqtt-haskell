@@ -14,9 +14,9 @@ import Network.MQTT.Orphans ()
 
 -- | Engine settings that do not change during a connection.
 data Config = Config
-  { configPingTimeout :: TimeDelta
+  { configPingTimeout        :: TimeDelta
     -- ^ how long to wait for PINGRESP before closing
-  , configPingLead :: TimeDelta
+  , configPingLead           :: TimeDelta
     -- ^ how long before the Keep Alive interval ends PINGREQ is sent. The engine sees time only at each 'Network.MQTT.Engine.Input.Tick',
     -- so a PINGREQ due between two ticks goes out at the later one. With a
     -- lead of at least the time between ticks, the tick that sends PINGREQ

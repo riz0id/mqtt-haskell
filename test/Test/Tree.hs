@@ -23,7 +23,8 @@ import Data.String (fromString)
 import Data.Word (Word8)
 import Hedgehog (MonadTest, Property, PropertyName, footnote, withTests)
 import Numeric (showHex)
-import Test.Tasty (DependencyType (..), TestName, TestTree, after, dependentTestGroup, localOption)
+import Test.Tasty (DependencyType (..), TestName, TestTree, after,
+                   dependentTestGroup, localOption)
 import Test.Tasty.Hedgehog (HedgehogTestLimit (..), testPropertyNamed)
 
 --------------------------------------------------------------------------------

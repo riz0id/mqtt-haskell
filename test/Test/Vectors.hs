@@ -42,26 +42,17 @@ import Data.Word (Word8)
 import Hedgehog (PropertyT, annotate, property, (===))
 import Test.Tasty (TestTree)
 
-import Network.MQTT.Codec
-  ( DecodeError,
-    EncodeError,
-    Parsed (..),
-    decodeErrorReason,
-    decodePacket,
-    encodePacket,
-  )
+import Network.MQTT.Codec (DecodeError, EncodeError, Parsed (..),
+                           decodeErrorReason, decodePacket, encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion, QoS)
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet)
-import Network.MQTT.ReasonCode (ReasonCode)
-import Network.MQTT.Subscription
-  ( RetainHandling (..),
-    SubscribeOptions (..),
-    Subscription (..),
-    SubscriptionFilter (..),
-  )
 import Network.MQTT.Packet.Publish (PublishTopic (..))
-import Network.MQTT.Topic (FilterLevel (..), TopicFilter (..), TopicLevel (..), Topic (..))
+import Network.MQTT.ReasonCode (ReasonCode)
+import Network.MQTT.Subscription (RetainHandling (..), SubscribeOptions (..),
+                                  Subscription (..), SubscriptionFilter (..))
+import Network.MQTT.Topic (FilterLevel (..), Topic (..), TopicFilter (..),
+                           TopicLevel (..))
 import Test.Tree (example, hex, spec)
 
 --------------------------------------------------------------------------------
@@ -97,7 +88,7 @@ failsWith name v reason bs = check name do
   where
     reasonOf :: Parsed a -> Maybe ReasonCode
     reasonOf (DecodeFailed e) = Just (decodeErrorReason e)
-    reasonOf _ = Nothing
+    reasonOf _                = Nothing
 
 -- | The decoder refuses the bytes with this error.
 failsAs :: String -> ProtocolVersion -> DecodeError -> [Word8] -> TestTree
@@ -137,18 +128,18 @@ vectorName = camel . words . map space . versions . dropClauses
     space c = if isAlphaNum c then c else ' '
 
     camel :: [String] -> String
-    camel [] = "vector"
+    camel []       = "vector"
     camel (w : ws) = lower w <> concatMap upper ws
 
     lower :: String -> String
     lower w = case word w of
       c : cs -> toLower c : cs
-      [] -> []
+      []     -> []
 
     upper :: String -> String
     upper w = case word w of
       c : cs -> toUpper c : cs
-      [] -> []
+      []     -> []
 
     -- A word in capitals, such as a packet name, is written as a word.
     word :: String -> String
@@ -165,7 +156,7 @@ versions s
     lookupPrefix :: Maybe (String, String)
     lookupPrefix = case filter ((`isPrefixOf` s) . fst) spellings of
       spelling : _ -> Just spelling
-      [] -> Nothing
+      []           -> Nothing
 
     spellings :: [(String, String)]
     spellings =
@@ -180,9 +171,9 @@ versions s
 versions (c : cs) = c : versions cs
 
 dropClauses :: String -> String
-dropClauses [] = []
+dropClauses []         = []
 dropClauses ('[' : cs) = dropClauses (drop 1 (dropWhile (/= ']') cs))
-dropClauses (c : cs) = c : dropClauses cs
+dropClauses (c : cs)   = c : dropClauses cs
 
 -- | The spec clauses a description cites in brackets.
 clauses :: String -> [String]

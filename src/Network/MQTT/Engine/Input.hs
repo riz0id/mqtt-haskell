@@ -17,7 +17,6 @@ import Network.MQTT.Engine.Output (AuthFailure)
 import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Orphans ()
-import Network.MQTT.Topic (Topic)
 import Network.MQTT.Packet (Packet)
 import Network.MQTT.Packet.Auth (Auth)
 import Network.MQTT.Packet.Connect (Connect)
@@ -26,6 +25,7 @@ import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties)
 import Network.MQTT.Subscription (Subscription, SubscriptionFilter)
+import Network.MQTT.Topic (Topic)
 
 data Command
   = CmdConnect RequestId Connect

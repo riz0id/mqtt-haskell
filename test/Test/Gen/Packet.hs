@@ -35,7 +35,8 @@ import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..),
+                                    ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
@@ -44,21 +45,11 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription
-  ( RetainHandling (..),
-    SubscribeOptions (..),
-    Subscription (..),
-    SubscriptionFilter (..),
-  )
+import Network.MQTT.Subscription (RetainHandling (..), SubscribeOptions (..),
+                                  Subscription (..), SubscriptionFilter (..))
 import Network.MQTT.Topic (Topic, mkTopicName)
-import Test.Gen.Core
-  ( genClientId,
-    genPacketId,
-    genQoS,
-    genSmallBytes,
-    genSmallText,
-    genVersion,
-  )
+import Test.Gen.Core (genClientId, genPacketId, genQoS, genSmallBytes,
+                      genSmallText, genVersion)
 import Test.Gen.Property
 import Test.Gen.Topic (genSubscriptionFilter, genTopicName)
 
@@ -158,8 +149,8 @@ genPacket v =
       -- A refusal has Session Present 0 [MQTT-3.2.2-4] [MQTT-3.2.2-6].
       present <- case result of
         ConnAckV311 ReturnAccepted -> Gen.bool
-        ConnAckV50 (ReasonCode 0) -> Gen.bool
-        _ -> pure False
+        ConnAckV50 (ReasonCode 0)  -> Gen.bool
+        _                          -> pure False
       ConnAck present result <$> props genConnAckProperties
 
 -- | Properties exist only in MQTT 5.0.
@@ -191,7 +182,7 @@ nonEmpty g = (:|) <$> g <*> Gen.list (Range.linear 0 3) g
 publish :: Bool -> PacketId -> Message Topic Publish.PublishProperties -> Publish
 publish dup pid m = case messageQoS m of
   AtMostOnce -> Publish False Nothing named
-  _ -> Publish dup (Just pid) named
+  _          -> Publish dup (Just pid) named
   where
     named :: Message PublishTopic Publish.PublishProperties
     named = m {messageTopic = Named (messageTopic m)}

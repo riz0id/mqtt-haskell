@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs             #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module Network.MQTT.Codec.Property
@@ -69,23 +69,9 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Char (toUpper)
 import Data.Coerce (coerce)
-import Data.Data
-  ( Data,
-    Proxy (..),
-    TypeRep,
-    Typeable,
-    cast,
-    constrFields,
-    dataTypeOf,
-    fromConstr,
-    gmapM,
-    gmapQ,
-    gmapQi,
-    readConstr,
-    toConstr,
-    typeOf,
-    typeRep
-  )
+import Data.Data (Data, Proxy (..), TypeRep, Typeable, cast, constrFields,
+                  dataTypeOf, fromConstr, gmapM, gmapQ, gmapQi, readConstr,
+                  toConstr, typeOf, typeRep)
 import Data.Default (Default (..))
 import Data.Foldable (asum, toList)
 import Data.Function (on)
@@ -96,45 +82,25 @@ import Data.Text qualified as Text
 import Data.Word (Word16, Word32, Word8)
 
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
-import Network.MQTT.Codec.Primitive
-  ( Parser,
-    encodeVarInt,
-    encodeWord16,
-    encodeWord32,
-    parseBinary,
-    parseString,
-    parseStringPair,
-    parseVarInt,
-    parseWhole,
-    parseWord16,
-    parseWord32,
-    parseWord8,
-    putBinary,
-    putString,
-    putStringPair
-  )
-import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId, qosToWord8)
+import Network.MQTT.Codec.Primitive (Parser, encodeVarInt, encodeWord16,
+                                     encodeWord32, parseBinary, parseString,
+                                     parseStringPair, parseVarInt, parseWhole,
+                                     parseWord16, parseWord32, parseWord8,
+                                     putBinary, putString, putStringPair)
+import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId,
+                          qosToWord8)
 import Network.MQTT.Diagnostics (ProtocolError (..))
-import Network.MQTT.Property
-  ( Authentication (..),
-    KeepAlive (..),
-    MessageExpiryInterval (..),
-    PacketSize (..),
-    PropertyIdentifier (..),
-    ReasonString (..),
-    ReceiveMaximum (..),
-    SessionExpiryInterval (..),
-    SubscriptionIdentifier (..),
-    TopicAlias (..),
-    TopicAliasMaximum (..),
-    WillDelayInterval (..),
-    getMessageExpiryInterval,
-    integralToSubscriptionIdentifier,
-    mkSubscriptionIdentifier,
-    propertyIdentifierToWord8,
-    propertyName,
-    word8ToPropertyIdentifier
-  )
+import Network.MQTT.Property (Authentication (..), KeepAlive (..),
+                              MessageExpiryInterval (..), PacketSize (..),
+                              PropertyIdentifier (..), ReasonString (..),
+                              ReceiveMaximum (..), SessionExpiryInterval (..),
+                              SubscriptionIdentifier (..), TopicAlias (..),
+                              TopicAliasMaximum (..), WillDelayInterval (..),
+                              getMessageExpiryInterval,
+                              integralToSubscriptionIdentifier,
+                              mkSubscriptionIdentifier,
+                              propertyIdentifierToWord8, propertyName,
+                              word8ToPropertyIdentifier)
 import Network.MQTT.Topic (Topic, TopicNameError, mkTopicName, renderTopicName)
 
 -- Field -----------------------------------------------------------------------
@@ -166,8 +132,8 @@ type Encoder a = Text -> a -> Either EncodeError ByteString
 -- are still parsed past.
 data Property a = Property
   { propertyIdentifier :: PropertyIdentifier
-  , propertyEncode :: Encoder a
-  , propertyDecode :: Parser (Either DecodeError a)
+  , propertyEncode     :: Encoder a
+  , propertyDecode     :: Parser (Either DecodeError a)
   }
 
 -- | A property of some type of value.
@@ -371,8 +337,8 @@ word32 :: Encoder Word32
 word32 _ = Right . encodeWord32
 
 flagValue :: DecodeError -> Word8 -> Either DecodeError Bool
-flagValue _ 0 = pure False
-flagValue _ 1 = pure True
+flagValue _ 0   = pure False
+flagValue _ 1   = pure True
 flagValue err _ = Left err
 
 duplicate :: PropertyIdentifier -> DecodeError
@@ -402,16 +368,16 @@ data PropertyField r where
 
 fieldProperty :: PropertyField r -> PropertyIdentifier
 fieldProperty (Defaulted p _ _) = propertyIdentifier p
-fieldProperty (Optional p _ _) = propertyIdentifier p
-fieldProperty (Repeated p _ _) = propertyIdentifier p
+fieldProperty (Optional p _ _)  = propertyIdentifier p
+fieldProperty (Repeated p _ _)  = propertyIdentifier p
 
 -- | A field of a part of a record, as a field of the record.
 focus :: forall s r. (s -> r) -> (r -> s -> s) -> PropertyField r -> PropertyField s
 focus view update field =
   case field of
     Defaulted p get set -> Defaulted p (get . view) (within set)
-    Optional p get set -> Optional p (get . view) (within set)
-    Repeated p get set -> Repeated p (get . view) (within set)
+    Optional p get set  -> Optional p (get . view) (within set)
+    Repeated p get set  -> Repeated p (get . view) (within set)
   where
     within :: (x -> r -> r) -> x -> s -> s
     within set x whole = update (set x (view whole)) whole
@@ -427,10 +393,10 @@ insertBefore property field fields = before ++ field : after
 
 -- | The properties of a record, in the order they are written.
 data Schema r = Schema
-  { schemaFields :: [PropertyField r]
+  { schemaFields  :: [PropertyField r]
   , schemaDefault :: r
     -- ^ the record an empty property list decodes to
-  , schemaRule :: (PropertyIdentifier -> Bool) -> r -> Maybe ProtocolError
+  , schemaRule    :: (PropertyIdentifier -> Bool) -> r -> Maybe ProtocolError
     -- ^ a rule over the whole record; the first argument tells whether a
     -- property is on the wire
   }
@@ -456,10 +422,10 @@ schemaEncode s r = maybe (Right fields) (Left . EncodeViolation) (schemaRule s (
 -- whether the field repeats, and the update of the record, or the rule its
 -- value breaks.
 data Found r = Found
-  { foundField :: Int
+  { foundField    :: Int
   , foundProperty :: PropertyIdentifier
-  , foundRepeats :: Bool
-  , foundUpdate :: Either DecodeError (r -> r)
+  , foundRepeats  :: Bool
+  , foundUpdate   :: Either DecodeError (r -> r)
   }
 
 -- | The properties of a record, with their length before them. A property

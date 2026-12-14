@@ -35,24 +35,17 @@ import Control.Monad (when)
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Language.Haskell.TH (Exp, Pat, Q, appE, conP, listE, listP, tupP, varE, varP, viewP, wildP)
+import Language.Haskell.TH (Exp, Pat, Q, appE, conP, listE, listP, tupP, varE,
+                            varP, viewP, wildP)
 import Language.Haskell.TH.Quote (QuasiQuoter (..))
 import Language.Haskell.TH.Syntax (lift, mkName)
 
 import Network.MQTT.Topic (Topic, TopicNameError, mkTopicName)
-import Network.MQTT.Topic.Template
-  ( Level (..),
-    Multi (..),
-    Template (..),
-    TemplateError,
-    ToTopicLevels (..),
-    checkExpression,
-    checkPattern,
-    fillTemplate,
-    matchTemplate,
-    parseTemplate,
-    renderTemplate,
-  )
+import Network.MQTT.Topic.Template (Level (..), Multi (..), Template (..),
+                                    TemplateError, ToTopicLevels (..),
+                                    checkExpression, checkPattern, fillTemplate,
+                                    matchTemplate, parseTemplate,
+                                    renderTemplate)
 
 -- | The quasi-quoter for a topic name with holes. See the module for the
 -- syntax.
@@ -109,4 +102,4 @@ holeNames template = [name | Hole name <- templateLevels template <> maybe [] sn
 multiName :: Template -> Maybe Text
 multiName template = case templateMulti template of
   Just (MultiBind name, _) -> Just name
-  _ -> Nothing
+  _                        -> Nothing

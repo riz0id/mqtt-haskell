@@ -13,7 +13,8 @@ import Data.Maybe (fromMaybe)
 import Data.Word (Word16, Word64)
 
 import Bench.Fixtures (fixture, message)
-import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..),
+                          QoS (..))
 import Network.MQTT.Engine (PublishWait (..), SavedFlow (..), Snapshot (..))
 import Network.MQTT.Property (SessionExpiryInterval (..))
 import Network.MQTT.Session (decodeSnapshot, encodeSnapshot)

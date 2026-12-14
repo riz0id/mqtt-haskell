@@ -10,10 +10,12 @@ where
 import Data.Word (Word32, Word64)
 import Nanotime (MonoTime, addTime, diffTime, tdMag)
 
-import Network.MQTT.Engine.State (Engine (..), PublishWait (..), nanosPerSecond, seconds)
+import Network.MQTT.Engine.State (Engine (..), PublishWait (..), nanosPerSecond,
+                                  seconds)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet.Publish (PublishProperties (..))
-import Network.MQTT.Property (MessageExpiryInterval (..), getMessageExpiryInterval)
+import Network.MQTT.Property (MessageExpiryInterval (..),
+                              getMessageExpiryInterval)
 
 --------------------------------------------------------------------------------
 

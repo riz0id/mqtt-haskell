@@ -40,12 +40,12 @@ publishDupOf :: ProtocolVersion -> Maybe Bool
 publishDupOf v =
   case decodePacket v (bytes (dupQoS0 v)) of
     Decoded (PublishPacket p) _ -> Just (publishDup p)
-    _ -> Nothing
+    _                           -> Nothing
 
 -- An empty property set, which only 5.0 writes.
 emptyProps :: ProtocolVersion -> [Word8]
 emptyProps MQTT311 = []
-emptyProps MQTT50 = [0x00]
+emptyProps MQTT50  = [0x00]
 
 -- A fixed header and body; the body is shorter than 128 bytes.
 frame :: Word8 -> [Word8] -> [Word8]

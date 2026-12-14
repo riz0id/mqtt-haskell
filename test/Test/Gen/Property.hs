@@ -32,6 +32,7 @@ import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 
+import Network.MQTT.Core (ClientId (..))
 import Network.MQTT.Packet.Ack (AckProperties (..))
 import Network.MQTT.Packet.Auth (AuthProperties (..))
 import Network.MQTT.Packet.ConnAck (ConnAckProperties (..), ConnectReturnCode)
@@ -40,23 +41,17 @@ import Network.MQTT.Packet.Disconnect (DisconnectProperties (..))
 import Network.MQTT.Packet.Publish (PublishProperties (..))
 import Network.MQTT.Packet.Subscribe (SubscribeProperties (..))
 import Network.MQTT.Packet.Unsubscribe (UnsubscribeProperties (..))
-import Network.MQTT.Property
-  ( Authentication (..),
-    KeepAlive,
-    MessageExpiryInterval (..),
-    PacketSize,
-    ReasonString (..),
-    ReceiveMaximum,
-    SessionExpiryInterval,
-    SubscriptionIdentifier (NoSubscriptionIdentifier),
-    TopicAlias (..),
-    TopicAliasMaximum (..),
-    WillDelayInterval (..),
-  )
-import Network.MQTT.Core (ClientId (..))
+import Network.MQTT.Property (Authentication (..), KeepAlive,
+                              MessageExpiryInterval (..), PacketSize,
+                              ReasonString (..), ReceiveMaximum,
+                              SessionExpiryInterval,
+                              SubscriptionIdentifier (NoSubscriptionIdentifier),
+                              TopicAlias (..), TopicAliasMaximum (..),
+                              WillDelayInterval (..))
 import Network.MQTT.ReasonCode (ReasonCode)
 import Network.MQTT.Subscription (RetainHandling)
-import Test.Gen.Core (boundedWord, enumerated, genQoS, genSmallBytes, genSmallText, genUserProperties)
+import Test.Gen.Core (boundedWord, enumerated, genQoS, genSmallBytes,
+                      genSmallText, genUserProperties)
 import Test.Gen.Topic (genResponseTopic)
 
 --------------------------------------------------------------------------------

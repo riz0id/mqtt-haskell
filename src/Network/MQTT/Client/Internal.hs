@@ -35,7 +35,8 @@ module Network.MQTT.Client.Internal
   )
 where
 
-import Control.Concurrent.STM (STM, TBQueue, TMVar, TQueue, TVar, modifyTVar', newTVarIO, readTVar, retry, writeTVar)
+import Control.Concurrent.STM (STM, TBQueue, TMVar, TQueue, TVar, modifyTVar',
+                               newTVarIO, readTVar, retry, writeTVar)
 import Control.DeepSeq (NFData (..), rwhnf)
 import Control.Exception (evaluate)
 import Data.Foldable (toList)
@@ -45,8 +46,8 @@ import Data.Sequence qualified as Seq
 import Data.Word (Word64)
 
 import GHC.Generics (Generic)
-import Network.MQTT.Topic (Topic)
-import Network.MQTT.Client.ConnectOptions (AuthHandler, ConnectOptions (..), Transport)
+import Network.MQTT.Client.ConnectOptions (AuthHandler, ConnectOptions (..),
+                                           Transport)
 import Network.MQTT.Codec (encodedLength)
 import Network.MQTT.Core (PacketId, ProtocolVersion (..))
 import Network.MQTT.Engine (Engine)
@@ -61,20 +62,21 @@ import Network.MQTT.Packet.Connect (ConnectProperties (..))
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Property (ReceiveMaximum (..), packetSizeToWord32)
 import Network.MQTT.Session (SessionStore)
+import Network.MQTT.Topic (Topic)
 
 -- Client ----------------------------------------------------------------------
 
 data Client = Client
-  { clientOptions :: ConnectOptions
-  , clientEvents :: TQueue Input
-  , clientPending :: TVar (Map RequestId (TMVar Outcome))
+  { clientOptions     :: ConnectOptions
+  , clientEvents      :: TQueue Input
+  , clientPending     :: TVar (Map RequestId (TMVar Outcome))
   , clientNextRequest :: TVar Word64
-  , clientDelivery :: TBQueue (Message Topic PublishProperties)
-  , clientInbox :: Inbox
-  , clientOutbox :: TQueue Write
-  , clientChallenges :: TQueue Auth
-  , clientPhase :: TVar Phase
-  , clientStop :: TMVar ()
+  , clientDelivery    :: TBQueue (Message Topic PublishProperties)
+  , clientInbox       :: Inbox
+  , clientOutbox      :: TQueue Write
+  , clientChallenges  :: TQueue Auth
+  , clientPhase       :: TVar Phase
+  , clientStop        :: TMVar ()
   }
   deriving stock (Generic)
 
@@ -132,30 +134,30 @@ data Phase
 -- | The first close wins.
 closePhase :: CloseReason -> Phase -> Phase
 closePhase reason Open = Closing reason
-closePhase _ phase = phase
+closePhase _ phase     = phase
 
 endPhase :: Phase -> Phase
 endPhase (Closing reason) = Ended reason
-endPhase phase = phase
+endPhase phase            = phase
 
 finishPhase :: Maybe Engine -> Phase -> Phase
 finishPhase kept (Ended reason) = Finished reason kept
-finishPhase _ phase = phase
+finishPhase _ phase             = phase
 
 phaseReason :: Phase -> Maybe CloseReason
 phaseReason phase =
   case phase of
-    Open -> Nothing
-    Closing reason -> Just reason
-    Ended reason -> Just reason
+    Open              -> Nothing
+    Closing reason    -> Just reason
+    Ended reason      -> Just reason
     Finished reason _ -> Just reason
 
 phaseEnded :: Phase -> Bool
 phaseEnded phase =
   case phase of
-    Ended _ -> True
+    Ended _      -> True
     Finished _ _ -> True
-    _ -> False
+    _            -> False
 
 awaitClosed :: Client -> STM CloseReason
 awaitClosed client = do
@@ -167,7 +169,7 @@ awaitFinished client = do
   phase <- readTVar (clientPhase client)
   case phase of
     Finished _ _ -> pure ()
-    _ -> retry
+    _            -> retry
 
 -- | Claim the engine kept for a reconnect. A second claim finds none.
 takeFinalEngine :: Client -> STM (Maybe Engine)
@@ -209,7 +211,7 @@ tryTakeInbox :: Inbox -> STM (Maybe InboxEntry)
 tryTakeInbox (Inbox entries) = do
   inbox <- readTVar entries
   case Seq.viewl inbox of
-    Seq.EmptyL -> pure Nothing
+    Seq.EmptyL        -> pure Nothing
     entry Seq.:< rest -> Just entry <$ writeTVar entries rest
 
 inboxLength :: Inbox -> STM Int
@@ -239,4 +241,4 @@ data Write
 
 instance NFData Write where
   rnf (WritePacket packet) = rnf packet
-  rnf (WriteDone action) = rwhnf action
+  rnf (WriteDone action)   = rwhnf action

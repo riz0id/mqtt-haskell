@@ -23,10 +23,12 @@ import Network.MQTT.Engine.RequestId (RequestId)
 import Network.MQTT.Engine.Session (discardSession)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
-import Network.MQTT.Packet.Connect (Connect (..), ConnectProperties (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties,
+                                    ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as CA
-import Network.MQTT.Property (Authentication (..), SessionExpiryInterval (..), TopicAliasMaximum (..))
+import Network.MQTT.Packet.Connect (Connect (..), ConnectProperties (..))
+import Network.MQTT.Property (Authentication (..), SessionExpiryInterval (..),
+                              TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..), reasonIsFailure)
 
 startConnect :: RequestId -> Connect -> Transition ()
@@ -163,8 +165,8 @@ connectedState connAck engine =
 
 accepted :: ConnAckResult -> Bool
 accepted (ConnAckV311 ReturnAccepted) = True
-accepted (ConnAckV311 _) = False
-accepted (ConnAckV50 code) = code == ReasonSuccess
+accepted (ConnAckV311 _)              = False
+accepted (ConnAckV50 code)            = code == ReasonSuccess
 
 invalidConnAckCode :: ConnAckResult -> Bool
 invalidConnAckCode (ConnAckV50 code) = code /= ReasonSuccess && not (reasonIsFailure code)

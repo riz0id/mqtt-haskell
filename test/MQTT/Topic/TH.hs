@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE QuasiQuotes #-}
-{-# LANGUAGE ViewPatterns #-}
+{-# LANGUAGE QuasiQuotes       #-}
+{-# LANGUAGE ViewPatterns      #-}
 
 -- | Tests for "Network.MQTT.Topic.TH". The quoted patterns and expressions
 -- are compiled here, and checked against the library on generated values.
@@ -22,14 +22,8 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree)
 
-import Network.MQTT.Topic
-  ( TopicLevel (..),
-    Topic,
-    renderTopicName,
-    stripTopicPrefix,
-    topicLevels,
-    (</>),
-  )
+import Network.MQTT.Topic (Topic, TopicLevel (..), renderTopicName,
+                           stripTopicPrefix, topicLevels, (</>))
 import Network.MQTT.Topic.TH (topic)
 import Test.Gen.Topic (genTopicLevel, genTopicName)
 import Test.Tree (example, prop, stages)
@@ -51,11 +45,11 @@ tests =
 
 sensorRoom :: Topic -> Maybe TopicLevel
 sensorRoom [topic|sensors/+room/temp|] = Just room
-sensorRoom _ = Nothing
+sensorRoom _                           = Nothing
 
 devicePath :: Topic -> Maybe (TopicLevel, [TopicLevel])
 devicePath [topic|devices/+dev/#rest|] = Just (dev, rest)
-devicePath _ = Nothing
+devicePath _                           = Nothing
 
 sensorTopic :: TopicLevel -> Topic
 sensorTopic room = [topic|sensors/+room/temp|]
@@ -65,7 +59,7 @@ deviceTopic dev rest = [topic|devices/+dev/#rest|]
 
 controlSession :: Topic -> Maybe ([TopicLevel], TopicLevel)
 controlSession [topic|#base/session/+sid/control|] = Just (base, sid)
-controlSession _ = Nothing
+controlSession _                                   = Nothing
 
 controlTopic :: Topic -> TopicLevel -> Topic
 controlTopic base sid = [topic|#base/session/+sid/control|]
@@ -103,12 +97,12 @@ prop_patternMatchesReference = withTests 1000 $ property do
     devicesReference :: Topic -> Maybe (TopicLevel, [TopicLevel])
     devicesReference name = case stripTopicPrefix "devices" name of
       Just (dev : rest) -> Just (dev, rest)
-      _ -> Nothing
+      _                 -> Nothing
 
     sensorsReference :: Topic -> Maybe TopicLevel
     sensorsReference name = case stripTopicPrefix "sensors" name of
       Just [room, suffix] | getTopicLevel suffix == "temp" -> Just room
-      _ -> Nothing
+      _                                                    -> Nothing
 
 -- | A @#@ in an expression takes a topic name or a list of levels, and the
 -- pattern with the same text gives them back as a list.

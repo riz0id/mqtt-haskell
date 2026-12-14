@@ -5,7 +5,8 @@ module Bench.Transport
   )
 where
 
-import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan, writeList2Chan)
+import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan,
+                                writeList2Chan)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
@@ -51,8 +52,8 @@ serve version buffer replies bytes = do
     split held =
       case decodePacket version held of
         Decoded packet rest -> (packet :) <$> split rest
-        NeedMore -> (held, [])
-        DecodeFailed err -> error ("loopback: " <> show err)
+        NeedMore            -> (held, [])
+        DecodeFailed err    -> error ("loopback: " <> show err)
 
 -- | The server's answer to a packet. An empty chunk ends the stream.
 answer :: ProtocolVersion -> Packet -> [ByteString]

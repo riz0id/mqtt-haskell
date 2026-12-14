@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE PatternSynonyms   #-}
 
 module Network.MQTT.Property
   ( -- * PropertyIdentifier
@@ -132,33 +132,33 @@ instance Hashable PropertyIdentifier
 propertyIdentifierToWord8 :: PropertyIdentifier -> Word8
 propertyIdentifierToWord8 property =
   case property of
-    PropPayloadFormatIndicator -> 0x01
-    PropMessageExpiryInterval -> 0x02
-    PropContentType -> 0x03
-    PropResponseTopic -> 0x08
-    PropCorrelationData -> 0x09
-    PropSubscriptionIdentifier -> 0x0B
-    PropSessionExpiryInterval -> 0x11
-    PropAssignedClientIdentifier -> 0x12
-    PropServerKeepAlive -> 0x13
-    PropAuthenticationMethod -> 0x15
-    PropAuthenticationData -> 0x16
-    PropRequestProblemInformation -> 0x17
-    PropWillDelayInterval -> 0x18
-    PropRequestResponseInformation -> 0x19
-    PropResponseInformation -> 0x1A
-    PropServerReference -> 0x1C
-    PropReasonString -> 0x1F
-    PropReceiveMaximum -> 0x21
-    PropTopicAliasMaximum -> 0x22
-    PropTopicAlias -> 0x23
-    PropMaximumQoS -> 0x24
-    PropRetainAvailable -> 0x25
-    PropUserProperty -> 0x26
-    PropMaximumPacketSize -> 0x27
-    PropWildcardSubscriptionAvailable -> 0x28
+    PropPayloadFormatIndicator          -> 0x01
+    PropMessageExpiryInterval           -> 0x02
+    PropContentType                     -> 0x03
+    PropResponseTopic                   -> 0x08
+    PropCorrelationData                 -> 0x09
+    PropSubscriptionIdentifier          -> 0x0B
+    PropSessionExpiryInterval           -> 0x11
+    PropAssignedClientIdentifier        -> 0x12
+    PropServerKeepAlive                 -> 0x13
+    PropAuthenticationMethod            -> 0x15
+    PropAuthenticationData              -> 0x16
+    PropRequestProblemInformation       -> 0x17
+    PropWillDelayInterval               -> 0x18
+    PropRequestResponseInformation      -> 0x19
+    PropResponseInformation             -> 0x1A
+    PropServerReference                 -> 0x1C
+    PropReasonString                    -> 0x1F
+    PropReceiveMaximum                  -> 0x21
+    PropTopicAliasMaximum               -> 0x22
+    PropTopicAlias                      -> 0x23
+    PropMaximumQoS                      -> 0x24
+    PropRetainAvailable                 -> 0x25
+    PropUserProperty                    -> 0x26
+    PropMaximumPacketSize               -> 0x27
+    PropWildcardSubscriptionAvailable   -> 0x28
     PropSubscriptionIdentifierAvailable -> 0x29
-    PropSharedSubscriptionAvailable -> 0x2A
+    PropSharedSubscriptionAvailable     -> 0x2A
 
 -- | The property with this identifier on the wire. There is none for a value
 -- that Table 2-4 does not list.
@@ -192,7 +192,7 @@ word8ToPropertyIdentifier 0x27 = pure PropMaximumPacketSize
 word8ToPropertyIdentifier 0x28 = pure PropWildcardSubscriptionAvailable
 word8ToPropertyIdentifier 0x29 = pure PropSubscriptionIdentifierAvailable
 word8ToPropertyIdentifier 0x2A = pure PropSharedSubscriptionAvailable
-word8ToPropertyIdentifier _ = empty
+word8ToPropertyIdentifier _    = empty
 
 -- PropertyIdentifier - Query --------------------------------------------------
 
@@ -200,33 +200,33 @@ word8ToPropertyIdentifier _ = empty
 propertyName :: PropertyIdentifier -> Text
 propertyName property =
   case property of
-    PropPayloadFormatIndicator -> "Payload Format Indicator"
-    PropMessageExpiryInterval -> "Message Expiry Interval"
-    PropContentType -> "Content Type"
-    PropResponseTopic -> "Response Topic"
-    PropCorrelationData -> "Correlation Data"
-    PropSubscriptionIdentifier -> "Subscription Identifier"
-    PropSessionExpiryInterval -> "Session Expiry Interval"
-    PropAssignedClientIdentifier -> "Assigned Client Identifier"
-    PropServerKeepAlive -> "Server Keep Alive"
-    PropAuthenticationMethod -> "Authentication Method"
-    PropAuthenticationData -> "Authentication Data"
-    PropRequestProblemInformation -> "Request Problem Information"
-    PropWillDelayInterval -> "Will Delay Interval"
-    PropRequestResponseInformation -> "Request Response Information"
-    PropResponseInformation -> "Response Information"
-    PropServerReference -> "Server Reference"
-    PropReasonString -> "Reason String"
-    PropReceiveMaximum -> "Receive Maximum"
-    PropTopicAliasMaximum -> "Topic Alias Maximum"
-    PropTopicAlias -> "Topic Alias"
-    PropMaximumQoS -> "Maximum QoS"
-    PropRetainAvailable -> "Retain Available"
-    PropUserProperty -> "User Property"
-    PropMaximumPacketSize -> "Maximum Packet Size"
-    PropWildcardSubscriptionAvailable -> "Wildcard Subscription Available"
+    PropPayloadFormatIndicator          -> "Payload Format Indicator"
+    PropMessageExpiryInterval           -> "Message Expiry Interval"
+    PropContentType                     -> "Content Type"
+    PropResponseTopic                   -> "Response Topic"
+    PropCorrelationData                 -> "Correlation Data"
+    PropSubscriptionIdentifier          -> "Subscription Identifier"
+    PropSessionExpiryInterval           -> "Session Expiry Interval"
+    PropAssignedClientIdentifier        -> "Assigned Client Identifier"
+    PropServerKeepAlive                 -> "Server Keep Alive"
+    PropAuthenticationMethod            -> "Authentication Method"
+    PropAuthenticationData              -> "Authentication Data"
+    PropRequestProblemInformation       -> "Request Problem Information"
+    PropWillDelayInterval               -> "Will Delay Interval"
+    PropRequestResponseInformation      -> "Request Response Information"
+    PropResponseInformation             -> "Response Information"
+    PropServerReference                 -> "Server Reference"
+    PropReasonString                    -> "Reason String"
+    PropReceiveMaximum                  -> "Receive Maximum"
+    PropTopicAliasMaximum               -> "Topic Alias Maximum"
+    PropTopicAlias                      -> "Topic Alias"
+    PropMaximumQoS                      -> "Maximum QoS"
+    PropRetainAvailable                 -> "Retain Available"
+    PropUserProperty                    -> "User Property"
+    PropMaximumPacketSize               -> "Maximum Packet Size"
+    PropWildcardSubscriptionAvailable   -> "Wildcard Subscription Available"
     PropSubscriptionIdentifierAvailable -> "Subscription Identifier Available"
-    PropSharedSubscriptionAvailable -> "Shared Subscription Available"
+    PropSharedSubscriptionAvailable     -> "Shared Subscription Available"
 
 -- PacketSize ------------------------------------------------------------------
 
@@ -269,14 +269,14 @@ instance Enum PacketSize where
 -- | @since 1.0.0
 instance Ord PacketSize where
   compare PacketSizeUnspecified PacketSizeUnspecified = EQ
-  compare PacketSizeUnspecified PacketSize {} = GT
-  compare PacketSize {} PacketSizeUnspecified = LT
-  compare (PacketSize a) (PacketSize b) = compare a b
+  compare PacketSizeUnspecified PacketSize {}         = GT
+  compare PacketSize {} PacketSizeUnspecified         = LT
+  compare (PacketSize a) (PacketSize b)               = compare a b
 
 -- | @since 1.0.0
 instance Show PacketSize where
   showsPrec _ PacketSizeUnspecified = showString "PacketSizeUnspecified"
-  showsPrec p (PacketSize n) = showsConstructor "PacketSize" p n
+  showsPrec p (PacketSize n)        = showsConstructor "PacketSize" p n
 
 pattern PacketSizeUnspecified :: PacketSize
 pattern PacketSizeUnspecified = PacketSize { getPacketSize = 0 }
@@ -373,7 +373,7 @@ instance Default KeepAlive where
 -- | @since 1.0.0
 instance Show KeepAlive where
   showsPrec _ KeepAliveDisabled = showString "KeepAliveDisabled"
-  showsPrec p (KeepAlive n) = showsConstructor "KeepAlive" p n
+  showsPrec p (KeepAlive n)     = showsConstructor "KeepAlive" p n
 
 pattern KeepAliveDisabled :: KeepAlive
 pattern KeepAliveDisabled = KeepAlive { getKeepAlive = 0 }
@@ -500,7 +500,7 @@ instance Default TopicAlias where
 
 -- | @since 1.0.0
 instance Show TopicAlias where
-  showsPrec _ NoTopicAlias = showString "NoTopicAlias"
+  showsPrec _ NoTopicAlias   = showString "NoTopicAlias"
   showsPrec p (TopicAlias n) = showsConstructor "TopicAlias" p n
 
 -- TopicAliasMaximum -----------------------------------------------------------
@@ -534,7 +534,7 @@ instance Default TopicAliasMaximum where
 
 -- | @since 1.0.0
 instance Show TopicAliasMaximum where
-  showsPrec _ NoTopicAliasMaximum = showString "NoTopicAliasMaximum"
+  showsPrec _ NoTopicAliasMaximum   = showString "NoTopicAliasMaximum"
   showsPrec p (TopicAliasMaximum n) = showsConstructor "TopicAliasMaximum" p n
 
 -- ReceiveMaximum --------------------------------------------------------------
@@ -600,7 +600,7 @@ pattern NoReasonString = ReasonString { getReasonString = Nothing }
 
 -- | @since 1.0.0
 instance Show ReasonString where
-  showsPrec _ NoReasonString = showString "NoReasonString"
+  showsPrec _ NoReasonString   = showString "NoReasonString"
   showsPrec p (ReasonString n) = showsConstructor "ReasonString" p n
 
 -- | Implemented via 'NoReasonString'.
@@ -685,7 +685,7 @@ mkSubscriptionIdentifier n
 --
 -- @since 1.0.0
 data Authentication = Authentication
-  { propAuthenticationData :: ByteString
+  { propAuthenticationData   :: ByteString
     -- ^ 0x16, Binary Data. An empty 'propAuthenticationData' (i.e. the bytes
     -- @16 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
     -- of a 'propAuthenticationData' property.

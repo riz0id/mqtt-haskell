@@ -28,54 +28,26 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word8)
 
-import Network.MQTT.Codec.Error
-  ( DecodeError (..),
-    EncodeError (..)
-  )
-import Network.MQTT.Codec.Primitive
-  ( Parsed (..),
-    Parser,
-    decodeVarInt,
-    encodeVarInt,
-    encodeWord16,
-    parseBinary,
-    parseString,
-    parseVarInt,
-    parseWhole,
-    parseWord16,
-    parseWord8,
-    parsedWith,
-    putBinary,
-    putString
-  )
+import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
+import Network.MQTT.Codec.Primitive (Parsed (..), Parser, decodeVarInt,
+                                     encodeVarInt, encodeWord16, parseBinary,
+                                     parseString, parseVarInt, parseWhole,
+                                     parseWord16, parseWord8, parsedWith,
+                                     putBinary, putString)
+import Network.MQTT.Codec.Property (Properties (..), PropertyField (..),
+                                    Schema (..), encodeFields, focus,
+                                    insertBefore, schemaEncode, schemaParser,
+                                    topicAlias)
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..),
+                          QoS (..), mkClientId, protocolLevel, qosToWord8,
+                          word16ToPacketId, word8ToQoS)
 import Network.MQTT.Diagnostics (ProtocolError (..))
-import Network.MQTT.Codec.Property
-  ( Properties (..),
-    PropertyField (..),
-    Schema (..),
-    encodeFields,
-    focus,
-    insertBefore,
-    schemaEncode,
-    schemaParser,
-    topicAlias
-  )
-import Network.MQTT.Core
-  ( ClientId (..),
-    PacketId (..),
-    ProtocolVersion (..),
-    QoS (..),
-    mkClientId,
-    protocolLevel,
-    qosToWord8,
-    word16ToPacketId,
-    word8ToQoS
-  )
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (Ack, SomeAck (..), SubAck, UnsubAck)
 import Network.MQTT.Packet.Auth (Auth (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..),
+                                    ConnectReturnCode (..))
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
@@ -83,22 +55,17 @@ import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (KeepAlive (..), PropertyIdentifier (..), TopicAlias (..))
+import Network.MQTT.Property (KeepAlive (..), PropertyIdentifier (..),
+                              TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription
-  ( RetainHandling (..),
-    SharedFilter (..),
-    SubscribeOptions (..),
-    Subscription (..),
-    SubscriptionFilter (..),
-    isShared,
-    mkSharedFilter,
-    mkTopicFilter,
-    parseSubscriptionFilter,
-    renderSubscriptionFilter,
-    sharePrefix
-  )
-import Network.MQTT.Topic (Topic (..), mkTopicName, renderTopicFilter, renderTopicName)
+import Network.MQTT.Subscription (RetainHandling (..), SharedFilter (..),
+                                  SubscribeOptions (..), Subscription (..),
+                                  SubscriptionFilter (..), isShared,
+                                  mkSharedFilter, mkTopicFilter,
+                                  parseSubscriptionFilter,
+                                  renderSubscriptionFilter, sharePrefix)
+import Network.MQTT.Topic (Topic (..), mkTopicName, renderTopicFilter,
+                           renderTopicName)
 
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString
 encodePacket v pkt = ByteString.concat <$> encodeFrame v pkt
@@ -121,21 +88,21 @@ remainingLength n = maybe (throwError (RemainingLengthTooLarge n)) pure (encodeV
 
 encodeBody :: MonadError EncodeError m => ProtocolVersion -> Packet -> m (Word8, [ByteString])
 encodeBody v pkt = case pkt of
-  ConnectPacket c -> (0x10,) <$> encodeConnect v c
-  ConnAckPacket c -> (0x20,) <$> encodeConnAck v c
-  PublishPacket p -> encodePublish v p
-  PubAckPacket a -> (0x40,) <$> encodeAck v "PUBACK" a
-  PubRecPacket a -> (0x50,) <$> encodeAck v "PUBREC" a
-  PubRelPacket a -> (0x62,) <$> encodeAck v "PUBREL" a
-  PubCompPacket a -> (0x70,) <$> encodeAck v "PUBCOMP" a
-  SubscribePacket s -> (0x82,) <$> encodeSubscribe v s
-  SubAckPacket s -> (0x90,) <$> encodeSubAck v s
+  ConnectPacket c     -> (0x10,) <$> encodeConnect v c
+  ConnAckPacket c     -> (0x20,) <$> encodeConnAck v c
+  PublishPacket p     -> encodePublish v p
+  PubAckPacket a      -> (0x40,) <$> encodeAck v "PUBACK" a
+  PubRecPacket a      -> (0x50,) <$> encodeAck v "PUBREC" a
+  PubRelPacket a      -> (0x62,) <$> encodeAck v "PUBREL" a
+  PubCompPacket a     -> (0x70,) <$> encodeAck v "PUBCOMP" a
+  SubscribePacket s   -> (0x82,) <$> encodeSubscribe v s
+  SubAckPacket s      -> (0x90,) <$> encodeSubAck v s
   UnsubscribePacket u -> (0xA2,) <$> encodeUnsubscribe v u
-  UnsubAckPacket u -> (0xB0,) <$> encodeUnsubAck v u
-  PingReqPacket -> pure (0xC0, [])
-  PingRespPacket -> pure (0xD0, [])
-  DisconnectPacket d -> (0xE0,) <$> encodeDisconnect v d
-  AuthPacket a -> (0xF0,) <$> encodeAuth v a
+  UnsubAckPacket u    -> (0xB0,) <$> encodeUnsubAck v u
+  PingReqPacket       -> pure (0xC0, [])
+  PingRespPacket      -> pure (0xD0, [])
+  DisconnectPacket d  -> (0xE0,) <$> encodeDisconnect v d
+  AuthPacket a        -> (0xF0,) <$> encodeAuth v a
 
 encodeConnect :: MonadError EncodeError m => ProtocolVersion -> Connect -> m [ByteString]
 encodeConnect v c = do
@@ -232,9 +199,9 @@ encodePublish v p = do
         | otherwise -> throwError (UnsupportedInV311 "Topic Alias")
 
     aliasOf :: PublishTopic -> Maybe TopicAlias
-    aliasOf (Named _) = Nothing
+    aliasOf (Named _)                = Nothing
     aliasOf (NamedWithAlias _ alias) = Just alias
-    aliasOf (AliasOnly alias) = Just alias
+    aliasOf (AliasOnly alias)        = Just alias
 
 encodeAck :: MonadError EncodeError m => ProtocolVersion -> Text -> Ack -> m [ByteString]
 encodeAck v name a = do
@@ -329,8 +296,8 @@ flag bit set = if set then bit else 0
 
 retainHandlingBits :: RetainHandling -> Word8
 retainHandlingBits SendRetainedOnSubscribe = 0
-retainHandlingBits SendRetainedIfNew = 1
-retainHandlingBits DoNotSendRetained = 2
+retainHandlingBits SendRetainedIfNew       = 1
+retainHandlingBits DoNotSendRetained       = 2
 
 putPacketId :: MonadError EncodeError m => PacketId -> m ByteString
 putPacketId (PacketId 0) = throwError (EncodeViolation PacketIdentifierZero)
@@ -414,7 +381,7 @@ decodePacket v bs = case parsedWith (fixedHeader v) bs of
     | otherwise ->
         let (body, after) = ByteString.splitAt n rest
          in case parseWhole (decodeBody v b0) body of
-              Left e -> DecodeFailed e
+              Left e    -> DecodeFailed e
               Right pkt -> Decoded pkt after
 
 frameSize :: ByteString -> Maybe Int
@@ -451,22 +418,22 @@ checkFlags v b0 = case packetType of
 
 decodeBody :: ProtocolVersion -> Word8 -> Parser Packet
 decodeBody v b0 = case b0 `shiftR` 4 of
-  1 -> ConnectPacket <$> decodeConnect v
-  2 -> ConnAckPacket <$> decodeConnAck v
-  3 -> PublishPacket <$> decodePublish v b0
-  4 -> PubAckPacket <$> decodeAck v
-  5 -> PubRecPacket <$> decodeAck v
-  6 -> PubRelPacket <$> decodeAck v
-  7 -> PubCompPacket <$> decodeAck v
-  8 -> SubscribePacket <$> decodeSubscribe v
-  9 -> SubAckPacket <$> decodeSubAck v
+  1  -> ConnectPacket <$> decodeConnect v
+  2  -> ConnAckPacket <$> decodeConnAck v
+  3  -> PublishPacket <$> decodePublish v b0
+  4  -> PubAckPacket <$> decodeAck v
+  5  -> PubRecPacket <$> decodeAck v
+  6  -> PubRelPacket <$> decodeAck v
+  7  -> PubCompPacket <$> decodeAck v
+  8  -> SubscribePacket <$> decodeSubscribe v
+  9  -> SubAckPacket <$> decodeSubAck v
   10 -> UnsubscribePacket <$> decodeUnsubscribe v
   11 -> UnsubAckPacket <$> decodeUnsubAck v
   12 -> PingReqPacket <$ expectEmpty "PINGREQ"
   13 -> PingRespPacket <$ expectEmpty "PINGRESP"
   14 -> DisconnectPacket <$> decodeDisconnect v
   15 -> AuthPacket <$> decodeAuth
-  _ -> failWith (MalformedPacket "reserved packet type")
+  _  -> failWith (MalformedPacket "reserved packet type")
 
 decodeConnect :: ProtocolVersion -> Parser Connect
 decodeConnect v = do
@@ -531,7 +498,7 @@ decodeConnAck v = do
       { connAckSessionPresent = testBit flags 0,
         connAckResult = case v of
           MQTT311 -> ConnAckV311 (ConnectReturnCode code)
-          MQTT50 -> ConnAckV50 (ReasonCode code),
+          MQTT50  -> ConnAckV50 (ReasonCode code),
         connAckProperties = connAckProps
       }
 
@@ -561,7 +528,7 @@ decodePublish v b0 = do
   where
     publishTopic t alias
       | v == MQTT50 && Text.null t = case alias of
-          Just a -> pure (AliasOnly a)
+          Just a  -> pure (AliasOnly a)
           Nothing -> failWith (ProtocolViolation EmptyTopicNameWithoutAlias)
       | otherwise = do
           name <- toTopicName "Topic Name" t
@@ -572,7 +539,7 @@ decodeAck v = do
   pid <- readPacketId
   (reason, ackProps) <- case v of
     MQTT311 -> (ReasonCode 0,) <$> readProperties v
-    MQTT50 -> reasonAndProperties
+    MQTT50  -> reasonAndProperties
   pure SomeAck {ackPacketId = pid, ackReason = reason, ackProperties = ackProps}
 
 decodeSubscribe :: ProtocolVersion -> Parser Subscribe
@@ -637,7 +604,7 @@ decodeUnsubAck v = do
   ackProps <- readProperties v
   reasons <- case v of
     MQTT311 -> (ReasonCode 0 :| []) <$ expectEmpty "UNSUBACK"
-    MQTT50 -> readNonEmpty UnsubAckNoPayload (ReasonCode <$> readByte)
+    MQTT50  -> readNonEmpty UnsubAckNoPayload (ReasonCode <$> readByte)
   pure
     SomeAck
       { ackPacketId = pid,
@@ -649,7 +616,7 @@ decodeDisconnect :: ProtocolVersion -> Parser Disconnect
 decodeDisconnect v = do
   (reason, disconnectProps) <- case v of
     MQTT311 -> (ReasonCode 0,) <$> readProperties v <* expectEmpty "DISCONNECT"
-    MQTT50 -> reasonAndProperties
+    MQTT50  -> reasonAndProperties
   pure Disconnect {disconnectReason = reason, disconnectProperties = disconnectProps}
 
 decodeAuth :: Parser Auth
@@ -696,7 +663,7 @@ readProperties = readPropertiesWith schema
 
 readPropertiesWith :: Schema r -> ProtocolVersion -> Parser r
 readPropertiesWith s MQTT311 = pure (schemaDefault s)
-readPropertiesWith s MQTT50 = labelled "Property Length" (schemaParser s)
+readPropertiesWith s MQTT50  = labelled "Property Length" (schemaParser s)
 
 reasonAndProperties :: Properties r => Parser (ReasonCode, r)
 reasonAndProperties = do

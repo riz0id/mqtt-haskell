@@ -10,8 +10,10 @@ import Criterion.Main (Benchmark, bgroup, nf)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 
-import Bench.Fixtures (encoded, fixture, packets, publishOf, publishWithUserProps, versionName, versions)
-import Network.MQTT.Codec (EncodeError, Parsed (..), decodePacket, encodeFrame, encodePacket, encodedLength, frameSize)
+import Bench.Fixtures (encoded, fixture, packets, publishOf,
+                       publishWithUserProps, versionName, versions)
+import Network.MQTT.Codec (EncodeError, Parsed (..), decodePacket, encodeFrame,
+                           encodePacket, encodedLength, frameSize)
 import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Packet (Packet)
 
@@ -98,4 +100,4 @@ frames :: ProtocolVersion -> ByteString -> [Packet]
 frames version bytes =
   case decodePacket version bytes of
     Decoded packet rest -> packet : frames version rest
-    _ -> []
+    _                   -> []

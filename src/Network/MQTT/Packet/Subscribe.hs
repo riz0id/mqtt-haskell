@@ -27,9 +27,9 @@ import Network.MQTT.Subscription (Subscription)
 
 -- | SUBSCRIBE (v3 §3.8; v5 §3.8).
 data Subscribe = Subscribe
-  { subscribePacketId :: PacketId
+  { subscribePacketId      :: PacketId
     -- ^ identifier echoed in SUBACK
-  , subscribeProperties :: SubscribeProperties
+  , subscribeProperties    :: SubscribeProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
   , subscribeSubscriptions :: NonEmpty Subscription
     -- ^ at least one filter with its options
@@ -47,7 +47,7 @@ data SubscribeProperties = SubscribeProperties
     -- repeated Subscription Identifier is a Protocol Error (v5 §3.8.2.1.2).
     --
     -- Default: 'NoSubscriptionIdentifier'.
-  , propUserProperties :: [(Text, Text)]
+  , propUserProperties         :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable
     --
     -- Default: the empty list, @[]@.

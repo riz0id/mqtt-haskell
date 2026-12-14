@@ -36,34 +36,25 @@ import Data.Maybe (isJust)
 import Nanotime (MonoTime)
 
 import Network.MQTT.Diagnostics (ProtocolError (..))
-import Network.MQTT.Engine.Auth (receiveAuth, startReauth, stepAuthAnswer, stepAuthFailed)
-import Network.MQTT.Engine.Close
-  ( closeWith,
-    onEncodeFailed,
-    onMalformed,
-    onOversized,
-    onTransportFailed,
-    protocolError,
-    startDisconnect
-  )
+import Network.MQTT.Engine.Auth (receiveAuth, startReauth, stepAuthAnswer,
+                                 stepAuthFailed)
+import Network.MQTT.Engine.Close (closeWith, onEncodeFailed, onMalformed,
+                                  onOversized, onTransportFailed, protocolError,
+                                  startDisconnect)
 import Network.MQTT.Engine.Config (Config (..))
 import Network.MQTT.Engine.Connect (receiveConnAck, startConnect)
-import Network.MQTT.Engine.Inbound (receivePublish, receivePubRel, stepEnqueued)
+import Network.MQTT.Engine.Inbound (receivePubRel, receivePublish, stepEnqueued)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Keepalive (stepTick)
-import Network.MQTT.Engine.Outbound
-  ( drainWaiting,
-    receivePubAck,
-    receivePubComp,
-    receivePubRec,
-    receiveSubAck,
-    receiveUnsubAck,
-    startPublish,
-    startRequest
-  )
-import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
+import Network.MQTT.Engine.Outbound (drainWaiting, receivePubAck,
+                                     receivePubComp, receivePubRec,
+                                     receiveSubAck, receiveUnsubAck,
+                                     startPublish, startRequest)
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
-import Network.MQTT.Engine.Session (SavedFlow (..), Snapshot (..), forgetInbound, restoredEngine, savedFlows, sessionOutlives, snapshot)
+import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
+import Network.MQTT.Engine.Session (SavedFlow (..), Snapshot (..),
+                                    forgetInbound, restoredEngine, savedFlows,
+                                    sessionOutlives, snapshot)
 import Network.MQTT.Engine.State
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (AckProperties (..), SomeAck (..))
@@ -120,14 +111,14 @@ receivePacket packet = do
 carriesReasonText :: Packet -> Bool
 carriesReasonText packet =
   case packet of
-    PubAckPacket ack -> ackText ack
-    PubRecPacket ack -> ackText ack
-    PubRelPacket ack -> ackText ack
-    PubCompPacket ack -> ackText ack
-    SubAckPacket subAck -> ackText subAck
+    PubAckPacket ack        -> ackText ack
+    PubRecPacket ack        -> ackText ack
+    PubRelPacket ack        -> ackText ack
+    PubCompPacket ack       -> ackText ack
+    SubAckPacket subAck     -> ackText subAck
     UnsubAckPacket unsubAck -> ackText unsubAck
-    AuthPacket auth -> authText (authProperties auth)
-    _ -> False
+    AuthPacket auth         -> authText (authProperties auth)
+    _                       -> False
   where
     ackText ack = hasText (getReasonString (propReasonString (ackProperties ack))) (propUserProperties (ackProperties ack))
     authText properties =
@@ -142,8 +133,8 @@ dispatchReceived packet = do
     Connecting ->
       case packet of
         ConnAckPacket connAck -> receiveConnAck connAck >> drainWaiting
-        AuthPacket auth -> receiveAuth auth
-        _ -> protocolError PacketBeforeConnAck
+        AuthPacket auth       -> receiveAuth auth
+        _                     -> protocolError PacketBeforeConnAck
     Connected ->
       case packet of
         PingRespPacket -> update (adjustTimers (\timers -> timers {timersPingSent = Nothing}))

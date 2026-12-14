@@ -19,31 +19,18 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Property
-  ( MessageExpiryInterval (..),
-    PacketSize (..),
-    PropertyIdentifier,
-    ReasonString (..),
-    ReceiveMaximum (..),
-    SubscriptionIdentifier (..),
-    integralToMessageExpiryInterval,
-    integralToReceiveMaximum,
-    integralToSubscriptionIdentifier,
-    mkReceiveMaximum,
-    mkSubscriptionIdentifier,
-    packetSizeToWord32,
-    word32ToPacketSize,
-  )
+import Network.MQTT.Property (MessageExpiryInterval (..), PacketSize (..),
+                              PropertyIdentifier, ReasonString (..),
+                              ReceiveMaximum (..), SubscriptionIdentifier (..),
+                              integralToMessageExpiryInterval,
+                              integralToReceiveMaximum,
+                              integralToSubscriptionIdentifier,
+                              mkReceiveMaximum, mkSubscriptionIdentifier,
+                              packetSizeToWord32, word32ToPacketSize)
 import Test.Gen.Core (enumerated, genAround, genSmallText)
-import Test.Gen.Property
-  ( genKeepAlive,
-    genMessageExpiry,
-    genPacketSize,
-    genReceiveMaximum,
-    genSessionExpiry,
-    genSubscriptionIdentifier,
-    genTopicAlias,
-  )
+import Test.Gen.Property (genKeepAlive, genMessageExpiry, genPacketSize,
+                          genReceiveMaximum, genSessionExpiry,
+                          genSubscriptionIdentifier, genTopicAlias)
 import Test.Laws (laws)
 import Test.Tree (prop)
 

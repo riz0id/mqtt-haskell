@@ -26,11 +26,11 @@ import Network.MQTT.Subscription (SubscriptionFilter)
 
 -- | UNSUBSCRIBE (v3 §3.10; v5 §3.10).
 data Unsubscribe = Unsubscribe
-  { unsubscribePacketId :: PacketId
+  { unsubscribePacketId   :: PacketId
     -- ^ identifier echoed in UNSUBACK
   , unsubscribeProperties :: UnsubscribeProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
-  , unsubscribeFilters :: NonEmpty SubscriptionFilter
+  , unsubscribeFilters    :: NonEmpty SubscriptionFilter
     -- ^ at least one filter to remove
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)

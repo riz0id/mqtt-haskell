@@ -24,13 +24,13 @@ import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 import Nanotime (MonoTime)
 
-import Network.MQTT.Topic (Topic)
 import Network.MQTT.Core (ClientId, PacketId, ProtocolVersion)
 import Network.MQTT.Engine.Expiry (ageSent, expiryDeadline, remainingExpiry)
 import Network.MQTT.Engine.State
 import Network.MQTT.Message (Message)
 import Network.MQTT.Packet.Publish (PublishProperties)
 import Network.MQTT.Property (SessionExpiryInterval (..))
+import Network.MQTT.Topic (Topic)
 
 endSession :: Engine -> Engine
 endSession engine
@@ -74,9 +74,9 @@ savedFlows engine = mapMaybe saved (toList (engineInFlight engine))
 -- | The session state that outlives a connection.
 data Snapshot = Snapshot
   { snapshotClientId :: ClientId
-  , snapshotExpiry :: SessionExpiryInterval
-  , snapshotFlows :: [SavedFlow]
-  , snapshotInbound :: [PacketId]
+  , snapshotExpiry   :: SessionExpiryInterval
+  , snapshotFlows    :: [SavedFlow]
+  , snapshotInbound  :: [PacketId]
   }
   deriving stock (Data, Eq, Generic, Lift, Show)
   deriving anyclass (NFData)

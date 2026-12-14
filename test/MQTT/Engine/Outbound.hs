@@ -18,11 +18,8 @@ module MQTT.Engine.Outbound
 where
 
 import Control.DeepSeq (NFData)
-import Data.Data (Data)
-import GHC.Generics (Generic)
-import Language.Haskell.TH.Syntax (Lift)
-import Test.Vectors (named)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Default (def)
 import Data.Foldable (toList)
 import Data.List (mapAccumL)
@@ -31,10 +28,14 @@ import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word32)
-import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property, withTests, (===))
+import GHC.Generics (Generic)
+import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property,
+                 withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Language.Haskell.TH.Syntax (Lift)
 import Test.Tasty (TestTree, testGroup)
+import Test.Vectors (named)
 
 import Network.MQTT.Codec (EncodeError (..), encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
@@ -50,44 +51,34 @@ import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Auth qualified as Auth
 import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties)
-import Network.MQTT.Packet.Connect (Connect)
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
+import Network.MQTT.Packet.Connect (Connect)
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
 import Network.MQTT.Packet.Disconnect qualified as Disconnect
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties,
+                                    PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..), SubscribeProperties (..))
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (Authentication (..), MessageExpiryInterval (..), PacketSize (..), ReasonString (..), ReceiveMaximum (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..), TopicAliasMaximum (..))
+import Network.MQTT.Property (Authentication (..), MessageExpiryInterval (..),
+                              PacketSize (..), ReasonString (..),
+                              ReceiveMaximum (..),
+                              SubscriptionIdentifier (NoSubscriptionIdentifier),
+                              TopicAlias (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription
-  ( RetainHandling (..),
-    SharedFilter (..),
-    SubscribeOptions (..),
-    Subscription (..),
-    SubscriptionFilter (..),
-    TopicFilter (..),
-  )
-import Network.MQTT.Topic (Topic, TopicLevel (..), Topic (..), mkTopicFilter, renderTopicFilter)
-import Test.Engine
-  ( Trace (..),
-    accepting,
-    ackOf,
-    at,
-    connectFor,
-    connectedBy,
-    opening,
-    outbound,
-    refuses,
-    renderTraces,
-    run,
-    runFrom,
-    sent,
-  )
+import Network.MQTT.Subscription (RetainHandling (..), SharedFilter (..),
+                                  SubscribeOptions (..), Subscription (..),
+                                  SubscriptionFilter (..), TopicFilter (..))
+import Network.MQTT.Topic (Topic (..), TopicLevel (..), mkTopicFilter,
+                           renderTopicFilter)
+import Test.Engine (Trace (..), accepting, ackOf, at, connectFor, connectedBy,
+                    opening, outbound, refuses, renderTraces, run, runFrom,
+                    sent)
 import Test.Gen.Core (genBytes, genQoS, genVersion)
 import Test.Gen.Engine (genHandshake, unlimited, withMethod)
 import Test.Gen.Packet (genMessage, message)
-import Test.Gen.Property (genPublishProperties, genRetainHandling, genSubscriptionIdentifier)
+import Test.Gen.Property (genPublishProperties, genRetainHandling,
+                          genSubscriptionIdentifier)
 import Test.Tree (example, prop, spec)
 
 --------------------------------------------------------------------------------
@@ -196,7 +187,7 @@ prop_maximumPacketSize = withTests 1000 $ property do
 
     needs :: Sized -> (Connect, ConnAck) -> (Connect, ConnAck)
     needs (Reauthenticating _) = withMethod "M"
-    needs _ = id
+    needs _                    = id
 
     after :: Sized -> [Output]
     after (Publishing m) = [Complete (RequestId 5) PublishSent | messageQoS m == AtMostOnce]
@@ -205,11 +196,11 @@ prop_maximumPacketSize = withTests 1000 $ property do
 
     isPublish, isReauth, isDisconnect :: Sized -> Bool
     isPublish (Publishing _) = True
-    isPublish _ = False
+    isPublish _              = False
     isReauth (Reauthenticating _) = True
-    isReauth _ = False
+    isReauth _                    = False
     isDisconnect (Disconnecting _) = True
-    isDisconnect _ = False
+    isDisconnect _                 = False
 
 -- | A request of 'prop_maximumPacketSize', whose packet varies in size.
 data Sized
@@ -263,9 +254,9 @@ plainOptions = SubscribeOptions AtMostOnce False False SendRetainedOnSubscribe
 
 -- | Which filters of the catalogue are what.
 data Filter = Filter
-  { filterValue :: SubscriptionFilter,
-    filterWildcard :: Bool,
-    filterShared :: Bool,
+  { filterValue       :: SubscriptionFilter,
+    filterWildcard    :: Bool,
+    filterShared      :: Bool,
     filterSharePrefix :: Bool
   }
   deriving stock (Data, Eq, Generic, Lift, Show)
@@ -353,7 +344,7 @@ prop_subscribeValidation = withTests 1000 $ property do
 
     isInvalid :: LocalError -> Bool
     isInvalid (InvalidRequest _) = True
-    isInvalid _ = False
+    isInvalid _                  = False
 
 -- | Outbound Topic Aliases, first come, first served: the first PUBLISH on a
 -- topic defines the next alias while the server's Topic Alias Maximum
@@ -409,15 +400,15 @@ prop_outboundAliases = withTests 1000 $ property do
 -- | The topic name a PUBLISH's topic goes out under; empty when an alias
 -- stands for it.
 nameOf :: PublishTopic -> Topic
-nameOf (Named name) = name
+nameOf (Named name)            = name
 nameOf (NamedWithAlias name _) = name
-nameOf (AliasOnly _) = emptyName
+nameOf (AliasOnly _)           = emptyName
 
 alias :: Message PublishTopic PublishProperties -> Maybe Word16
 alias m = case messageTopic m of
-  Named _ -> Nothing
+  Named _            -> Nothing
   NamedWithAlias _ a -> Just (getTopicAlias a)
-  AliasOnly a -> Just (getTopicAlias a)
+  AliasOnly a        -> Just (getTopicAlias a)
 
 --------------------------------------------------------------------------------
 

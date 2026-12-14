@@ -26,7 +26,7 @@ import Network.MQTT.ReasonCode (ReasonCode)
 
 -- | DISCONNECT (v3 §3.14; v5 §3.14). MQTT 3.1.1 has no body, so the reason is 0x00.
 data Disconnect = Disconnect
-  { disconnectReason :: ReasonCode
+  { disconnectReason     :: ReasonCode
     -- ^ why the connection is closing
   , disconnectProperties :: DisconnectProperties
     -- ^ MQTT 5.0 properties
@@ -43,15 +43,15 @@ data DisconnectProperties = DisconnectProperties
     -- the Session Expiry Interval sent in CONNECT stands.
     --
     -- Default: 'Nothing'.
-  , propServerReference :: Text
+  , propServerReference       :: Text
     -- ^ 0x1C, UTF-8 string. An empty @propServerReference@ (i.e. the bytes
     -- @1C 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
     -- of 'propServerReference'.
     --
     -- Default: @Text.empty@.
-  , propReasonString :: ReasonString
+  , propReasonString          :: ReasonString
     -- ^ 0x1F, UTF-8 string
-  , propUserProperties :: [(Text, Text)]
+  , propUserProperties        :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable
     --
     -- Default: the empty list, @[]@.

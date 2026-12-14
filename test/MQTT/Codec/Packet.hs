@@ -27,20 +27,8 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Word (Word8)
-import Hedgehog
-  ( Gen,
-    Property,
-    PropertyT,
-    annotate,
-    cover,
-    eval,
-    evalEither,
-    failure,
-    forAll,
-    property,
-    withTests,
-    (===),
-  )
+import Hedgehog (Gen, Property, PropertyT, annotate, cover, eval, evalEither,
+                 failure, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
@@ -49,14 +37,11 @@ import Network.MQTT.Codec
 import Network.MQTT.Core (ProtocolVersion (..), qosToWord8)
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
-import Network.MQTT.Subscription
-  ( RetainHandling,
-    SubscribeOptions (..),
-    Subscription (..),
-    SubscriptionFilter (..),
-  )
+import Network.MQTT.Subscription (RetainHandling, SubscribeOptions (..),
+                                  Subscription (..), SubscriptionFilter (..))
 import Test.Gen.Core (genBytes, genPacketId, genSmallBytes, genVersion)
-import Test.Gen.Packet (Versioned (..), genPacket, genSubscribeOptions, genVersioned, packetName)
+import Test.Gen.Packet (Versioned (..), genPacket, genSubscribeOptions,
+                        genVersioned, packetName)
 import Test.Tree (hex, prop, spec, stages)
 import Test.Vectors.Golden qualified as Golden
 import Test.Vectors.Malformed qualified as Malformed
@@ -153,7 +138,7 @@ prop_framePieces = withTests 1000 $ property do
   where
     decodeVarIntOf :: ByteString -> Maybe Int
     decodeVarIntOf len = case frameSize (ByteString.cons 0 len) of
-      Just n -> Just (n - 1 - ByteString.length len)
+      Just n  -> Just (n - 1 - ByteString.length len)
       Nothing -> Nothing
 
 -- | The decoder gives an answer, never an exception, for any bytes: random
@@ -177,9 +162,9 @@ prop_decodeTotal = withTests 1000 $ property do
 
     isDecoded, isFailed :: DecodeResult -> Bool
     isDecoded Decoded {} = True
-    isDecoded _ = False
+    isDecoded _          = False
     isFailed DecodeFailed {} = True
-    isFailed _ = False
+    isFailed _               = False
 
 -- | The fixed header flags of each packet type are as v3 Table 2.2 and v5
 -- Table 2-2 give them, and type 15 is reserved in 3.1.1. Anything else is
@@ -197,13 +182,13 @@ prop_reservedFlags = withTests 1000 $ property do
   where
     flagsValid :: ProtocolVersion -> Word8 -> Word8 -> Bool
     flagsValid v t f = case t of
-      0 -> False
-      3 -> (f `shiftR` 1) .&. 0x03 /= 0x03
-      6 -> f == 0x02
-      8 -> f == 0x02
-      10 -> f == 0x02
+      0                 -> False
+      3                 -> (f `shiftR` 1) .&. 0x03 /= 0x03
+      6                 -> f == 0x02
+      8                 -> f == 0x02
+      10                -> f == 0x02
       15 | v == MQTT311 -> False
-      _ -> f == 0x00
+      _                 -> f == 0x00
 
     headerError :: DecodeResult -> Bool
     headerError (DecodeFailed (MalformedPacket detail)) = detail `elem` headerDetails

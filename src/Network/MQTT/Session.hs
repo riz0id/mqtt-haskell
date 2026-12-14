@@ -22,15 +22,8 @@ import Data.Attoparsec.Binary (anyWord16be, anyWord32be, anyWord64be)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.ByteString.Builder
-  ( Builder,
-    byteString,
-    toLazyByteString,
-    word16BE,
-    word32BE,
-    word64BE,
-    word8,
-  )
+import Data.ByteString.Builder (Builder, byteString, toLazyByteString, word16BE,
+                                word32BE, word64BE, word8)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Data (Data)
 import Data.Either (isRight)
@@ -44,27 +37,22 @@ import Data.Word (Word16, Word64, Word8)
 
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
-import Network.MQTT.Topic (Topic)
 import Network.MQTT.Codec (Parsed (..), decodePacket, encodePacket)
-import Network.MQTT.Core
-  ( ClientId (..),
-    PacketId (..),
-    ProtocolVersion (..),
-    QoS (..),
-    protocolLevel,
-    word16ToPacketId
-  )
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..),
+                          QoS (..), protocolLevel, word16ToPacketId)
 import Network.MQTT.Engine (PublishWait (..), SavedFlow (..), Snapshot (..))
 import Network.MQTT.Engine.Expiry (ageSent, expiryInterval)
 import Network.MQTT.Message (Message (..))
 import Network.MQTT.Orphans ()
 import Network.MQTT.Packet (Packet (..))
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..), PublishTopic (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..),
+                                    PublishTopic (..))
 import Network.MQTT.Property (SessionExpiryInterval (..))
+import Network.MQTT.Topic (Topic)
 
 data SessionStore = SessionStore
-  { sessionLoad :: ClientId -> IO (Maybe ByteString)
-  , sessionSave :: ClientId -> ByteString -> IO ()
+  { sessionLoad   :: ClientId -> IO (Maybe ByteString)
+  , sessionSave   :: ClientId -> ByteString -> IO ()
   , sessionDelete :: ClientId -> IO ()
   }
   deriving stock (Generic)
@@ -201,7 +189,7 @@ snapshotParser now version = do
 
     flowPacketId :: SavedFlow -> PacketId
     flowPacketId (SavedPublish _ packetId _) = packetId
-    flowPacketId (SavedRelease packetId) = packetId
+    flowPacketId (SavedRelease packetId)     = packetId
 
 packetIdParser :: SnapshotParser PacketId
 packetIdParser = lift anyWord16be >>= maybe (malformed "packet identifier 0") pure . word16ToPacketId
@@ -234,7 +222,7 @@ flowParser version now = do
             malformed "outbound PUBLISH of another QoS than its flow"
           topic <- case messageTopic (publishMessage publish) of
             Named name -> pure name
-            _ -> malformed "outbound PUBLISH with a Topic Alias"
+            _          -> malformed "outbound PUBLISH with a Topic Alias"
           let message = (publishMessage publish) {messageTopic = topic}
           unless (null (propSubscriptionIdentifiers (messageProperties message))) $
             malformed "outbound PUBLISH with a Subscription Identifier"

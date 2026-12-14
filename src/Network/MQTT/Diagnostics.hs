@@ -10,7 +10,8 @@ module Network.MQTT.Diagnostics
 where
 
 import Control.DeepSeq (NFData)
-import Data.Data (Data, DataType, constrIndex, dataTypeConstrs, dataTypeOf, fromConstr, indexConstr, toConstr)
+import Data.Data (Data, DataType, constrIndex, dataTypeConstrs, dataTypeOf,
+                  fromConstr, indexConstr, toConstr)
 import Data.Hashable (Hashable)
 import Data.Text (Text)
 import GHC.Generics (Generic)
@@ -122,12 +123,12 @@ propertyCount = fromEnum (maxBound :: PropertyIdentifier) + 1
 protocolErrorReason :: ProtocolError -> ReasonCode
 protocolErrorReason err =
   case err of
-    TopicAliasZero -> ReasonTopicAliasInvalid
+    TopicAliasZero         -> ReasonTopicAliasInvalid
     TopicAliasAboveMaximum -> ReasonTopicAliasInvalid
     ReceiveMaximumExceeded -> ReasonReceiveMaximumExceeded
-    InboundPacketTooLarge -> ReasonPacketTooLarge
-    PayloadFormatInvalid -> ReasonPayloadFormatInvalid
-    _ -> ReasonProtocolError
+    InboundPacketTooLarge  -> ReasonPacketTooLarge
+    PayloadFormatInvalid   -> ReasonPayloadFormatInvalid
+    _                      -> ReasonProtocolError
 
 -- | The message of a Protocol Error.
 protocolErrorText :: ProtocolError -> Text

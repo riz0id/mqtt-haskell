@@ -23,19 +23,13 @@ import Control.DeepSeq (NFData (..), rwhnf)
 import Control.Exception (IOException, bracketOnError, throwIO, try)
 import Control.Monad (void)
 import GHC.Generics (Generic)
-import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectoryIfMissing, getTemporaryDirectory,
+                         removeDirectoryRecursive)
 import System.Environment (lookupEnv)
 import System.IO (hPutStrLn, stderr)
-import System.Process
-  ( ProcessHandle,
-    StdStream (..),
-    createProcess,
-    getProcessExitCode,
-    proc,
-    std_in,
-    terminateProcess,
-    waitForProcess,
-  )
+import System.Process (ProcessHandle, StdStream (..), createProcess,
+                       getProcessExitCode, proc, std_in, terminateProcess,
+                       waitForProcess)
 import Test.Tasty (TestName, TestTree, testGroup, withResource)
 
 import Network.MQTT (Transport (..), tcpTransport)
@@ -75,7 +69,7 @@ lookupMosquitto = nonEmpty <$> lookupEnv brokerVariable
 -- | A running broker.
 data Broker = Broker
   { -- | The Mosquitto process.
-    brokerProcess :: ProcessHandle,
+    brokerProcess   :: ProcessHandle,
     -- | The temporary directory holding the configuration and the broker log.
     brokerDirectory :: FilePath
   }

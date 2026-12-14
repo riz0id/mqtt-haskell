@@ -16,11 +16,14 @@ import Data.ByteString (ByteString)
 import Data.Maybe (fromMaybe)
 import Nanotime (currentTime)
 
-import Network.MQTT.Client.ConnectOptions (ConnectOptions (..), SessionPolicy (..))
+import Network.MQTT.Client.ConnectOptions (ConnectOptions (..),
+                                           SessionPolicy (..))
 import Network.MQTT.Client.Internal (Client (..), clientSessionStore)
 import Network.MQTT.Core (ClientId, nullClientId)
-import Network.MQTT.Engine (Engine (..), SessionState (..), Snapshot (..), defaultEngine, restoredEngine, snapshot)
-import Network.MQTT.Session (SessionFailure (..), SessionStore (..), decodeSnapshot, encodeSnapshot, nowSeconds)
+import Network.MQTT.Engine (Engine (..), SessionState (..), Snapshot (..),
+                            defaultEngine, restoredEngine, snapshot)
+import Network.MQTT.Session (SessionFailure (..), SessionStore (..),
+                             decodeSnapshot, encodeSnapshot, nowSeconds)
 
 --------------------------------------------------------------------------------
 
@@ -97,7 +100,7 @@ storeAction :: ConnectOptions -> (SomeException -> SessionFailure) -> IO a -> IO
 storeAction options failed action = do
   result <- tryAny action
   case result of
-    Left err -> Nothing <$ reportFailure options (failed err)
+    Left err    -> Nothing <$ reportFailure options (failed err)
     Right value -> pure (Just value)
 
 -- | Tell the application of a session failure. What its hook throws is

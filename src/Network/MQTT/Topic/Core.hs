@@ -38,8 +38,8 @@ import Data.Text.Foreign (lengthWord8)
 
 import GHC.Generics (Generic)
 
-import Language.Haskell.TH.Syntax (Lift)
 import Data.Coerce (coerce)
+import Language.Haskell.TH.Syntax (Lift)
 
 -- TopicLevel ------------------------------------------------------------------
 
@@ -126,7 +126,7 @@ instance Hashable FilterLevel
 -- | Topic filter, which may contain @+@ and @#@ (v3 §4.7.1). The @#@, when
 -- present, is the last level and is stored as 'filterMultiLevel'.
 data TopicFilter = TopicFilter
-  { filterLevels :: [FilterLevel]
+  { filterLevels     :: [FilterLevel]
     -- ^ the levels before any trailing @#@
   , filterMultiLevel :: Bool
     -- ^ whether the filter ends with @#@
@@ -196,7 +196,7 @@ renderTopicFilter filt = joinLevels (map render (filterLevels filt) <> hash)
   where
     render :: FilterLevel -> Text
     render (Literal level) = getTopicLevel level
-    render AnyLevel = Text.singleton '+'
+    render AnyLevel        = Text.singleton '+'
 
     hash :: [Text]
     hash

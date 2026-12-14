@@ -50,21 +50,22 @@ module Test.Engine
 where
 
 import Control.DeepSeq (NFData)
-import GHC.Generics (Generic)
-import Test.Vectors (named)
 import Control.Monad (guard)
 import Data.Default (def)
 import Data.Foldable (toList)
 import Data.List (mapAccumL)
 import Data.Maybe (mapMaybe)
 import Data.Word (Word16, Word64, Word8)
+import GHC.Generics (Generic)
 import GHC.Stack (HasCallStack, withFrozenCallStack)
 import Hedgehog (MonadTest, (===))
 import Nanotime (MonoTime (..), timeDeltaFromNanos)
 import Numeric (showHex)
+import Test.Vectors (named)
 
 import Network.MQTT.Codec (decodeErrorReason)
-import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Core (ClientId (..), PacketId (..), ProtocolVersion (..),
+                          QoS (..))
 import Network.MQTT.Diagnostics (protocolErrorReason, protocolErrorText)
 import Network.MQTT.Engine (Engine (..), defaultEngine, step)
 import Network.MQTT.Engine.Config (Config (..))
@@ -78,24 +79,26 @@ import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.Ack (SomeAck (..))
 import Network.MQTT.Packet.Auth (Auth (..))
 import Network.MQTT.Packet.Auth qualified as Auth
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties, ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckProperties,
+                                    ConnAckResult (..), ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Disconnect (Disconnect (..))
-import Network.MQTT.Packet.Publish (Publish (..), PublishProperties, PublishTopic (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties,
+                                    PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
-import Network.MQTT.Property (Authentication (..), KeepAlive (..), MessageExpiryInterval (..), SessionExpiryInterval (..), SubscriptionIdentifier (NoSubscriptionIdentifier), TopicAlias (..))
+import Network.MQTT.Property (Authentication (..), KeepAlive (..),
+                              MessageExpiryInterval (..),
+                              SessionExpiryInterval (..),
+                              SubscriptionIdentifier (NoSubscriptionIdentifier),
+                              TopicAlias (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Network.MQTT.Subscription
-  ( SharedFilter (..),
-    SubscribeOptions (..),
-    Subscription (..),
-    SubscriptionFilter (..),
-  )
+import Network.MQTT.Subscription (SharedFilter (..), SubscribeOptions (..),
+                                  Subscription (..), SubscriptionFilter (..))
 import Network.MQTT.Topic (Topic, renderTopicFilter, renderTopicName)
 import Test.Gen.Packet (message)
 
@@ -114,7 +117,7 @@ testConfig =
 
 -- | An input and the time it is stepped at.
 data Timed = Timed
-  { timedAt :: MonoTime,
+  { timedAt    :: MonoTime,
     timedInput :: Input
   }
   deriving stock (Eq, Generic, Show)
@@ -135,11 +138,11 @@ fresh version = defaultEngine {engineVersion = version}
 -- | One step: the engine before it, the input at its time, the outputs in
 -- order, and the engine after it.
 data Trace = Trace
-  { traceTime :: MonoTime,
-    traceInput :: Input,
-    traceBefore :: Engine,
+  { traceTime    :: MonoTime,
+    traceInput   :: Input,
+    traceBefore  :: Engine,
     traceOutputs :: [Output],
-    traceEngine :: Engine
+    traceEngine  :: Engine
   }
   deriving stock (Generic)
   deriving anyclass (NFData)
@@ -193,7 +196,7 @@ acceptFor connect =
     { connAckSessionPresent = False,
       connAckResult = case connectVersion connect of
         MQTT311 -> ConnAckV311 ReturnAccepted
-        MQTT50 -> ConnAckV50 (ReasonCode 0x00),
+        MQTT50  -> ConnAckV50 (ReasonCode 0x00),
       connAckProperties =
         def {ConnAck.propAuthentication = def {propAuthenticationMethod = propAuthenticationMethod (Connect.propAuthentication (connectProperties connect))}}
     }
@@ -267,7 +270,7 @@ challenged outputs = [a | AuthChallenge a <- outputs]
 closeCode :: CloseReason -> Maybe ReasonCode
 closeCode (ClosedMalformedPacket _) = Just ReasonMalformedPacket
 closeCode (ClosedProtocolError err) = Just (protocolErrorReason err)
-closeCode _ = Nothing
+closeCode _                         = Nothing
 
 -- Assertions ------------------------------------------------------------------
 
@@ -299,9 +302,9 @@ disconnectsThenCloses rc outputs =
   withFrozenCallStack (mapMaybe event outputs === [Left (DisconnectPacket (disconnectWith rc)), Right (Just rc)])
   where
     event :: Output -> Maybe (Either Packet (Maybe ReasonCode))
-    event (Send p) = Just (Left p)
+    event (Send p)  = Just (Left p)
     event (Close c) = Just (Right (closeCode c))
-    event _ = Nothing
+    event _         = Nothing
 
 -- Rendering -------------------------------------------------------------------
 
@@ -363,13 +366,13 @@ renderOutput output =
 renderOutcome :: Outcome -> String
 renderOutcome outcome =
   case outcome of
-    ConnectResult ca -> "connected sp=" <> show (connAckSessionPresent ca)
+    ConnectResult ca       -> "connected sp=" <> show (connAckSessionPresent ca)
     PublishAcknowledged rc -> "acknowledged " <> renderCode rc
-    PublishRejected rc -> "rejected " <> renderCode rc
-    SubscribeResult rcs -> "subscribed " <> unwords (map renderCode rcs)
-    UnsubscribeResult rcs -> "unsubscribed " <> unwords (map renderCode rcs)
-    Reauthenticated a -> "reauthenticated " <> renderAuth a
-    other -> show other
+    PublishRejected rc     -> "rejected " <> renderCode rc
+    SubscribeResult rcs    -> "subscribed " <> unwords (map renderCode rcs)
+    UnsubscribeResult rcs  -> "unsubscribed " <> unwords (map renderCode rcs)
+    Reauthenticated a      -> "reauthenticated " <> renderAuth a
+    other                  -> show other
 
 renderClose :: CloseReason -> String
 renderClose reason =

@@ -13,8 +13,8 @@ import MQTT.ReasonCode qualified
 import MQTT.Session qualified
 import MQTT.Subscription qualified
 import MQTT.Topic qualified
-import MQTT.Topic.TH qualified
 import MQTT.Topic.Template qualified
+import MQTT.Topic.TH qualified
 
 main :: IO ()
 main = do

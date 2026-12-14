@@ -1,4 +1,4 @@
-{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE DerivingVia     #-}
 {-# LANGUAGE PatternSynonyms #-}
 
 module Network.MQTT.Packet.ConnAck
@@ -35,7 +35,9 @@ import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Property (ByData (..), Properties)
 import Network.MQTT.Core (ClientId, QoS (..))
-import Network.MQTT.Property (Authentication, PacketSize (..), ReasonString (..), ReceiveMaximum, SessionExpiryInterval, KeepAlive, TopicAliasMaximum)
+import Network.MQTT.Property (Authentication, KeepAlive, PacketSize (..),
+                              ReasonString (..), ReceiveMaximum,
+                              SessionExpiryInterval, TopicAliasMaximum)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- ConnAck ---------------------------------------------------------------------
@@ -45,9 +47,9 @@ data ConnAck = ConnAck
   { connAckSessionPresent :: Bool
     -- ^ the server still holds session state for this client; encoded as 0
     -- when the result is a refusal
-  , connAckResult :: ConnAckResult
+  , connAckResult         :: ConnAckResult
     -- ^ the return code (MQTT 3.1.1) or reason code (MQTT 5.0)
-  , connAckProperties :: ConnAckProperties
+  , connAckProperties     :: ConnAckProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
@@ -119,67 +121,67 @@ pattern ReturnNotAuthorized = ConnectReturnCode { getConnectReturnCode = 0x05 }
 
 -- | The properties allowed in a CONNACK packet (v5 §3.2.2.3, Table 2-4).
 data ConnAckProperties = ConnAckProperties
-  { propSessionExpiryInterval :: Maybe SessionExpiryInterval
+  { propSessionExpiryInterval           :: Maybe SessionExpiryInterval
     -- ^ 0x11, Four Byte Integer. 'Nothing' is the absence of the property:
     -- the Session Expiry Interval sent in CONNECT stands.
     --
     -- Default: 'Nothing'.
-  , propAssignedClientIdentifier :: ClientId
+  , propAssignedClientIdentifier        :: ClientId
     -- ^ 0x12, UTF-8 string. 'emptyClientId' is the same as the property being
     -- absent.
     --
     -- Default: 'emptyClientId'.
-  , propServerKeepAlive :: Maybe KeepAlive
+  , propServerKeepAlive                 :: Maybe KeepAlive
     -- ^ 0x13, Two Byte Integer. 'Nothing' is the absence of the property:
     -- the Keep Alive the client sent in CONNECT stands.
     --
     -- Default: 'Nothing'.
-  , propAuthentication :: Authentication
+  , propAuthentication                  :: Authentication
     -- ^ 0x15 and 0x16, the Authentication Method and Authentication Data
     --
     -- Default: neither.
-  , propResponseInformation :: Text
+  , propResponseInformation             :: Text
     -- ^ 0x1A, UTF-8 string. An empty 'propResponseInformation' (i.e. the bytes
     -- @1A 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
     -- of a 'propResponseInformation' property.
     --
     -- Default: @Text.empty@.
-  , propServerReference :: Text
+  , propServerReference                 :: Text
     -- ^ 0x1C, UTF-8 string. An empty 'propServerReference' (i.e. the bytes
     -- @1C 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
     -- of a 'propServerReference' property.
     --
     -- Default: @Text.empty@.
-  , propReasonString :: ReasonString
+  , propReasonString                    :: ReasonString
     -- ^ 0x1F, UTF-8 string. @ReasonString (Just Text.empty)@ is an empty Reason
     -- String, distinct from the absence of a 'propReasonString' property.
     --
     -- Default: @ReasonString Nothing@.
-  , propReceiveMaximum :: ReceiveMaximum
+  , propReceiveMaximum                  :: ReceiveMaximum
     -- ^ 0x21, Two Byte Integer
     --
     -- Default: @65_535@.
-  , propTopicAliasMaximum :: TopicAliasMaximum
+  , propTopicAliasMaximum               :: TopicAliasMaximum
     -- ^ 0x22, Two Byte Integer
     --
     -- Default: 'NoTopicAliasMaximum', so no Topic Aliases.
-  , propMaximumQoS :: QoS
+  , propMaximumQoS                      :: QoS
     -- ^ 0x24, Byte; the QoS levels the server accepts
     --
     -- Default: @ExactlyOnce@.
-  , propRetainAvailable :: Bool
+  , propRetainAvailable                 :: Bool
     -- ^ 0x25, Byte
     --
     -- Default: 'True', retained messages are supported.
-  , propUserProperties :: [(Text, Text)]
+  , propUserProperties                  :: [(Text, Text)]
     -- ^ 0x26, UTF-8 string pair; repeatable
     --
     -- Default: the empty list, @[]@.
-  , propMaximumPacketSize :: PacketSize
+  , propMaximumPacketSize               :: PacketSize
     -- ^ 0x27, Four Byte Integer
     --
     -- Default: @PacketSizeUnspecified@, no limit beyond the protocol's own.
-  , propWildcardSubscriptionAvailable :: Bool
+  , propWildcardSubscriptionAvailable   :: Bool
     -- ^ 0x28, Byte
     --
     -- Default: 'True', Wildcard Subscriptions are supported.
@@ -187,7 +189,7 @@ data ConnAckProperties = ConnAckProperties
     -- ^ 0x29, Byte
     --
     -- Default: 'True', Subscription Identifiers are supported.
-  , propSharedSubscriptionAvailable :: Bool
+  , propSharedSubscriptionAvailable     :: Bool
     -- ^ 0x2A, Byte
     --
     -- Default: 'True', Shared Subscriptions are supported.

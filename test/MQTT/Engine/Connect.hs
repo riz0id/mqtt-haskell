@@ -20,7 +20,8 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Word (Word8)
 import GHC.Generics (Generic)
-import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property, withTests, (===))
+import Hedgehog (Gen, Property, annotate, cover, failure, forAll, property,
+                 withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Language.Haskell.TH.Syntax (Lift)
@@ -28,34 +29,24 @@ import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Core (ProtocolVersion (..), QoS (..))
 import Network.MQTT.Diagnostics (ProtocolError (..))
-import Network.MQTT.Engine (ConnState (..), Engine (..), Negotiated (..), quotaLeft)
+import Network.MQTT.Engine (ConnState (..), Engine (..), Negotiated (..),
+                            quotaLeft)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Outcome (LocalError (..), Outcome (..))
 import Network.MQTT.Engine.Output (CloseReason (..), Output (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
 import Network.MQTT.Packet (Packet (..))
-import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..), ConnectReturnCode (..))
+import Network.MQTT.Packet.ConnAck (ConnAck (..), ConnAckResult (..),
+                                    ConnectReturnCode (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
 import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
-import Network.MQTT.Property (Authentication (..), PacketSize (..), ReceiveMaximum (..), TopicAliasMaximum (..))
+import Network.MQTT.Property (Authentication (..), PacketSize (..),
+                              ReceiveMaximum (..), TopicAliasMaximum (..))
 import Network.MQTT.ReasonCode (ReasonCode (..))
-import Test.Engine
-  ( Trace (..),
-    at,
-    closed,
-    completed,
-    connectedBy,
-    disconnectsThenCloses,
-    failsLocally,
-    finalEngine,
-    fresh,
-    opening,
-    renderTraces,
-    run,
-    runFrom,
-    sendsNothing,
-  )
+import Test.Engine (Trace (..), at, closed, completed, connectedBy,
+                    disconnectsThenCloses, failsLocally, finalEngine, fresh,
+                    opening, renderTraces, run, runFrom, sendsNothing)
 import Test.Gen.Core (enumerated, genVersion)
 import Test.Gen.Engine (genHandshake)
 import Test.Gen.Packet (genConnect)
@@ -224,7 +215,7 @@ prop_connAckDecision = withTests 1000 $ property do
           engineConnState (traceEngine answer) === Idle
         ConnAckError -> do
           case version of
-            MQTT50 -> disconnectsThenCloses ReasonProtocolError outputs
+            MQTT50  -> disconnectsThenCloses ReasonProtocolError outputs
             MQTT311 -> sendsNothing outputs
           completed outputs === [(RequestId 0, LocalFailure NotConnected)]
           closed outputs === [ClosedProtocolError cause]
@@ -239,19 +230,19 @@ prop_connAckDecision = withTests 1000 $ property do
         <$> Gen.frequency [(3, pure 0x00), (1, Gen.word8 (Range.constant 0x01 0x7F)), (2, Gen.word8 (Range.constant 0x80 0xFF))]
 
     echoed :: Echo -> Text -> Text
-    echoed Echoed method = method
+    echoed Echoed method      = method
     echoed OtherMethod method = method <> "x"
-    echoed NoMethod _ = ""
+    echoed NoMethod _         = ""
 
     -- v5 Table 3-1: 0x00 is Success, and every other Connect Reason Code is
     -- 0x80 or above (v5 [MQTT-3.2.2-8]).
     reserved :: ConnAckResult -> Bool
     reserved (ConnAckV50 (ReasonCode rc)) = rc /= 0x00 && rc < (0x80 :: Word8)
-    reserved (ConnAckV311 _) = False
+    reserved (ConnAckV311 _)              = False
 
     accepting :: ConnAckResult -> Bool
     accepting (ConnAckV50 (ReasonCode rc)) = rc == 0x00
-    accepting (ConnAckV311 rc) = rc == ReturnAccepted
+    accepting (ConnAckV311 rc)             = rc == ReturnAccepted
 
 -- | A CONNECT while a connection is opening or open fails with
 -- 'AlreadyConnected', sends nothing, and changes nothing.
@@ -268,4 +259,4 @@ prop_connectWhileLive = withTests 1000 $ property do
   annotate (renderTraces traces)
   case traces of
     [t] -> failsLocally (RequestId 9) AlreadyConnected t
-    _ -> failure
+    _   -> failure
