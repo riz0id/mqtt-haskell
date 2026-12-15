@@ -1,7 +1,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Benchmarks for the pure engine: the handshake, whole publish flows each
--- way, and single steps as the publishes in flight or waiting grow.
+-- way, and single steps as the publishes in flight, the publishes waiting or
+-- the flows of a resumed session grow.
 module MQTT.Engine
   ( benchmarks,
   )
@@ -10,13 +11,15 @@ where
 import Control.Monad (guard)
 import Criterion.Main (Benchmark, bgroup, env, nf)
 import Data.Default (def)
+import Data.Word (Word16)
 import Nanotime (MonoTime (..))
 
 import Bench.Fixtures (ackOf, benchConfig, connAckFor, connectFor, connected,
                        connectedBy, fixture, fresh, message, named, stepAll,
                        versionName, versions)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
-import Network.MQTT.Engine (Engine, step)
+import Network.MQTT.Engine (Engine, PublishWait (..), SavedFlow (..),
+                            Snapshot (..), restoredEngine, step)
 import Network.MQTT.Engine.Input (Command (..), Input (..))
 import Network.MQTT.Engine.Output (Output (..))
 import Network.MQTT.Engine.RequestId (RequestId (..))
@@ -24,8 +27,11 @@ import Network.MQTT.Message (Message (..))
 import Network.MQTT.Packet (Packet (..))
 import Network.MQTT.Packet.ConnAck (ConnAck (..))
 import Network.MQTT.Packet.ConnAck qualified as ConnAck
+import Network.MQTT.Packet.Connect (Connect (..))
+import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
-import Network.MQTT.Property (MessageExpiryInterval (..), ReceiveMaximum (..))
+import Network.MQTT.Property (MessageExpiryInterval (..), ReceiveMaximum (..),
+                              SessionExpiryInterval (..))
 import Network.MQTT.Topic (Topic)
 
 benchmarks :: Benchmark
@@ -36,7 +42,8 @@ benchmarks =
       bgroup "publish" (map outboundFlows versions),
       bgroup "inbound" (map inboundFlows versions),
       bgroup "inflight" (map inflight [1, 100, 1000, 10000]),
-      bgroup "tick" (map waiting [1, 100, 1000, 10000])
+      bgroup "tick" (map waiting [1, 100, 1000, 10000]),
+      bgroup "outputs" (map resumes [1, 100, 1000, 10000])
     ]
 
 -- Flows -----------------------------------------------------------------------
@@ -128,6 +135,59 @@ waiting n =
 
     expiring :: Message Topic PublishProperties
     expiring = (message AtLeastOnce "21.5") {messageProperties = def {propMessageExpiryInterval = MessageExpiryInterval 60}}
+
+-- | A 5.0 engine restored from a session of this many flows and connecting
+-- again, and the CONNACK that resumes the session, which sends one packet for
+-- each flow: a PUBREL, or a PUBLISH resent. Each 'force' is the cost of
+-- forcing its engine alone.
+resumes :: Int -> Benchmark
+resumes n =
+  bgroup
+    (show n)
+    [ resuming "pubrel" (SavedRelease . PacketId),
+      resuming "publish" \i -> SavedPublish AwaitingAck (PacketId i) (message AtLeastOnce "21.5")
+    ]
+  where
+    resuming :: String -> (Word16 -> SavedFlow) -> Benchmark
+    resuming name flowOf =
+      env (pure (engineOf flowOf)) \e ->
+        bgroup
+          name
+          [ fixture "force" e (nf id),
+            fixture "resume" (sent name (stepAt e) `seq` e) (nf stepAt)
+          ]
+
+    engineOf :: (Word16 -> SavedFlow) -> Engine
+    engineOf flowOf =
+      fst (checked "outputs" (restoredEngine MQTT50 (MonoTime 0) (snapshotOf flowOf)) [Command (CmdConnect (RequestId 0) persistent)])
+
+    snapshotOf :: (Word16 -> SavedFlow) -> Snapshot
+    snapshotOf flowOf =
+      Snapshot
+        { snapshotClientId = connectClientId persistent,
+          snapshotExpiry = SessionExpiryInterval 3600,
+          snapshotFlows = map flowOf [1 .. fromIntegral n],
+          snapshotInbound = []
+        }
+
+    persistent :: Connect
+    persistent =
+      (connectFor MQTT50)
+        { connectCleanStart = False,
+          connectProperties = def {Connect.propSessionExpiryInterval = SessionExpiryInterval 3600}
+        }
+
+    stepAt :: Engine -> (Engine, [Output])
+    stepAt = step benchConfig (MonoTime 0) (Received (ConnAckPacket (connAckFor MQTT50) {connAckSessionPresent = True}))
+
+    -- The step must resume the session and send a packet for every flow.
+    sent :: String -> (Engine, [Output]) -> ()
+    sent name result
+      | length [packet | Send packet <- outputs] == n = ()
+      | otherwise = error (name <> ": the resume did not send a packet for every flow: " <> show outputs)
+      where
+        outputs :: [Output]
+        outputs = snd (settled name result)
 
 -- | One step of this input at time 0 from the engine.
 stepping :: String -> Engine -> Input -> Benchmark

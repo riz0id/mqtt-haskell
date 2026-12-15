@@ -36,6 +36,7 @@
 - `Network.MQTT.Codec.Property` describes each property once, as a `Property`, and each record by a `Schema`. `PropertyContext`, `Entry`, `parseEntries` and the `…Fields` and `…FromEntries` functions of each record are removed; use `propertyFields` and `parseProperties`.
 - `ConnectProperties`, `ConnAckProperties` and `AuthProperties` hold the Authentication Method and Authentication Data in one field, `propAuthentication :: Authentication`. `propAuthenticationMethod` and `propAuthenticationData` are fields of `Authentication`.
 - `DecodeResult` is defined in `Network.MQTT.Codec.Packet`. `Network.MQTT` and `Network.MQTT.Codec` still export it; `Network.MQTT.Codec.Error` does not.
+- `engineInFlight` is an `IntMap InFlight` keyed in flight order, and `totalsInUse` maps each packet identifier to its key there. `findInFlight`, `removeFlight` and `adjustFlight` take a packet identifier, so an acknowledgement finds its flow in logarithmic time rather than by a search of every flow in flight.
 
 ### Fixed
 

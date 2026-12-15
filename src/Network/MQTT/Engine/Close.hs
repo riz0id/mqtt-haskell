@@ -16,7 +16,8 @@ where
 
 import Control.Monad (when)
 import Control.Monad.Trans.RWS.Strict (get, put, tell)
-import Data.Sequence qualified as Seq
+import Data.IntMap.Strict (IntMap)
+import Data.IntMap.Strict qualified as IntMap
 import Data.Text (Text)
 
 import Network.MQTT.Codec (DecodeError (..), EncodeError)
@@ -77,8 +78,8 @@ protocolError err = closeForPacket (protocolErrorReason err) (ClosedProtocolErro
 abandonSubRequests :: Transition ()
 abandonSubRequests = do
   engine <- get
-  let subscribes, flights :: Seq.Seq InFlight
-      (subscribes, flights) = Seq.partition subRequest (engineInFlight engine)
+  let subscribes, flights :: IntMap InFlight
+      (subscribes, flights) = IntMap.partition subRequest (engineInFlight engine)
   put
     ( (setFlights flights engine)
         { engineWaitingPublishes = mempty,

@@ -37,6 +37,7 @@ module Network.MQTT.Engine.State
     flightTotals,
     setFlights,
     addFlight,
+    findInFlight,
     removeFlight,
     adjustFlight,
     quotaLeft,
@@ -70,12 +71,14 @@ where
 import Control.DeepSeq (NFData)
 import Control.Monad.Trans.RWS.Strict (RWS, get, put, tell)
 import Data.Data (Data)
+import Data.IntMap.Strict (IntMap)
+import Data.IntMap.Strict qualified as IntMap
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Sequence (Seq)
-import Data.Sequence qualified as Seq
 import Data.Set (Set)
-import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word64)
@@ -112,7 +115,8 @@ data Engine = Engine
   { engineVersion          :: ProtocolVersion
   , engineConnState        :: ConnState
   , engineNegotiated       :: Negotiated
-  , engineInFlight         :: Seq InFlight
+  , engineInFlight         :: IntMap InFlight
+    -- ^ the flights, keyed in the order they were sent
   , engineFlightTotals     :: FlightTotals
   , engineWaitingPublishes :: Seq WaitingPublish
   , engineWaitingRequests  :: Seq WaitingRequest
@@ -364,8 +368,9 @@ data PublishWait
 -- not walk every flight. 'engineInFlight' is changed only through
 -- 'setFlights', 'addFlight', 'removeFlight' and 'adjustFlight'.
 data FlightTotals = FlightTotals
-  { totalsInUse  :: !(Set PacketId)
-    -- ^ the packet identifiers of the flights
+  { totalsInUse  :: !(Map PacketId Int)
+    -- ^ the packet identifiers of the flights, each with its key in
+    -- 'engineInFlight'
   , totalsHeld   :: !Int
     -- ^ the flights holding a unit of the send quota
   , totalsUnsent :: !Int
@@ -377,13 +382,13 @@ data FlightTotals = FlightTotals
 -- FlightTotals - Basic Operations ---------------------------------------------
 
 -- | The totals of these flights.
-flightTotals :: Seq InFlight -> FlightTotals
-flightTotals = foldr counted FlightTotals {totalsInUse = mempty, totalsHeld = 0, totalsUnsent = 0}
+flightTotals :: IntMap InFlight -> FlightTotals
+flightTotals = IntMap.foldrWithKey counted FlightTotals {totalsInUse = mempty, totalsHeld = 0, totalsUnsent = 0}
 
-counted :: InFlight -> FlightTotals -> FlightTotals
-counted flight totals =
+counted :: Int -> InFlight -> FlightTotals -> FlightTotals
+counted key flight totals =
   FlightTotals
-    { totalsInUse = Set.insert (flightPacketId flight) (totalsInUse totals)
+    { totalsInUse = Map.insert (flightPacketId flight) key (totalsInUse totals)
     , totalsHeld = totalsHeld totals + fromEnum (flightHold flight == Holding)
     , totalsUnsent = totalsUnsent totals + fromEnum (unsent flight)
     }
@@ -391,44 +396,58 @@ counted flight totals =
 uncounted :: InFlight -> FlightTotals -> FlightTotals
 uncounted flight totals =
   FlightTotals
-    { totalsInUse = Set.delete (flightPacketId flight) (totalsInUse totals)
+    { totalsInUse = Map.delete (flightPacketId flight) (totalsInUse totals)
     , totalsHeld = totalsHeld totals - fromEnum (flightHold flight == Holding)
     , totalsUnsent = totalsUnsent totals - fromEnum (unsent flight)
     }
 
 -- | Replace the flights.
-setFlights :: Seq InFlight -> Engine -> Engine
+setFlights :: IntMap InFlight -> Engine -> Engine
 setFlights flights engine = engine {engineInFlight = flights, engineFlightTotals = flightTotals flights}
 
 -- | Add a flight after the others.
 addFlight :: InFlight -> Engine -> Engine
 addFlight flight engine =
   engine
-    { engineInFlight = engineInFlight engine Seq.|> flight
-    , engineFlightTotals = counted flight (engineFlightTotals engine)
+    { engineInFlight = IntMap.insert key flight (engineInFlight engine)
+    , engineFlightTotals = counted key flight (engineFlightTotals engine)
     }
+  where
+    key :: Int
+    key = maybe 0 (succ . fst) (IntMap.lookupMax (engineInFlight engine))
 
--- | Take out the flight at this index, if there is one.
-removeFlight :: Int -> Engine -> Engine
-removeFlight index engine =
-  case Seq.lookup index (engineInFlight engine) of
-    Nothing -> engine
-    Just flight ->
-      engine
-        { engineInFlight = Seq.deleteAt index (engineInFlight engine)
-        , engineFlightTotals = uncounted flight (engineFlightTotals engine)
-        }
+-- | The key of the flight with this packet identifier, which no two flights
+-- share.
+flightKey :: PacketId -> Engine -> Maybe Int
+flightKey packetId engine = Map.lookup packetId (totalsInUse (engineFlightTotals engine))
 
--- | Change the flight at this index, if there is one.
-adjustFlight :: (InFlight -> InFlight) -> Int -> Engine -> Engine
-adjustFlight change index engine =
-  case Seq.lookup index (engineInFlight engine) of
-    Nothing -> engine
-    Just flight ->
-      engine
-        { engineInFlight = Seq.update index (change flight) (engineInFlight engine)
-        , engineFlightTotals = counted (change flight) (uncounted flight (engineFlightTotals engine))
-        }
+-- | The flight with this packet identifier, if there is one.
+findInFlight :: PacketId -> Engine -> Maybe InFlight
+findInFlight packetId engine = do
+  key <- flightKey packetId engine
+  IntMap.lookup key (engineInFlight engine)
+
+-- | Take out the flight with this packet identifier, if there is one.
+removeFlight :: PacketId -> Engine -> Engine
+removeFlight packetId engine = fromMaybe engine do
+  key <- flightKey packetId engine
+  flight <- IntMap.lookup key (engineInFlight engine)
+  pure
+    engine
+      { engineInFlight = IntMap.delete key (engineInFlight engine)
+      , engineFlightTotals = uncounted flight (engineFlightTotals engine)
+      }
+
+-- | Change the flight with this packet identifier, if there is one.
+adjustFlight :: (InFlight -> InFlight) -> PacketId -> Engine -> Engine
+adjustFlight change packetId engine = fromMaybe engine do
+  key <- flightKey packetId engine
+  flight <- IntMap.lookup key (engineInFlight engine)
+  pure
+    engine
+      { engineInFlight = IntMap.insert key (change flight) (engineInFlight engine)
+      , engineFlightTotals = counted key (change flight) (uncounted flight (engineFlightTotals engine))
+      }
 
 -- | The publishes the server will still accept: its Receive Maximum less the
 -- in-flight publishes holding quota.

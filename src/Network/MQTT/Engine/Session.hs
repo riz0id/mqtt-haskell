@@ -17,8 +17,8 @@ import Control.Monad (guard)
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Foldable (toList)
+import Data.IntMap.Strict qualified as IntMap
 import Data.Maybe (mapMaybe)
-import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
@@ -102,7 +102,7 @@ snapshot engine = do
 -- for its publishes, so they have no request.
 restoredEngine :: ProtocolVersion -> MonoTime -> Snapshot -> Engine
 restoredEngine version restoredAt snap =
-  (setFlights (Seq.fromList (map inFlightOf (snapshotFlows snap))) defaultEngine)
+  (setFlights (IntMap.fromDistinctAscList (zip [0 ..] (map inFlightOf (snapshotFlows snap)))) defaultEngine)
     { engineVersion = version
     , engineInboundQoS2 = Set.fromList (snapshotInbound snap)
     , engineSession =
