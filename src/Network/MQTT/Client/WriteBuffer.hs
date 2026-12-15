@@ -8,11 +8,10 @@ module Network.MQTT.Client.WriteBuffer
   )
 where
 
-import Data.ByteString (ByteString)
 import Data.ByteString.Builder.Extra (BufferWriter, Next (..), byteStringCopy,
                                       runBuilder, smallChunkSize)
-import Data.ByteString.Internal (pattern BS, mallocByteString)
-import Data.IORef (IORef, newIORef, writeIORef, readIORef)
+import Data.ByteString.Internal (ByteString (BS), mallocByteString)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Word (Word8)
 import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
 import Foreign.Marshal.Utils (copyBytes)
@@ -41,29 +40,25 @@ fillWriteBuffer (WriteBuffer ref) chunks = do
         Done -> do
           writeIORef ref (buffer, capacity)
           pure (BS buffer (used + written))
-        More needed rest -> grow buffer capacity (used + written) needed rest
-        Chunk chunk rest -> grow buffer capacity (used + written) 0 (runBuilder (byteStringCopy chunk) `andThen` rest)
+        More needed rest -> do
+          (buffer', capacity') <- room buffer capacity (used + written) needed
+          fill buffer' capacity' (used + written) rest
+        Chunk (BS chunk size) rest -> do
+          (buffer', capacity') <- room buffer capacity (used + written) size
+          withForeignPtr buffer' \to ->
+            withForeignPtr chunk \from ->
+              copyBytes (to `plusPtr` (used + written)) from size
+          fill buffer' capacity' (used + written + size) rest
 
-    -- A buffer with room for this many more bytes, holding what is written.
-    grow :: ForeignPtr Word8 -> Int -> Int -> Int -> BufferWriter -> IO ByteString
-    grow buffer capacity used needed writer
-      | used + needed <= capacity = fill buffer capacity used writer
+    -- A buffer with room for this many bytes after those used, which it
+    -- holds.
+    room :: ForeignPtr Word8 -> Int -> Int -> Int -> IO (ForeignPtr Word8, Int)
+    room buffer capacity used needed
+      | used + needed <= capacity = pure (buffer, capacity)
       | otherwise = do
           larger <- mallocByteString capacity'
-          withForeignPtr buffer \from -> withForeignPtr larger \to -> copyBytes to from used
-          fill larger capacity' used writer
+          withForeignPtr larger \to -> withForeignPtr buffer \from -> copyBytes to from used
+          pure (larger, capacity')
       where
         capacity' :: Int
         capacity' = max (2 * capacity) (used + needed)
-
--- | The first writer, then the second.
-andThen :: BufferWriter -> BufferWriter -> BufferWriter
-andThen first second ptr size = do
-  (written, next) <- first ptr size
-  pure
-    ( written,
-      case next of
-        Done             -> More 0 second
-        More needed rest -> More needed (rest `andThen` second)
-        Chunk chunk rest -> Chunk chunk (rest `andThen` second)
-    )

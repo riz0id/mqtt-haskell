@@ -7,6 +7,7 @@ where
 
 import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan,
                                 writeList2Chan)
+import Control.Exception (evaluate)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
@@ -45,7 +46,8 @@ loopback version inbound = do
 -- and send the answer to each.
 serve :: ProtocolVersion -> IORef ByteString -> Chan ByteString -> ByteString -> IO ()
 serve version buffer replies bytes = do
-  received <- atomicModifyIORef' buffer (split . (<> bytes))
+  copied <- evaluate (ByteString.copy bytes)
+  received <- atomicModifyIORef' buffer (split . (<> copied))
   writeList2Chan replies (concatMap (answer version) received)
   where
     split :: ByteString -> (ByteString, [Packet])

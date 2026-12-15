@@ -67,6 +67,7 @@ import Test.Vectors (named)
 import MQTT.Client.Internal qualified as Internal
 import MQTT.Client.Session qualified as Session
 import MQTT.Client.Threads qualified as Threads
+import MQTT.Client.WriteBuffer qualified as WriteBuffer
 import Network.MQTT (Auth (..), AuthHandler, Client (..), ClientId (..),
                      ConnectError (..), ConnectOptions (..), KeepAlive (..),
                      LocalError (..), Message (..), Payload (..),
@@ -158,7 +159,8 @@ tests =
                   ],
                 Session.tests,
                 Threads.tests,
-                Internal.tests
+                Internal.tests,
+                WriteBuffer.tests
               ]
         )
     )

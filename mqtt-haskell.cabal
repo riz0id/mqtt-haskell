@@ -70,6 +70,7 @@ library
     Network.MQTT.Client.Session
     Network.MQTT.Client.Threads
     Network.MQTT.Client.Transport
+    Network.MQTT.Client.WriteBuffer
     Network.MQTT.Codec
     Network.MQTT.Codec.Error
     Network.MQTT.Codec.Packet
@@ -122,6 +123,7 @@ test-suite mqtt-haskell-test
     MQTT.Client.Internal
     MQTT.Client.Session
     MQTT.Client.Threads
+    MQTT.Client.WriteBuffer
     MQTT.Codec
     MQTT.Codec.Packet
     MQTT.Codec.Primitive

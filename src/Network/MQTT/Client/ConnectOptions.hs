@@ -38,6 +38,11 @@ type AuthHandler = Auth -> IO Auth
 -- three ends the connection with 'Network.MQTT.Engine.Output.ClosedTransport'.
 -- That carries an 'IOError': an exception of another type is reported as a
 -- 'userError' with the exception's message.
+--
+-- The bytes given to 'transportSend' are valid only until it returns: the
+-- client writes its next batch into the same memory. A transport that keeps
+-- them, to send later or to record them, must copy them with
+-- 'Data.ByteString.copy'.
 data Transport = Transport
   { transportSend  :: ByteString -> IO ()
   , transportRecv  :: Int -> IO ByteString

@@ -68,7 +68,7 @@ import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar,
 import Control.Concurrent.STM (STM, atomically, check, modifyTVar', newTVarIO,
                                readTVar)
 import Control.DeepSeq (NFData)
-import Control.Exception (finally, throwIO, try)
+import Control.Exception (evaluate, finally, throwIO, try)
 import Control.Monad (forM_, unless, void, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -149,7 +149,8 @@ fakeTransportHooked version hook script = do
   let inject :: Packet -> IO ()
       inject = either (const (pure ())) (writeChan incoming) . encodePacket version
       send :: ByteString -> IO ()
-      send bytes = do
+      send written = do
+        bytes <- evaluate (ByteString.copy written)
         atomicModifyIORef' events (\es -> (Wrote bytes : es, ()))
         forM_ (packetsIn version bytes) \packet -> do
           hook packet
@@ -210,7 +211,10 @@ recordingTransport :: ProtocolVersion -> Transport -> IO (Transport, STM [Packet
 recordingTransport version transport = do
   written <- newTVarIO []
   let send :: ByteString -> IO ()
-      send bytes = atomically (modifyTVar' written (<> packetsIn version bytes)) >> transportSend transport bytes
+      send bytes = do
+        copied <- evaluate (ByteString.copy bytes)
+        atomically (modifyTVar' written (<> packetsIn version copied))
+        transportSend transport bytes
   pure (transport {transportSend = send}, readTVar written)
 
 -- | The packets in a chunk the client wrote. The client writes whole packets,
