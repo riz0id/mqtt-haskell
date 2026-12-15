@@ -21,9 +21,9 @@ import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Text (Text)
 
-import GHC.Generics (Generic)
+import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
-import Network.MQTT.Codec.Property (ByData (..), Properties)
+import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (ClientId, ProtocolVersion)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (Authentication, KeepAlive, MessageExpiryInterval,
@@ -95,7 +95,7 @@ data ConnectProperties = ConnectProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
-  deriving (Properties) via ByData ConnectProperties
+  deriving (Properties) via Generically ConnectProperties
 
 -- | Implemented via 'defaultConnectProperties'
 --
@@ -147,7 +147,7 @@ data WillProperties = WillProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
-  deriving (Properties) via ByData WillProperties
+  deriving (Properties) via Generically WillProperties
 
 -- | Implemented via 'defaultWillProperties'
 --

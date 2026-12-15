@@ -22,9 +22,9 @@ import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 
-import GHC.Generics (Generic)
+import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
-import Network.MQTT.Codec.Property (ByData (..), Properties)
+import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Property (ReasonString (..))
 import Network.MQTT.ReasonCode (ReasonCode)
@@ -73,7 +73,7 @@ data AckProperties = AckProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
-  deriving (Properties) via ByData AckProperties
+  deriving (Properties) via Generically AckProperties
 
 -- | Implemented via 'defaultAckProperties'.
 --

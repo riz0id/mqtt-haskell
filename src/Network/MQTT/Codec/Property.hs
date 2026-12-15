@@ -1,5 +1,7 @@
-{-# LANGUAGE GADTs             #-}
-{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE DataKinds            #-}
+{-# LANGUAGE GADTs                #-}
+{-# LANGUAGE OverloadedStrings    #-}
+{-# LANGUAGE UndecidableInstances #-}
 
 module Network.MQTT.Codec.Property
   ( -- * Field
@@ -48,19 +50,19 @@ module Network.MQTT.Codec.Property
     schemaEncode,
     schemaParser,
     authRule,
-    -- ** Data
-    dataSchema,
+    -- ** Generic
+    genericSchema,
+    GProperties (..),
+    fieldProperties,
     fieldIdentifier,
     -- * Properties
     Properties (..),
-    ByData (..),
     propertyFields,
     parseProperties
   )
 where
 
 import Control.Monad.Except (MonadError (..), liftEither)
-import Control.Monad.State.Strict (State, evalState, state)
 import Control.Monad.Trans.Class (lift)
 import Data.Attoparsec.ByteString qualified as AP
 import Data.Bifunctor (first)
@@ -69,17 +71,18 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Char (toUpper)
 import Data.Coerce (coerce)
-import Data.Data (Data, Proxy (..), TypeRep, Typeable, cast, constrFields,
-                  dataTypeOf, fromConstr, gmapM, gmapQ, gmapQi, readConstr,
-                  toConstr, typeOf, typeRep)
 import Data.Default (Default (..))
 import Data.Foldable (asum, toList)
 import Data.Function (on)
-import Data.List (elemIndices, find, groupBy, sortOn)
+import Data.List (find, groupBy, sortOn)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Typeable (Proxy (..), Typeable, eqT, typeRep, (:~:) (..))
 import Data.Word (Word16, Word32, Word8)
+import GHC.Generics (C1, D1, Generic (..), Generically (..), K1 (..), M1 (..),
+                     Meta (..), S1, (:*:) (..))
+import GHC.TypeLits (KnownSymbol, symbolVal)
 
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
 import Network.MQTT.Codec.Primitive (Parser, encodeVarInt, encodeWord16,
@@ -479,7 +482,7 @@ authRule present authentication
   | Text.null (propAuthenticationMethod authentication), present PropAuthenticationData = Just AuthDataWithoutMethod
   | otherwise = Nothing
 
--- Schema - Data ---------------------------------------------------------------
+-- Schema - Generic ------------------------------------------------------------
 
 -- | The schema of a record whose fields are named after their properties: a
 -- field @propServerReference@ holds 'PropServerReference'. A field of the
@@ -493,50 +496,74 @@ authRule present authentication
 --
 -- Any other field that names no property, or has a type its property cannot
 -- be held in, is an 'error' when the schema is first used.
-dataSchema :: forall r. Data r => r -> Schema r
-dataSchema d =
+genericSchema :: forall r. (Generic r, GProperties (Rep r)) => r -> Schema r
+genericSchema d =
   Schema
-    { schemaFields = concat (zipWith3 fields [0 ..] (constrFields (toConstr d)) types)
+    { schemaFields = fields
     , schemaDefault = d
-    , schemaRule = \present r -> asum [schemaRule nested present (getAt i r) | i <- elemIndices (typeOf (schemaDefault nested)) types]
+    , schemaRule = \present r -> asum [rule present r | rule <- rules]
     }
   where
-    types :: [TypeRep]
-    types = gmapQ typeOf d
+    fields :: [PropertyField r]
+    rules :: [(PropertyIdentifier -> Bool) -> r -> Maybe ProtocolError]
+    (fields, rules) = gproperties from \x _ -> to x
+{-# INLINE genericSchema #-}
 
+-- | The fields of a record's generic representation, and the rules over
+-- them, given how the record holds the representation. The accessors are
+-- built as the representation is walked, so each one inlines to a field
+-- selector or a record update.
+class GProperties f where
+  gproperties :: (r -> f p) -> (f p -> r -> r) -> ([PropertyField r], [(PropertyIdentifier -> Bool) -> r -> Maybe ProtocolError])
+
+instance GProperties f => GProperties (D1 m f) where
+  gproperties get set = gproperties (unM1 . get) (set . M1)
+  {-# INLINE gproperties #-}
+
+instance GProperties f => GProperties (C1 m f) where
+  gproperties get set = gproperties (unM1 . get) (set . M1)
+  {-# INLINE gproperties #-}
+
+instance (GProperties f, GProperties g) => GProperties (f :*: g) where
+  gproperties :: forall r p. (r -> (f :*: g) p) -> ((f :*: g) p -> r -> r) -> ([PropertyField r], [(PropertyIdentifier -> Bool) -> r -> Maybe ProtocolError])
+  gproperties get set =
+    gproperties (left . get) (\x r -> set (x :*: right (get r)) r)
+      <> gproperties (right . get) (\y r -> set (left (get r) :*: y) r)
+    where
+      left :: (f :*: g) p -> f p
+      left (x :*: _) = x
+
+      right :: (f :*: g) p -> g p
+      right (_ :*: y) = y
+  {-# INLINE gproperties #-}
+
+instance (KnownSymbol name, Typeable a) => GProperties (S1 ('MetaSel ('Just name) u s l) (K1 i a)) where
+  gproperties get set = fieldProperties (symbolVal (Proxy :: Proxy name)) (unK1 . unM1 . get) (set . M1 . K1)
+  {-# INLINE gproperties #-}
+
+-- | The properties of the record field of this name, and the rules over
+-- them, given how the record holds the field.
+fieldProperties :: forall r a. Typeable a => String -> (r -> a) -> (a -> r -> r) -> ([PropertyField r], [(PropertyIdentifier -> Bool) -> r -> Maybe ProtocolError])
+fieldProperties name get set
+  | Just Refl <- eqT @a @Authentication = (map (focus get set) (schemaFields nested), [\present -> schemaRule nested present . get])
+  | otherwise =
+      case propertyOf <$> fieldIdentifier name of
+        Nothing -> error ("genericSchema: no property for the field '" <> name <> "'")
+        Just (SomeProperty (p :: Property v))
+          | Just Refl <- eqT @a @v -> ([Defaulted p get set], [])
+          | Just Refl <- eqT @a @(Maybe v) -> ([Optional p get set], [])
+          | Just Refl <- eqT @a @[v] -> ([Repeated p get set], [])
+          | otherwise -> error ("genericSchema: the field '" <> name <> "' cannot hold its property in a " <> show (typeRep (Proxy :: Proxy a)))
+  where
     nested :: Schema Authentication
     nested = schema
-
-    fields :: Int -> String -> TypeRep -> [PropertyField r]
-    fields i name ty
-      | ty == typeOf (schemaDefault nested) = map (focus (getAt i) (setAt i)) (schemaFields nested)
-      | otherwise = [field i name ty]
-
-    field :: Int -> String -> TypeRep -> PropertyField r
-    field i name ty =
-      case propertyOf <$> fieldIdentifier name of
-        Nothing -> error ("dataSchema: no property for the field '" <> name <> "'")
-        Just (SomeProperty (p :: Property v))
-          | ty == typeRep (Proxy :: Proxy v) -> Defaulted p (getAt i) (setAt i)
-          | ty == typeRep (Proxy :: Proxy (Maybe v)) -> Optional p (getAt i) (setAt i)
-          | ty == typeRep (Proxy :: Proxy [v]) -> Repeated p (getAt i) (setAt i)
-          | otherwise -> error ("dataSchema: the field '" <> name <> "' cannot hold its property in a " <> show ty)
 
 -- | The property a record field is named after.
 fieldIdentifier :: String -> Maybe PropertyIdentifier
 fieldIdentifier "propUserProperties" = Just PropUserProperty
 fieldIdentifier "propSubscriptionIdentifiers" = Just PropSubscriptionIdentifier
-fieldIdentifier (c : cs) = fromConstr <$> readConstr (dataTypeOf PropUserProperty) (toUpper c : cs)
+fieldIdentifier (c : cs) = find ((== toUpper c : cs) . show) [minBound .. maxBound]
 fieldIdentifier [] = Nothing
-
-getAt :: forall r x. (Data r, Typeable x) => Int -> r -> x
-getAt i = gmapQi i (fromMaybe (error "dataSchema: field of another type") . cast)
-
-setAt :: forall r x. (Data r, Typeable x) => Int -> x -> r -> r
-setAt i x r = evalState (gmapM step r) 0
-  where
-    step :: forall d. Data d => d -> State Int d
-    step d = state \n -> (if n == i then fromMaybe d (cast x) else d, n + 1)
 
 -- Properties ------------------------------------------------------------------
 
@@ -544,13 +571,10 @@ setAt i x r = evalState (gmapM step r) 0
 class Properties r where
   schema :: Schema r
 
--- | A record that takes its schema from its 'Data' instance, by 'dataSchema'
--- of its 'def'.
-newtype ByData a = ByData a
-
--- | Implemented via 'dataSchema'.
-instance (Data a, Default a) => Properties (ByData a) where
-  schema = coerce (dataSchema (def :: a))
+-- | Implemented via 'genericSchema' of 'def'.
+instance (Generic a, Default a, GProperties (Rep a)) => Properties (Generically a) where
+  schema = coerce (genericSchema (def :: a))
+  {-# INLINE schema #-}
 
 -- | The Authentication Method is written before the Authentication Data.
 --

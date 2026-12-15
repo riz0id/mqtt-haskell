@@ -31,9 +31,9 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word8)
 
-import GHC.Generics (Generic)
+import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
-import Network.MQTT.Codec.Property (ByData (..), Properties)
+import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (ClientId, QoS (..))
 import Network.MQTT.Property (Authentication, KeepAlive, PacketSize (..),
                               ReasonString (..), ReceiveMaximum,
@@ -196,7 +196,7 @@ data ConnAckProperties = ConnAckProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
-  deriving (Properties) via ByData ConnAckProperties
+  deriving (Properties) via Generically ConnAckProperties
 
 -- | Implemented via 'defaultConnAckProperties'
 --

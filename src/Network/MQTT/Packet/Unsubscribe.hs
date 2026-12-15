@@ -16,9 +16,9 @@ import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 
-import GHC.Generics (Generic)
+import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
-import Network.MQTT.Codec.Property (ByData (..), Properties)
+import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Subscription (SubscriptionFilter)
 
@@ -45,7 +45,7 @@ newtype UnsubscribeProperties = UnsubscribeProperties
   deriving newtype (Eq, Monoid, Ord, Semigroup, Show)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
-  deriving (Properties) via ByData UnsubscribeProperties
+  deriving (Properties) via Generically UnsubscribeProperties
 
 -- | Implemented via 'defaultUnsubscribeProperties'
 --

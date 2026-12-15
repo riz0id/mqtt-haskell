@@ -15,9 +15,9 @@ import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Text (Text)
 
-import GHC.Generics (Generic)
+import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
-import Network.MQTT.Codec.Property (ByData (..), Properties)
+import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Property (Authentication, ReasonString (..))
 import Network.MQTT.ReasonCode (ReasonCode)
 
@@ -50,7 +50,7 @@ data AuthProperties = AuthProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
-  deriving (Properties) via ByData AuthProperties
+  deriving (Properties) via Generically AuthProperties
 
 -- | Implemented via 'defaultAuthProperties'
 --

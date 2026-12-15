@@ -19,7 +19,7 @@
 - `propertyIdentifierToWord8` and `word8ToPropertyIdentifier`, the identifier of a property on the wire.
 - `Authentication`, a record of the Authentication Method and Authentication Data properties, in `Network.MQTT.Property`.
 - `PacketType`, an enumeration of the control packet types, in `Network.MQTT.Packet`.
-- `Properties`, the class of the property records, in `Network.MQTT.Codec.Property`, with `propertyFields` and `parseProperties`. A record derives it with `deriving (Properties) via ByData`, which reads the record's fields through its `Data` instance: a field `propServerReference` holds the property `PropServerReference`.
+- `Properties`, the class of the property records, in `Network.MQTT.Codec.Property`, with `propertyFields` and `parseProperties`. A record derives it with `deriving (Properties) via Generically`, which reads the record's fields through its `Generic` instance: a field `propServerReference` holds the property `PropServerReference`.
 - `mqtt-haskell-bench`, a criterion benchmark suite for the codec, topics, session snapshots, the engine and the client.
 
 ### Changed

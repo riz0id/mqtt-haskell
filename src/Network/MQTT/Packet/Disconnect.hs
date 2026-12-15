@@ -16,9 +16,9 @@ import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 
-import GHC.Generics (Generic)
+import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
-import Network.MQTT.Codec.Property (ByData (..), Properties)
+import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Property (ReasonString (..), SessionExpiryInterval)
 import Network.MQTT.ReasonCode (ReasonCode)
 
@@ -58,7 +58,7 @@ data DisconnectProperties = DisconnectProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
-  deriving (Properties) via ByData DisconnectProperties
+  deriving (Properties) via Generically DisconnectProperties
 
 -- | Implemented via 'defaultDisconnectProperties'.
 --

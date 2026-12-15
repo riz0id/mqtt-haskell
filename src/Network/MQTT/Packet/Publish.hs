@@ -18,9 +18,9 @@ import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Text (Text)
 
-import GHC.Generics (Generic)
+import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
-import Network.MQTT.Codec.Property (ByData (..), Properties)
+import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (MessageExpiryInterval, SubscriptionIdentifier,
@@ -85,7 +85,7 @@ data PublishProperties = PublishProperties
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
-  deriving (Properties) via ByData PublishProperties
+  deriving (Properties) via Generically PublishProperties
 
 -- | Implemented via 'defaultPublishProperties'
 --
