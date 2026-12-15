@@ -223,22 +223,22 @@ data AuthTurn
 -- Negotiated ------------------------------------------------------------------
 
 data Negotiated = Negotiated
-  { negotiatedKeepAlive         :: KeepAlive
-  , negotiatedSendMaxPacket     :: PacketSize
-  , negotiatedReceiveMaxPacket  :: PacketSize
-  , negotiatedSendAliasMax      :: Word16
-  , negotiatedReceiveAliasMax   :: Word16
+  { negotiatedKeepAlive         :: {-# UNPACK #-} !KeepAlive
+  , negotiatedSendMaxPacket     :: {-# UNPACK #-} !PacketSize
+  , negotiatedReceiveMaxPacket  :: {-# UNPACK #-} !PacketSize
+  , negotiatedSendAliasMax      :: {-# UNPACK #-} !Word16
+  , negotiatedReceiveAliasMax   :: {-# UNPACK #-} !Word16
   , negotiatedMaxQoS            :: QoS
   , negotiatedRetainAvailable   :: Bool
   , negotiatedWildcardAvailable :: Bool
   , negotiatedSharedAvailable   :: Bool
   , negotiatedSubIdAvailable    :: Bool
-  , negotiatedAuthMethod        :: Text
+  , negotiatedAuthMethod        :: {-# UNPACK #-} !Text
     -- ^ the Authentication Method of the CONNECT; empty when it had none
-  , negotiatedReceiveQuota      :: ReceiveMaximum
-  , negotiatedServerReceiveMax  :: ReceiveMaximum
+  , negotiatedReceiveQuota      :: {-# UNPACK #-} !ReceiveMaximum
+  , negotiatedServerReceiveMax  :: {-# UNPACK #-} !ReceiveMaximum
   , negotiatedProblemInfoOff    :: Bool
-  , negotiatedConnectExpiry     :: SessionExpiryInterval
+  , negotiatedConnectExpiry     :: {-# UNPACK #-} !SessionExpiryInterval
   }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
