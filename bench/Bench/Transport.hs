@@ -43,13 +43,20 @@ loopback version inbound = do
     )
 
 -- | Decode the whole packets in what is held with these bytes, keep the rest,
--- and send the answer to each.
+-- and send the answers to them in one chunk, as a socket would deliver them.
+-- The empty chunk that ends the stream comes after it.
 serve :: ProtocolVersion -> IORef ByteString -> Chan ByteString -> ByteString -> IO ()
 serve version buffer replies bytes = do
   copied <- evaluate (ByteString.copy bytes)
   received <- atomicModifyIORef' buffer (split . (<> copied))
-  writeList2Chan replies (concatMap (answer version) received)
+  writeList2Chan replies (joined (concatMap (answer version) received))
   where
+    joined :: [ByteString] -> [ByteString]
+    joined answers = [ByteString.concat body | not (null body)] ++ take 1 end
+      where
+        body, end :: [ByteString]
+        (body, end) = break ByteString.null answers
+
     split :: ByteString -> (ByteString, [Packet])
     split held =
       case decodePacket version held of

@@ -59,6 +59,7 @@ module Network.MQTT.Engine.State
     heard,
     resumeReading,
     checkOutbound,
+    checkOutboundWith,
     forgetFlows,
     disconnectWith,
     successAck,
@@ -87,7 +88,7 @@ import Language.Haskell.TH.Syntax (Lift)
 import Nanotime (MonoTime (..), TimeDelta, timeDeltaFromNanos)
 
 import Data.Default (Default (..))
-import Network.MQTT.Codec (encodedLength)
+import Network.MQTT.Codec (PayloadCheck (..), encodedLengthWith)
 import Network.MQTT.Core (ClientId, PacketId (..), ProtocolVersion (..),
                           QoS (..))
 import Network.MQTT.Engine.Config (Config)
@@ -552,8 +553,12 @@ resumeReading engine = adjustTimers resumed engine
         }
 
 checkOutbound :: Engine -> Packet -> Maybe LocalError
-checkOutbound engine packet =
-  case encodedLength (engineVersion engine) packet of
+checkOutbound = checkOutboundWith CheckPayload
+
+-- | 'checkOutbound', with or without the check of a UTF-8 payload.
+checkOutboundWith :: PayloadCheck -> Engine -> Packet -> Maybe LocalError
+checkOutboundWith check engine packet =
+  case encodedLengthWith check (engineVersion engine) packet of
     Left err -> Just (InvalidRequest err)
     -- 'PacketSizeUnspecified' is above every size.
     Right size

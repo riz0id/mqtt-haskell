@@ -19,6 +19,7 @@ module MQTT.Client
     prop_reauthRoundTrip,
     prop_reauthHandlerThrows,
     prop_lazyPublishThrows,
+    prop_invalidPayloadRefused,
     prop_receiveMaximumOnWire,
     prop_serverCloses,
     prop_serverDisconnectReason,
@@ -76,7 +77,7 @@ import Network.MQTT (Auth (..), AuthHandler, Client (..), ClientId (..),
                      TopicAlias (..), TopicAliasMaximum (..), Transport (..),
                      closeReason, connect, disconnect, disconnectWith, publish,
                      reauthenticate, serverReference)
-import Network.MQTT.Codec (encodePacket)
+import Network.MQTT.Codec (EncodeError (..), encodePacket)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine.Output (CloseReason (..))
 import Network.MQTT.Packet (Packet (..))
@@ -134,6 +135,7 @@ tests =
                 testGroup
                   "publish"
                   [ example "lazyPublishThrows" prop_lazyPublishThrows,
+                    example "invalidPayloadRefused" prop_invalidPayloadRefused,
                     example "receiveMaximumOnWire" prop_receiveMaximumOnWire
                   ],
                 testGroup
@@ -462,6 +464,24 @@ prop_lazyPublishThrows = property do
     publishing client = do
       thrown <- within (try (publish client (message "t" "x" AtMostOnce False) {messagePayload = Payload (throw (userError "no payload"))}))
       (thrown,) <$> within (publish client (message "t" "y" AtMostOnce False))
+
+-- | A publish of a payload marked as UTF-8 that is not UTF-8 is refused; the
+-- connection stays open, and the next publish is sent.
+prop_invalidPayloadRefused :: Property
+prop_invalidPayloadRefused = property do
+  spec "v5 §3.3.2.3.2"
+  observed <- evalIO (runClient MQTT50 (resuming MQTT50 False def) (options MQTT50) publishing)
+  fmap fst (observedValue observed) === Just (Just (Left (InvalidRequest (PayloadNotUtf8 "Payload"))))
+  fmap snd (observedValue observed) === Just (Just (Right Sent))
+  observedReason observed === Nothing
+  where
+    publishing :: Client -> IO (Maybe (Either LocalError PublishResult), Maybe (Either LocalError PublishResult))
+    publishing client = do
+      refused <- within (publish client (marked (message "t" (ByteString.pack [0x61, 0xFF]) AtMostOnce False)))
+      (refused,) <$> within (publish client (marked (message "t" "y" AtMostOnce False)))
+
+    marked :: Message Topic Publish.PublishProperties -> Message Topic Publish.PublishProperties
+    marked m = m {messageProperties = (messageProperties m) {Publish.propPayloadFormatIndicator = True}}
 
 -- | What 'prop_receiveMaximumOnWire' saw.
 data OnWire = OnWire

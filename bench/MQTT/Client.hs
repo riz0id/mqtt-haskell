@@ -1,13 +1,15 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Benchmarks for "Network.MQTT.Client" over 'loopback': the whole
--- connection, and a publish or a receive through the engine and its threads.
+-- connection, and a publish or a receive through the engine and its threads,
+-- with bursts of publishes and publishes of a large UTF-8 payload.
 -- Also the writer's batches, concatenated or filled into its buffer.
 module MQTT.Client
   ( benchmarks,
   )
 where
 
+import Control.Concurrent.Async (forConcurrently_)
 import Control.DeepSeq (NFData (..), rwhnf)
 import Control.Monad (void)
 import Criterion.Main (Benchmark, Benchmarkable, bench, bgroup, env, nf,
@@ -15,6 +17,8 @@ import Criterion.Main (Benchmark, Benchmarkable, bench, bgroup, env, nf,
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Int (Int64)
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 
 import Bench.Fixtures (encoded, expect, fixture, message, publishOf,
                        publishWith)
@@ -25,15 +29,23 @@ import Network.MQTT.Client.WriteBuffer (WriteBuffer, fillWriteBuffer,
                                         newWriteBuffer)
 import Network.MQTT.Codec (encodeFrame)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
+import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
-import Network.MQTT.Packet.Publish (Publish (..))
+import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
+import Network.MQTT.Topic (Topic)
 
 benchmarks :: Benchmark
 benchmarks =
   bgroup
     "Client"
     [ bench "connect" (whnfIO (opened ByteString.empty >>= disconnect . connectionClient)),
-      bgroup "publish" [bench (qosName qos) (connectedFor (const ByteString.empty) (\c -> publish (connectionClient c) (message qos "21.5"))) | qos <- [minBound .. maxBound]],
+      bgroup
+        "publish"
+        ( [bench (qosName qos) (connectedFor (const ByteString.empty) (\c -> publish (connectionClient c) (message qos "21.5"))) | qos <- [minBound .. maxBound]]
+            ++ [ bgroup "burst" [bench (qosName qos) (connectedFor (const ByteString.empty) (burst qos)) | qos <- [AtMostOnce, AtLeastOnce]],
+                 bgroup "utf8" [bench name (connectedFor (const ByteString.empty) (\c -> publish (connectionClient c) (utf8Message marked))) | (name, marked) <- [("marked", True), ("unmarked", False)]]
+               ]
+        ),
       bgroup "receive" [bench (qosName qos) (connectedFor (inbound qos) received) | qos <- [AtMostOnce, AtLeastOnce]],
       bgroup "batch" [bgroup name (map (batch size) [1, 10, 100]) | (name, size) <- [("4B", 4), ("4KiB", 4096)]]
     ]
@@ -43,10 +55,27 @@ benchmarks =
     connectedFor :: NFData a => (Int64 -> ByteString) -> (Connection -> IO a) -> Benchmarkable
     connectedFor sent = perBatchEnvWithCleanup (opened . sent) (const (disconnect . connectionClient))
 
+    -- A hundred publishes at this QoS from threads of their own, at once.
+    burst :: QoS -> Connection -> IO ()
+    burst qos c = forConcurrently_ [1 .. 100 :: Int] \_ -> publish (connectionClient c) (message qos "21.5")
+
     -- The first receive of a batch releases the server's publishes, so the
     -- whole of their way to the application is measured.
     received :: Connection -> IO ()
     received c = connectionRelease c >> void (receive (connectionClient c))
+
+-- | A QoS 1 message of 1 MiB of mixed multi-byte text, marked as UTF-8 or
+-- not.
+utf8Message :: Bool -> Message Topic PublishProperties
+utf8Message marked =
+  m {messageProperties = (messageProperties m) {propPayloadFormatIndicator = marked}}
+  where
+    m :: Message Topic PublishProperties
+    m = message AtLeastOnce (Payload utf8Payload)
+
+utf8Payload :: ByteString
+utf8Payload = Text.encodeUtf8 (Text.replicate (1048576 `div` 6) "a\233\8364")
+{-# NOINLINE utf8Payload #-}
 
 -- | A client, and the action that releases what its server holds back.
 data Connection = Connection

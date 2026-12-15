@@ -35,7 +35,8 @@ fillWriteBuffer (WriteBuffer ref) chunks = do
   where
     fill :: ForeignPtr Word8 -> Int -> Int -> BufferWriter -> IO ByteString
     fill buffer capacity used writer = do
-      (written, next) <- withForeignPtr buffer \ptr -> writer (ptr `plusPtr` used) (capacity - used)
+      (written, next) <- withForeignPtr buffer \ptr ->
+        writer (ptr `plusPtr` used) (capacity - used)
       case next of
         Done -> do
           writeIORef ref (buffer, capacity)

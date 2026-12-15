@@ -21,6 +21,7 @@
 - `PacketType`, an enumeration of the control packet types, in `Network.MQTT.Packet`.
 - `Properties`, the class of the property records, in `Network.MQTT.Codec.Property`, with `propertyFields` and `parseProperties`. A record derives it with `deriving (Properties) via Generically`, which reads the record's fields through its `Generic` instance: a field `propServerReference` holds the property `PropServerReference`.
 - `mqtt-haskell-bench`, a criterion benchmark suite for the codec, topics, session snapshots, the engine and the client.
+- `PayloadCheck`, `encodeFrameWith` and `encodedLengthWith` in `Network.MQTT.Codec`, which encode with or without the check that a payload marked as UTF-8 is valid UTF-8, and `checkOutboundWith` in `Network.MQTT.Engine.State`.
 
 ### Changed
 
@@ -37,6 +38,7 @@
 - `ConnectProperties`, `ConnAckProperties` and `AuthProperties` hold the Authentication Method and Authentication Data in one field, `propAuthentication :: Authentication`. `propAuthenticationMethod` and `propAuthenticationData` are fields of `Authentication`.
 - `DecodeResult` is defined in `Network.MQTT.Codec.Packet`. `Network.MQTT` and `Network.MQTT.Codec` still export it; `Network.MQTT.Codec.Error` does not.
 - The writer thread encodes each batch into one buffer that it reuses for the whole connection, `Network.MQTT.Client.WriteBuffer`, rather than into new memory for each batch. The bytes given to `transportSend` are valid only until it returns: a transport that keeps them must copy them with `Data.ByteString.copy`.
+- The client checks a payload marked as UTF-8 once for each publish, when the engine accepts it, rather than in every encode of the PUBLISH.
 - `engineInFlight` is an `IntMap InFlight` keyed in flight order, and `totalsInUse` maps each packet identifier to its key there. `findInFlight`, `removeFlight` and `adjustFlight` take a packet identifier, so an acknowledgement finds its flow in logarithmic time rather than by a search of every flow in flight.
 
 ### Fixed

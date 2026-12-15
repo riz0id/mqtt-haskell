@@ -9,6 +9,8 @@ module MQTT.Codec.Packet
     prop_roundTrip,
     prop_prefixNeedsMore,
     prop_encodedLengthAgrees,
+    prop_trustAgrees,
+    prop_trustSkipsPayload,
     prop_frameSizeAgrees,
     prop_framePieces,
     prop_decodeTotal,
@@ -34,15 +36,22 @@ import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Codec
-import Network.MQTT.Core (ProtocolVersion (..), qosToWord8)
+import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), QoS (..),
+                          qosToWord8)
+import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
+import Network.MQTT.Packet.Connect (Connect (..))
+import Network.MQTT.Packet.Connect qualified as Connect
+import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
+import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
+import Network.MQTT.Property (KeepAlive (..))
 import Network.MQTT.Subscription (RetainHandling, SubscribeOptions (..),
                                   Subscription (..), SubscriptionFilter (..))
 import Test.Gen.Core (genBytes, genPacketId, genSmallBytes, genVersion)
 import Test.Gen.Packet (Versioned (..), genPacket, genSubscribeOptions,
                         genVersioned, packetName)
-import Test.Tree (hex, prop, spec, stages)
+import Test.Tree (example, hex, prop, spec, stages)
 import Test.Vectors.Golden qualified as Golden
 import Test.Vectors.Malformed qualified as Malformed
 import Test.Vectors.Rejected qualified as Rejected
@@ -59,6 +68,8 @@ tests =
         "framing"
         [ prop "prefixNeedsMore" prop_prefixNeedsMore,
           prop "encodedLengthAgrees" prop_encodedLengthAgrees,
+          prop "trustAgrees" prop_trustAgrees,
+          example "trustSkipsPayload" prop_trustSkipsPayload,
           prop "frameSizeAgrees" prop_frameSizeAgrees,
           prop "framePieces" prop_framePieces,
           prop "decodeTotal" prop_decodeTotal,
@@ -113,6 +124,32 @@ prop_encodedLengthAgrees :: Property
 prop_encodedLengthAgrees = withTests 1000 $ property do
   (v, p, bs) <- encoded
   encodedLength v p === Right (ByteString.length bs)
+
+-- | Trusting the payload changes nothing for a packet that encodes.
+prop_trustAgrees :: Property
+prop_trustAgrees = withTests 1000 $ property do
+  (v, p, bs) <- encoded
+  (ByteString.concat <$> encodeFrameWith TrustPayload v p) === Right bs
+
+-- | A payload marked as UTF-8 that is not UTF-8, in a PUBLISH or in a
+-- CONNECT's Will, is refused when it is checked, and encodes when it is
+-- trusted.
+prop_trustSkipsPayload :: Property
+prop_trustSkipsPayload = property do
+  map (refusal . encodedLengthWith CheckPayload MQTT50) packets === [Just (PayloadNotUtf8 "Payload"), Just (PayloadNotUtf8 "Will Payload")]
+  map (refusal . encodedLengthWith TrustPayload MQTT50) packets === [Nothing, Nothing]
+  where
+    packets :: [Packet]
+    packets =
+      [ PublishPacket (Publish False Nothing (invalid (Named "t") def {Publish.propPayloadFormatIndicator = True})),
+        ConnectPacket (Connect MQTT50 True KeepAliveDisabled (ClientId "c") (Just (invalid "w" def {Connect.propPayloadFormatIndicator = True})) Nothing Nothing def)
+      ]
+
+    invalid :: topic -> p -> Message topic p
+    invalid topic = Message topic (Payload (ByteString.pack [0xFF])) AtMostOnce False
+
+    refusal :: Either EncodeError Int -> Maybe EncodeError
+    refusal = either Just (const Nothing)
 
 -- | 'frameSize' reads the whole packet's length from its fixed header, and
 -- gives nothing while the header is incomplete.

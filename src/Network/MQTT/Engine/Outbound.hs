@@ -28,6 +28,7 @@ import Data.Maybe (fromMaybe, isNothing)
 import Data.Sequence qualified as Seq
 import Nanotime (MonoTime)
 
+import Network.MQTT.Codec (PayloadCheck (..))
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..),
                           integralToPacketId)
 import Network.MQTT.Diagnostics (ProtocolError (..))
@@ -175,7 +176,8 @@ aliased engine publish = find (fits . fst) candidates
     withTopic :: PublishTopic -> Publish
     withTopic topic = publish {publishMessage = message {messageTopic = topic}}
 
-    fits p = isNothing (checkOutbound engine (PublishPacket p))
+    -- The payload was checked before the alias was chosen.
+    fits p = isNothing (checkOutboundWith TrustPayload engine (PublishPacket p))
 
 -- | The lowest packet identifier not in use. The identifiers in use, in
 -- order, hold @i + 1@ at index @i@ up to the first gap, which bisection finds.
@@ -366,12 +368,14 @@ resendPublish packetId = do
           aged <- agedPublish (ageSent wait (remainingExpiry engine deadline)) resent
           wired aged
 
-        -- A resend was last checked under another connection's limits.
+        -- A resend was last checked under another connection's limits. Its
+        -- payload was checked when it was first published, or when its
+        -- session was loaded.
         wired :: Publish -> Either LocalError (Publish, Map Topic TopicAlias)
         wired aged =
           case aliased engine aged of
             Just withAlias -> Right withAlias
-            Nothing -> maybe (Right (aged, engineAliasSend engine)) Left (checkOutbound engine (PublishPacket aged))
+            Nothing -> maybe (Right (aged, engineAliasSend engine)) Left (checkOutboundWith TrustPayload engine (PublishPacket aged))
 
 receivePubAck :: Ack -> Transition ()
 receivePubAck ack = do

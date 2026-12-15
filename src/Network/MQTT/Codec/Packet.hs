@@ -2,15 +2,19 @@
 
 module Network.MQTT.Codec.Packet
   (
+    PayloadCheck (..),
     encodePacket,
     encodedLength,
+    encodedLengthWith,
     encodeFrame,
+    encodeFrameWith,
     DecodeResult,
     decodePacket,
     frameSize
   )
 where
 
+import Control.DeepSeq (NFData)
 import Control.Monad (guard, unless, when)
 import Control.Monad.Except (MonadError (..), liftEither)
 import Control.Monad.Trans.Class (lift)
@@ -21,12 +25,16 @@ import Data.Bifunctor (first)
 import Data.Bits (shiftL, shiftR, testBit, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust, isNothing, maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word16, Word8)
+
+import GHC.Generics (Generic)
+import Language.Haskell.TH.Syntax (Lift)
 
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
 import Network.MQTT.Codec.Primitive (Parsed (..), Parser, decodeVarInt,
@@ -67,30 +75,46 @@ import Network.MQTT.Subscription (RetainHandling (..), SharedFilter (..),
 import Network.MQTT.Topic (Topic (..), mkTopicName, renderTopicFilter,
                            renderTopicName)
 
+-- | Whether an encode checks that a payload marked as UTF-8 is valid UTF-8.
+data PayloadCheck
+  = CheckPayload
+  | TrustPayload
+    -- ^ the payload was checked before
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving anyclass (NFData)
+
 encodePacket :: ProtocolVersion -> Packet -> Either EncodeError ByteString
 encodePacket v pkt = ByteString.concat <$> encodeFrame v pkt
 
 -- | The encoded length of a packet, checked as 'encodePacket' checks it, but
 -- without building the bytes.
 encodedLength :: ProtocolVersion -> Packet -> Either EncodeError Int
-encodedLength v pkt = sum . map ByteString.length <$> encodeFrame v pkt
+encodedLength = encodedLengthWith CheckPayload
+
+-- | 'encodedLength', with or without the check of a UTF-8 payload.
+encodedLengthWith :: PayloadCheck -> ProtocolVersion -> Packet -> Either EncodeError Int
+encodedLengthWith check v pkt = sum . map ByteString.length <$> encodeFrameWith check v pkt
 
 -- | The packet in pieces: the fixed header byte, the Remaining Length, then
 -- the body.
 encodeFrame :: MonadError EncodeError m => ProtocolVersion -> Packet -> m [ByteString]
-encodeFrame v pkt = do
-  (header, chunks) <- encodeBody v pkt
+encodeFrame = encodeFrameWith CheckPayload
+
+-- | 'encodeFrame', with or without the check of a UTF-8 payload.
+encodeFrameWith :: MonadError EncodeError m => PayloadCheck -> ProtocolVersion -> Packet -> m [ByteString]
+encodeFrameWith check v pkt = do
+  (header, chunks) <- encodeBody check v pkt
   len <- remainingLength (sum (map ByteString.length chunks))
   pure (ByteString.singleton header : len : chunks)
 
 remainingLength :: MonadError EncodeError m => Int -> m ByteString
 remainingLength n = maybe (throwError (RemainingLengthTooLarge n)) pure (encodeVarInt n)
 
-encodeBody :: MonadError EncodeError m => ProtocolVersion -> Packet -> m (Word8, [ByteString])
-encodeBody v pkt = case pkt of
-  ConnectPacket c     -> (0x10,) <$> encodeConnect v c
+encodeBody :: MonadError EncodeError m => PayloadCheck -> ProtocolVersion -> Packet -> m (Word8, [ByteString])
+encodeBody check v pkt = case pkt of
+  ConnectPacket c     -> (0x10,) <$> encodeConnect check v c
   ConnAckPacket c     -> (0x20,) <$> encodeConnAck v c
-  PublishPacket p     -> encodePublish v p
+  PublishPacket p     -> encodePublish check v p
   PubAckPacket a      -> (0x40,) <$> encodeAck v "PUBACK" a
   PubRecPacket a      -> (0x50,) <$> encodeAck v "PUBREC" a
   PubRelPacket a      -> (0x62,) <$> encodeAck v "PUBREL" a
@@ -104,8 +128,8 @@ encodeBody v pkt = case pkt of
   DisconnectPacket d  -> (0xE0,) <$> encodeDisconnect v d
   AuthPacket a        -> (0xF0,) <$> encodeAuth v a
 
-encodeConnect :: MonadError EncodeError m => ProtocolVersion -> Connect -> m [ByteString]
-encodeConnect v c = do
+encodeConnect :: MonadError EncodeError m => PayloadCheck -> ProtocolVersion -> Connect -> m [ByteString]
+encodeConnect check v c = do
   when (connectVersion c /= v) (throwError (VersionMismatch "CONNECT protocol version"))
   when (v == MQTT311 && isJust (connectPassword c) && isNothing (connectUserName c)) $
     throwError (UnsupportedInV311 "Password without User Name")
@@ -145,6 +169,7 @@ encodeConnect v c = do
       wprops <- putProperties v "Will Properties" wire
       checkResponseTopic (Connect.propResponseTopic wire)
       checkMessageProperties
+        check
         "Will Payload"
         (getPayload (messagePayload m))
         (Connect.propPayloadFormatIndicator wire)
@@ -166,8 +191,8 @@ encodeConnAck v c = do
       props
     ]
 
-encodePublish :: MonadError EncodeError m => ProtocolVersion -> Publish -> m (Word8, [ByteString])
-encodePublish v p = do
+encodePublish :: MonadError EncodeError m => PayloadCheck -> ProtocolVersion -> Publish -> m (Word8, [ByteString])
+encodePublish check v p = do
   pid <- case (qos, publishPacketId p) of
     (AtMostOnce, Nothing) -> pure []
     (AtMostOnce, Just _) -> throwError (EncodeViolation Qos0PublishWithPacketId)
@@ -178,6 +203,7 @@ encodePublish v p = do
   props <- putPropertiesWith publishSchema v "PUBLISH Properties" (fromMaybe NoTopicAlias (aliasOf (messageTopic m)), props0)
   checkResponseTopic (Publish.propResponseTopic props0)
   checkMessageProperties
+    check
     "Payload"
     (getPayload (messagePayload m))
     (Publish.propPayloadFormatIndicator props0)
@@ -361,9 +387,10 @@ checkResponseTopic = mapM_ check
 
 checkMessageProperties ::
   MonadError EncodeError m =>
-  Text -> ByteString -> Bool -> m ()
-checkMessageProperties payloadName payload payloadFormat =
-  when (payloadFormat && not (ByteString.isValidUtf8 payload)) (throwError (PayloadNotUtf8 payloadName))
+  PayloadCheck -> Text -> ByteString -> Bool -> m ()
+checkMessageProperties check payloadName payload payloadFormat =
+  when (check == CheckPayload && payloadFormat && not (ByteString.isValidUtf8 payload)) $
+    throwError (PayloadNotUtf8 payloadName)
 
 requireSuccessV311 :: MonadError EncodeError m => Text -> ReasonCode -> m ()
 requireSuccessV311 field (ReasonCode rc) =
