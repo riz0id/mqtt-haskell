@@ -72,7 +72,7 @@ newtype ReasonCode = ReasonCode
   { getReasonCode :: Word8 }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
-  deriving newtype (Bounded, Enum, Hashable)
+  deriving newtype (Bounded, Enum, Hashable, Read)
 
 -- | Reason code 0x00, Success (v5 Table 2-6).
 pattern ReasonSuccess :: ReasonCode

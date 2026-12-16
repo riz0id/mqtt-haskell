@@ -15,6 +15,7 @@ import Hedgehog (Gen, Property, PropertyT, annotate, evalEither, forAll,
                  property, withTests, (===))
 import Test.Tasty (TestTree, testGroup)
 
+import Network.MQTT.Codec.Encoding (encodingToByteString)
 import Network.MQTT.Codec.Primitive (parseWhole)
 import Network.MQTT.Codec.Property (Properties (..), Schema (..), encodeFields,
                                     fieldProperty, parseProperties,
@@ -127,7 +128,7 @@ prop_fieldsRoundTrip = withTests 1000 $ property do
     roundTrip :: (Eq p, Properties p, Show p) => String -> Gen p -> PropertyT IO ()
     roundTrip name gen = do
       p <- forAll gen
-      encoded <- evalEither (propertyFields p >>= encodeFields (Text.pack name))
+      encoded <- encodingToByteString <$> evalEither (propertyFields p >>= encodeFields (Text.pack name))
       annotate (name <> ": " <> hex encoded)
       parseWhole parseProperties encoded === Right p
 

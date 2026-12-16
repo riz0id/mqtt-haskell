@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {-# LANGUAGE DerivingVia #-}
 
 module Network.MQTT.Packet.Auth
@@ -12,13 +14,14 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.Data (Data)
+import Data.Aeson.Types (FromJSON (..), ToJSON (..), object, withObject, (.!=), (.:?))
 import Data.Default (Default (..))
 import Data.Text (Text)
 
 import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Property (Properties)
-import Network.MQTT.Property (Authentication, ReasonString (..))
+import Network.MQTT.Property (Authentication, ReasonString (..), omitDefault)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- Auth ------------------------------------------------------------------------
@@ -30,7 +33,7 @@ data Auth = Auth
   , authProperties :: AuthProperties
     -- ^ authentication method and data, plus other MQTT 5.0 properties
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- AuthProperties --------------------------------------------------------------
@@ -48,7 +51,7 @@ data AuthProperties = AuthProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
   deriving (Properties) via Generically AuthProperties
 
@@ -57,6 +60,22 @@ data AuthProperties = AuthProperties
 -- @since 1.0.0
 instance Default AuthProperties where
   def = defaultAuthProperties
+
+-- | @since 1.0.0
+instance ToJSON AuthProperties where
+  toJSON r =
+    object
+      ( omitDefault "propAuthentication" (propAuthentication def) (propAuthentication r)
+          <> omitDefault "propReasonString" (propReasonString def) (propReasonString r)
+          <> omitDefault "propUserProperties" (propUserProperties def) (propUserProperties r)
+      )
+-- | @since 1.0.0
+instance FromJSON AuthProperties where
+  parseJSON = withObject "AuthProperties" \o ->
+    AuthProperties
+      <$> (o .:? "propAuthentication" .!= propAuthentication def)
+      <*> (o .:? "propReasonString" .!= propReasonString def)
+      <*> (o .:? "propUserProperties" .!= propUserProperties def)
 
 -- AuthProperties - Basic Operations -------------------------------------------
 

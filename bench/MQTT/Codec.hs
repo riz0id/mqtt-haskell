@@ -13,7 +13,8 @@ import Data.ByteString qualified as ByteString
 import Bench.Fixtures (encoded, fixture, packets, publishOf,
                        publishWithUserProps, versionName, versions)
 import Network.MQTT.Codec (EncodeError, Parsed (..), decodePacket, encodeFrame,
-                           encodePacket, encodedLength, frameSize)
+                           encodePacket, encodedLength, encodingToByteString,
+                           frameSize)
 import Network.MQTT.Core (ProtocolVersion (..))
 import Network.MQTT.Packet (Packet)
 
@@ -45,7 +46,7 @@ lengths version =
   bgroup
     (versionName version)
     [ fixture "encodedLength" packet (nf (encodedLength version)),
-      fixture "encodeFrame" packet (nf (encodeFrame @(Either EncodeError) version)),
+      fixture "encodeFrame" packet (nf (fmap encodingToByteString . encodeFrame @(Either EncodeError) version)),
       fixture "encodePacket" packet (nf (encodePacket version))
     ]
   where

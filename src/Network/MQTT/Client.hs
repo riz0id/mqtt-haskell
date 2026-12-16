@@ -455,7 +455,7 @@ data PublishResult
     -- ^ QoS 1 PUBACK with a reason code below 0x80, or QoS 2 PUBCOMP
   | Rejected ReasonCode
     -- ^ PUBACK or PUBREC with a reason code of 0x80 or more
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | What 'receive' throws once the connection has closed and nothing is left.

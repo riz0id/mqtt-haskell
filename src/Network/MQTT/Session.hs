@@ -85,7 +85,7 @@ data SnapshotError
     -- ^ the session is of the other protocol version
   | SnapshotMalformed Text
     -- ^ the bytes are not a snapshot of this format
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 formatVersion :: Word8

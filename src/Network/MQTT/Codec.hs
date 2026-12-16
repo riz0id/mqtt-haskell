@@ -11,6 +11,9 @@ module Network.MQTT.Codec
     -- * EncodeError
     EncodeError (..),
     PayloadCheck (..),
+    -- * Encoding
+    Encoding (..),
+    encodingToByteString,
     encodePacket,
     encodedLength,
     encodedLengthWith,
@@ -21,6 +24,7 @@ module Network.MQTT.Codec
   )
 where
 
+import Network.MQTT.Codec.Encoding (Encoding (..), encodingToByteString)
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..),
                                  Parsed (..), decodeErrorReason)
 import Network.MQTT.Codec.Packet (DecodeResult, PayloadCheck (..), decodePacket,

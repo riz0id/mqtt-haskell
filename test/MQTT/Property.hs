@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {- HLINT ignore "Monoid law, left identity" -}
 {- HLINT ignore "Monoid law, right identity" -}
 
@@ -10,28 +12,39 @@ module MQTT.Property
     prop_receiveMaximumRange,
     prop_subscriptionIdentifierRange,
     prop_reasonStringMonoid,
+    prop_jsonRejectsInvalid,
   )
 where
 
+import Data.Aeson (eitherDecode)
+import Data.Either (isLeft)
 import Data.Word (Word32)
-import Hedgehog (Gen, Property, forAll, property, withTests, (===))
+import Hedgehog (Gen, Property, assert, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Property (MessageExpiryInterval (..), PacketSize (..),
-                              PropertyIdentifier, ReasonString (..),
-                              ReceiveMaximum (..), SubscriptionIdentifier (..),
+import Network.MQTT.Property (Authentication, MessageExpiryInterval (..),
+                              PacketSize (..), PropertyIdentifier,
+                              ReasonString (..), ReceiveMaximum (..),
+                              SubscriptionIdentifier (..), TopicAlias,
                               integralToMessageExpiryInterval,
                               integralToReceiveMaximum,
                               integralToSubscriptionIdentifier,
                               mkReceiveMaximum, mkSubscriptionIdentifier,
                               packetSizeToWord32, word32ToPacketSize)
-import Test.Gen.Core (enumerated, genAround, genSmallText)
-import Test.Gen.Property (genKeepAlive, genMessageExpiry, genPacketSize,
-                          genReceiveMaximum, genSessionExpiry,
-                          genSubscriptionIdentifier, genTopicAlias)
-import Test.Laws (laws)
+import Test.Gen.Core (enumerated, genAround, genClientId, genQoS,
+                      genSmallText)
+import Test.Gen.Property (genAckProperties, genAuthProperties,
+                          genAuthentication, genConnAckProperties,
+                          genConnectProperties, genDisconnectProperties,
+                          genKeepAlive, genMessageExpiry, genPacketSize,
+                          genPublishProperties, genReceiveMaximum,
+                          genSessionExpiry, genSubscribeProperties,
+                          genSubscriptionIdentifier, genTopicAlias,
+                          genUnsubscribeProperties, genWillProperties)
+import Test.Gen.Topic (genTopicName)
+import Test.Laws (jsonRoundTrip, laws)
 import Test.Tree (prop)
 
 --------------------------------------------------------------------------------
@@ -52,8 +65,47 @@ tests =
       prop "messageExpiryRange" prop_messageExpiryRange,
       prop "receiveMaximumRange" prop_receiveMaximumRange,
       prop "subscriptionIdentifierRange" prop_subscriptionIdentifierRange,
-      prop "reasonStringMonoid" prop_reasonStringMonoid
+      prop "reasonStringMonoid" prop_reasonStringMonoid,
+      jsonTests
     ]
+
+-- | Every type with a JSON instance round-trips, and invalid JSON is rejected.
+jsonTests :: TestTree
+jsonTests =
+  testGroup
+    "JSON"
+    [ jsonRoundTrip "PropertyIdentifier" (enumerated :: Gen PropertyIdentifier),
+      jsonRoundTrip "PacketSize" genPacketSize,
+      jsonRoundTrip "SessionExpiryInterval" genSessionExpiry,
+      jsonRoundTrip "KeepAlive" genKeepAlive,
+      jsonRoundTrip "MessageExpiryInterval" genMessageExpiry,
+      jsonRoundTrip "TopicAlias" genTopicAlias,
+      jsonRoundTrip "ReceiveMaximum" genReceiveMaximum,
+      jsonRoundTrip "SubscriptionIdentifier" genSubscriptionIdentifier,
+      jsonRoundTrip "Authentication" genAuthentication,
+      jsonRoundTrip "QoS" genQoS,
+      jsonRoundTrip "ClientId" genClientId,
+      jsonRoundTrip "Topic" genTopicName,
+      jsonRoundTrip "AckProperties" genAckProperties,
+      jsonRoundTrip "AuthProperties" genAuthProperties,
+      jsonRoundTrip "ConnAckProperties" genConnAckProperties,
+      jsonRoundTrip "ConnectProperties" genConnectProperties,
+      jsonRoundTrip "WillProperties" genWillProperties,
+      jsonRoundTrip "DisconnectProperties" genDisconnectProperties,
+      jsonRoundTrip "PublishProperties" genPublishProperties,
+      jsonRoundTrip "SubscribeProperties" genSubscribeProperties,
+      jsonRoundTrip "UnsubscribeProperties" genUnsubscribeProperties,
+      prop "jsonRejectsInvalid" prop_jsonRejectsInvalid
+    ]
+
+-- | Zero where the wire forbids it, an out-of-range Subscription Identifier,
+-- and Authentication Data that is not base64, all fail to decode.
+prop_jsonRejectsInvalid :: Property
+prop_jsonRejectsInvalid = withTests 1 $ property do
+  assert (isLeft (eitherDecode "0" :: Either String TopicAlias))
+  assert (isLeft (eitherDecode "0" :: Either String ReceiveMaximum))
+  assert (isLeft (eitherDecode "268435456" :: Either String SubscriptionIdentifier))
+  assert (isLeft (eitherDecode "{\"propAuthenticationData\":\"!!\"}" :: Either String Authentication))
 
 -- | On the wire 0 means no Maximum Packet Size; every other value is one.
 prop_packetSizeWire :: Property

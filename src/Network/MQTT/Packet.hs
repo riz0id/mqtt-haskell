@@ -42,5 +42,5 @@ data Packet
   | PingRespPacket
   | DisconnectPacket Disconnect
   | AuthPacket Auth
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)

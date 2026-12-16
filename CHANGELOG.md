@@ -22,8 +22,12 @@
 - `Properties`, the class of the property records, in `Network.MQTT.Codec.Property`, with `propertyFields` and `parseProperties`. A record derives it with `deriving (Properties) via Generically`, which reads the record's fields through its `Generic` instance: a field `propServerReference` holds the property `PropServerReference`.
 - `mqtt-haskell-bench`, a criterion benchmark suite for the codec, topics, session snapshots, the engine and the client.
 - `PayloadCheck`, `encodeFrameWith` and `encodedLengthWith` in `Network.MQTT.Codec`, which encode with or without the check that a payload marked as UTF-8 is valid UTF-8, and `checkOutboundWith` in `Network.MQTT.Engine.State`.
+- `ToJSON` and `FromJSON` instances (from `aeson`) for the property types, the `*Properties` records of each packet, and the `QoS`, `ClientId` and `Topic` fields they use. Records omit fields equal to their default, and decoding validates values through the smart constructors, so a zero `TopicAlias` or `ReceiveMaximum` fails to decode. Authentication Data and Correlation Data are base64 text.
 
 ### Changed
+
+- A PUBLISH is built into bytes once, by the writer. Its encoded length is known without them, so validating a packet and measuring it no longer build its bytes. `Network.MQTT.Codec.Encoding` adds `Encoding`, its length and lazy builder, and `encodingToByteString`. `encodeFrame` and `encodeFrameWith` return an `Encoding`; `encodePacket` is unchanged. `fillWriteBuffer` takes an `Encoding`; `putString`, `putBinary`, `putStringPair` and the property encoders return an `Encoding`; `encodeFields` returns one.
+- Sending a packet evaluates all of its lazy values in the calling thread, so a bottom in a field that only the bytes read is thrown there rather than in the writer thread.
 
 - `DecodeError` is `MalformedPacket Text | ProtocolViolation ProtocolError`. `ErrorClass` is removed; use `decodeErrorReason` for the Reason Code.
 - `ClosedProtocolError` carries a `ProtocolError`, not a Reason Code and text. `ClosedAuthFailed` carries an `AuthFailure`.

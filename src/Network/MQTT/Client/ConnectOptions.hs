@@ -29,7 +29,7 @@ import Network.MQTT.Topic (Topic)
 data SessionPolicy
   = CleanSession
   | PersistentSession Word32
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 type AuthHandler = Auth -> IO Auth

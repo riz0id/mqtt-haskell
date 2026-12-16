@@ -53,7 +53,7 @@ discardSession engine =
 data SavedFlow
   = SavedPublish PublishWait PacketId (Message Topic PublishProperties)
   | SavedRelease PacketId
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 savedFlows :: Engine -> [SavedFlow]
@@ -78,7 +78,7 @@ data Snapshot = Snapshot
   , snapshotFlows    :: [SavedFlow]
   , snapshotInbound  :: [PacketId]
   }
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | The session to keep, when the engine holds one that outlives its

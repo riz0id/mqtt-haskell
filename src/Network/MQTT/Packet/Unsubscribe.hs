@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {-# LANGUAGE DerivingVia #-}
 
 module Network.MQTT.Packet.Unsubscribe
@@ -12,6 +14,7 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.Data (Data)
+import Data.Aeson.Types (FromJSON (..), ToJSON (..), object, withObject, (.!=), (.:?))
 import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
@@ -20,6 +23,7 @@ import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (PacketId)
+import Network.MQTT.Property (omitDefault)
 import Network.MQTT.Subscription (SubscriptionFilter)
 
 -- Unsubscribe -----------------------------------------------------------------
@@ -33,7 +37,7 @@ data Unsubscribe = Unsubscribe
   , unsubscribeFilters    :: NonEmpty SubscriptionFilter
     -- ^ at least one filter to remove
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- UnsubscribeProperties -------------------------------------------------------
@@ -42,7 +46,7 @@ data Unsubscribe = Unsubscribe
 -- MQTT 3.1.1 has no UNSUBSCRIBE properties (v3 §3.10.2).
 newtype UnsubscribeProperties = UnsubscribeProperties
   { propUserProperties :: [(Text, Text)] }
-  deriving newtype (Eq, Monoid, Ord, Semigroup, Show)
+  deriving newtype (Eq, Monoid, Ord, Read, Semigroup, Show)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
   deriving (Properties) via Generically UnsubscribeProperties
@@ -52,6 +56,17 @@ newtype UnsubscribeProperties = UnsubscribeProperties
 -- @since 1.0.0
 instance Default UnsubscribeProperties where
   def = defaultUnsubscribeProperties
+
+-- | @since 1.0.0
+instance ToJSON UnsubscribeProperties where
+  toJSON r =
+    object (omitDefault "propUserProperties" (propUserProperties def) (propUserProperties r))
+
+-- | @since 1.0.0
+instance FromJSON UnsubscribeProperties where
+  parseJSON = withObject "UnsubscribeProperties" \o ->
+    UnsubscribeProperties
+      <$> (o .:? "propUserProperties" .!= propUserProperties def)
 
 -- UnsubscribeProperties - Basic Operations ------------------------------------
 

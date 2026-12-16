@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {-# LANGUAGE DerivingVia #-}
 
 module Network.MQTT.Packet.Subscribe
@@ -12,6 +14,7 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.Data (Data)
+import Data.Aeson.Types (FromJSON (..), ToJSON (..), object, withObject, (.!=), (.:?))
 import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
@@ -20,7 +23,7 @@ import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (PacketId)
-import Network.MQTT.Property (SubscriptionIdentifier)
+import Network.MQTT.Property (SubscriptionIdentifier, omitDefault)
 import Network.MQTT.Subscription (Subscription)
 
 -- Subscribe -------------------------------------------------------------------
@@ -34,7 +37,7 @@ data Subscribe = Subscribe
   , subscribeSubscriptions :: NonEmpty Subscription
     -- ^ at least one filter with its options
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- SubscribeProperties ---------------------------------------------------------
@@ -52,7 +55,7 @@ data SubscribeProperties = SubscribeProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
   deriving (Properties) via Generically SubscribeProperties
 
@@ -61,6 +64,21 @@ data SubscribeProperties = SubscribeProperties
 -- @since 1.0.0
 instance Default SubscribeProperties where
   def = defaultSubscribeProperties
+
+-- | @since 1.0.0
+instance ToJSON SubscribeProperties where
+  toJSON r =
+    object
+      ( omitDefault "propSubscriptionIdentifier" (propSubscriptionIdentifier def) (propSubscriptionIdentifier r)
+          <> omitDefault "propUserProperties" (propUserProperties def) (propUserProperties r)
+      )
+
+-- | @since 1.0.0
+instance FromJSON SubscribeProperties where
+  parseJSON = withObject "SubscribeProperties" \o ->
+    SubscribeProperties
+      <$> (o .:? "propSubscriptionIdentifier" .!= propSubscriptionIdentifier def)
+      <*> (o .:? "propUserProperties" .!= propUserProperties def)
 
 -- SubscribeProperties - Basic Operations --------------------------------------
 

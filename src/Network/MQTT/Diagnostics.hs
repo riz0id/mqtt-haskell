@@ -72,7 +72,7 @@ data ProtocolError
     -- ^ closes with 0x99, Payload format invalid
   | InvalidPropertyValue PropertyIdentifier
   | DuplicateProperty PropertyIdentifier
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0

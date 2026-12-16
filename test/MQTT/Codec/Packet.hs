@@ -11,6 +11,7 @@ module MQTT.Codec.Packet
     prop_encodedLengthAgrees,
     prop_trustAgrees,
     prop_trustSkipsPayload,
+    prop_lengthIsLazy,
     prop_frameSizeAgrees,
     prop_framePieces,
     prop_decodeTotal,
@@ -36,6 +37,7 @@ import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Codec
+import Network.MQTT.Codec.Primitive (decodeVarInt)
 import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), QoS (..),
                           qosToWord8)
 import Network.MQTT.Message (Message (..), Payload (..))
@@ -68,6 +70,7 @@ tests =
         "framing"
         [ prop "prefixNeedsMore" prop_prefixNeedsMore,
           prop "encodedLengthAgrees" prop_encodedLengthAgrees,
+          example "lengthIsLazy" prop_lengthIsLazy,
           prop "trustAgrees" prop_trustAgrees,
           example "trustSkipsPayload" prop_trustSkipsPayload,
           prop "frameSizeAgrees" prop_frameSizeAgrees,
@@ -129,7 +132,13 @@ prop_encodedLengthAgrees = withTests 1000 $ property do
 prop_trustAgrees :: Property
 prop_trustAgrees = withTests 1000 $ property do
   (v, p, bs) <- encoded
-  (ByteString.concat <$> encodeFrameWith TrustPayload v p) === Right bs
+  (encodingToByteString <$> encodeFrameWith TrustPayload v p) === Right bs
+
+-- | Measuring a packet does not build its bytes, so a lazy value that only the
+-- bytes read is not evaluated.
+prop_lengthIsLazy :: Property
+prop_lengthIsLazy = property do
+  encodedLength MQTT50 (PublishPacket (Publish False Nothing (Message (Named "t") (Payload ByteString.empty) AtMostOnce undefined def))) === Right 6
 
 -- | A payload marked as UTF-8 that is not UTF-8, in a PUBLISH or in a
 -- CONNECT's Will, is refused when it is checked, and encodes when it is
@@ -165,18 +174,12 @@ prop_frameSizeAgrees = withTests 1000 $ property do
 prop_framePieces :: Property
 prop_framePieces = withTests 1000 $ property do
   (v, p, bs) <- encoded
-  pieces <- evalEither (encodeFrame v p)
-  case pieces of
-    header : len : body -> do
-      ByteString.length header === 1
-      decodeVarIntOf len === Just (sum (map ByteString.length body))
-      ByteString.concat pieces === bs
-    _ -> annotate "fewer than two pieces" >> failure
-  where
-    decodeVarIntOf :: ByteString -> Maybe Int
-    decodeVarIntOf len = case frameSize (ByteString.cons 0 len) of
-      Just n  -> Just (n - 1 - ByteString.length len)
-      Nothing -> Nothing
+  frame <- evalEither (encodeFrame v p)
+  encodingLength frame === ByteString.length bs
+  encodingToByteString frame === bs
+  case ByteString.uncons bs of
+    Just (_, rest) | Decoded n body <- decodeVarInt rest -> n === ByteString.length body
+    _ -> annotate "no Remaining Length after the header" >> failure
 
 -- | The decoder gives an answer, never an exception, for any bytes: random
 -- ones, and valid packets with one byte changed.

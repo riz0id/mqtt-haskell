@@ -174,7 +174,7 @@ data ConnState
   = Idle
   | Connecting
   | Connected
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultConnState'.
@@ -193,7 +193,7 @@ defaultConnState = Idle
 data AuthExchange
   = NoExchange
   | Exchange AuthKind AuthTurn
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultAuthExchange'.
@@ -212,7 +212,7 @@ defaultAuthExchange = NoExchange
 data AuthKind
   = ConnectAuth
   | Reauth RequestId
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- AuthTurn --------------------------------------------------------------------
@@ -222,7 +222,7 @@ data AuthKind
 data AuthTurn
   = ServerTurn
   | HandlerTurn
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- Negotiated ------------------------------------------------------------------
@@ -245,7 +245,7 @@ data Negotiated = Negotiated
   , negotiatedProblemInfoOff    :: Bool
   , negotiatedConnectExpiry     :: {-# UNPACK #-} !SessionExpiryInterval
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultNegotiated'.
@@ -286,7 +286,7 @@ data SessionState = SessionState
   , sessionExpiry   :: SessionExpiryInterval
   , sessionAccepted :: Bool
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via 'defaultSession'.
@@ -338,7 +338,7 @@ data Hold
   | Dropped
     -- ^ nothing: a publish not sent again when its session resumed. It keeps
     -- its identifier until the server's acknowledgements end it.
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- Stage -----------------------------------------------------------------------
@@ -360,7 +360,7 @@ data Stage
 data PublishWait
   = AwaitingAck
   | AwaitingRec
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- FlightTotals ----------------------------------------------------------------
@@ -377,7 +377,7 @@ data FlightTotals = FlightTotals
   , totalsUnsent :: !Int
     -- ^ the flights that are 'unsent'
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- FlightTotals - Basic Operations ---------------------------------------------
@@ -473,7 +473,7 @@ waitingPublishId (WaitingPublish requestId _ _) = requestId
 data WaitingRequest
   = WaitingSubscribe RequestId (NonEmpty Subscription) SubscribeProperties
   | WaitingUnsubscribe RequestId (NonEmpty SubscriptionFilter) UnsubscribeProperties
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 waitingRequestId :: WaitingRequest -> RequestId
@@ -485,7 +485,7 @@ data PendingAck = PendingAck
   , pendingQoS      :: QoS
   , pendingAwaiting :: Bool
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 live :: Engine -> Bool

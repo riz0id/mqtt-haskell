@@ -15,7 +15,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 
 import Bench.Fixtures (expect, fixture)
-import Network.MQTT.Codec (EncodeError)
+import Network.MQTT.Codec (EncodeError, encodingToByteString)
 import Network.MQTT.Codec.Primitive (decodeVarInt, encodeBinary, encodeVarInt,
                                      encodeWord16, maxVarInt, parseBinary,
                                      parseString, parsedWith, putString)
@@ -50,8 +50,8 @@ string :: Benchmark
 string =
   bgroup
     "string"
-    [ bgroup "encode" [fixture name text (nf (putString @(Either EncodeError) "bench")) | (name, text) <- texts],
-      bgroup "decode" [fixture name (expect name (putString "bench" text)) (nf (parsedWith parseString)) | (name, text) <- texts]
+    [ bgroup "encode" [fixture name text (nf (fmap encodingToByteString . putString @(Either EncodeError) "bench")) | (name, text) <- texts],
+      bgroup "decode" [fixture name (expect name (encodingToByteString <$> putString "bench" text)) (nf (parsedWith parseString)) | (name, text) <- texts]
     ]
   where
     texts :: [(String, Text)]

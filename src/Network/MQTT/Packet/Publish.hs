@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {-# LANGUAGE DerivingVia #-}
 
 module Network.MQTT.Packet.Publish
@@ -15,6 +17,7 @@ where
 import Control.DeepSeq (NFData)
 import Data.ByteString (ByteString)
 import Data.Data (Data)
+import Data.Aeson.Types (FromJSON (..), ToJSON (..), object, withObject, (.!=), (.:?))
 import Data.Default (Default (..))
 import Data.Text (Text)
 
@@ -24,7 +27,8 @@ import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (PacketId)
 import Network.MQTT.Message (Message)
 import Network.MQTT.Property (MessageExpiryInterval, SubscriptionIdentifier,
-                              TopicAlias)
+                              TopicAlias, decodeBase64Text, encodeBase64Text,
+                              omitDefault)
 import Network.MQTT.Topic (Topic)
 
 -- Publish ---------------------------------------------------------------------
@@ -38,7 +42,7 @@ data Publish = Publish
   , publishMessage  :: Message PublishTopic PublishProperties
     -- ^ the message carried by the packet
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- PublishTopic ----------------------------------------------------------------
@@ -52,7 +56,7 @@ data PublishTopic
     -- ^ the topic name, and an alias to define for it
   | AliasOnly TopicAlias
     -- ^ an empty topic name, with an alias the receiver already holds
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- PublishProperties -----------------------------------------------------------
@@ -83,7 +87,7 @@ data PublishProperties = PublishProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
   deriving (Properties) via Generically PublishProperties
 
@@ -92,6 +96,38 @@ data PublishProperties = PublishProperties
 -- @since 1.0.0
 instance Default PublishProperties where
   def = defaultPublishProperties
+
+-- | @since 1.0.0
+instance ToJSON PublishProperties where
+  toJSON r =
+    object
+      ( omitDefault "propPayloadFormatIndicator" (propPayloadFormatIndicator def) (propPayloadFormatIndicator r)
+          <> omitDefault "propMessageExpiryInterval" (propMessageExpiryInterval def) (propMessageExpiryInterval r)
+          <> omitDefault "propContentType" (propContentType def) (propContentType r)
+          <> omitDefault "propResponseTopic" (propResponseTopic def) (propResponseTopic r)
+          <> omitDefault "propCorrelationData" Nothing (encodeBase64Text <$> propCorrelationData r)
+          <> omitDefault "propSubscriptionIdentifiers" (propSubscriptionIdentifiers def) (propSubscriptionIdentifiers r)
+          <> omitDefault "propUserProperties" (propUserProperties def) (propUserProperties r)
+      )
+-- | @since 1.0.0
+instance FromJSON PublishProperties where
+  parseJSON = withObject "PublishProperties" \o -> do
+    payloadFormat <- o .:? "propPayloadFormatIndicator" .!= propPayloadFormatIndicator def
+    expiry <- o .:? "propMessageExpiryInterval" .!= propMessageExpiryInterval def
+    contentType <- o .:? "propContentType" .!= propContentType def
+    responseTopic <- o .:? "propResponseTopic" .!= propResponseTopic def
+    correlation <- o .:? "propCorrelationData" >>= traverse decodeBase64Text
+    subscriptionIds <- o .:? "propSubscriptionIdentifiers" .!= propSubscriptionIdentifiers def
+    userProperties <- o .:? "propUserProperties" .!= propUserProperties def
+    pure PublishProperties
+      { propPayloadFormatIndicator = payloadFormat
+      , propMessageExpiryInterval = expiry
+      , propContentType = contentType
+      , propResponseTopic = responseTopic
+      , propCorrelationData = correlation
+      , propSubscriptionIdentifiers = subscriptionIds
+      , propUserProperties = userProperties
+      }
 
 -- PublishProperties - Basic Operations ----------------------------------------
 

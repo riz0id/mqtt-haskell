@@ -29,5 +29,5 @@ data Config = Config
     -- format invalid, and close (v5 §3.3.2.3.2, a MAY for the receiver).
     -- Off by default
   }
-  deriving stock (Eq, Generic, Show)
+  deriving stock (Eq, Generic, Ord, Show)
   deriving anyclass (NFData)

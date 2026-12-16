@@ -27,7 +27,7 @@ import Network.MQTT.Core (QoS)
 newtype Payload = Payload
   { getPayload :: ByteString }
   deriving anyclass (NFData)
-  deriving newtype (Eq, IsString, Monoid, Ord, Semigroup, Show)
+  deriving newtype (Eq, IsString, Monoid, Ord, Read, Semigroup, Show)
   deriving stock (Data, Generic, Lift)
 
 -- | Implemented via 'defaultPayload'.
@@ -60,8 +60,9 @@ data Message topic props = Message
     -- ^ the properties of the packet the message travels in
   }
   deriving anyclass (NFData)
-  deriving stock (Data, Eq, Generic, Functor, Lift, Ord, Show)
+  deriving stock (Data, Eq, Functor, Generic, Lift, Ord, Read, Show)
 
+-- | @since 1.0.0
 instance Bifunctor Message where
   bimap f g message =
     message

@@ -8,14 +8,16 @@ module Network.MQTT.Client.WriteBuffer
   )
 where
 
-import Data.ByteString.Builder.Extra (BufferWriter, Next (..), byteStringCopy,
-                                      runBuilder, smallChunkSize)
+import Data.ByteString.Builder.Extra (BufferWriter, Next (..), runBuilder,
+                                      smallChunkSize)
 import Data.ByteString.Internal (ByteString (BS), mallocByteString)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Word (Word8)
 import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Ptr (plusPtr)
+
+import Network.MQTT.Codec.Encoding (Encoding (..))
 
 -- | A pinned buffer and its capacity, replaced by a larger one when a batch
 -- does not fit.
@@ -26,12 +28,14 @@ newWriteBuffer = do
   buffer <- mallocByteString smallChunkSize
   WriteBuffer <$> newIORef (buffer, smallChunkSize)
 
--- | The chunks, copied one after another into the buffer. The result is
--- valid only until the next 'fillWriteBuffer' on the same buffer.
-fillWriteBuffer :: WriteBuffer -> [ByteString] -> IO ByteString
-fillWriteBuffer (WriteBuffer ref) chunks = do
+-- | The encoding, built into the buffer, which is grown once to its length
+-- when it is short. The result is valid only until the next
+-- 'fillWriteBuffer' on the same buffer.
+fillWriteBuffer :: WriteBuffer -> Encoding -> IO ByteString
+fillWriteBuffer (WriteBuffer ref) encoding = do
   (buffer, capacity) <- readIORef ref
-  fill buffer capacity 0 (runBuilder (foldMap byteStringCopy chunks))
+  (buffer', capacity') <- room buffer capacity 0 (encodingLength encoding)
+  fill buffer' capacity' 0 (runBuilder (encodingBytes encoding))
   where
     fill :: ForeignPtr Word8 -> Int -> Int -> BufferWriter -> IO ByteString
     fill buffer capacity used writer = do

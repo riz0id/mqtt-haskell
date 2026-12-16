@@ -34,7 +34,7 @@ data Command
   | CmdUnsubscribe RequestId (NonEmpty SubscriptionFilter) UnsubscribeProperties
   | CmdDisconnect RequestId Disconnect
   | CmdReauthenticate RequestId Auth
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 data Input

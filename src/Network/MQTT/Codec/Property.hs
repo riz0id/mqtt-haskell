@@ -68,7 +68,6 @@ import Data.Attoparsec.ByteString qualified as AP
 import Data.Bifunctor (first)
 import Data.Bits (toIntegralSized)
 import Data.ByteString (ByteString)
-import Data.ByteString qualified as ByteString
 import Data.Char (toUpper)
 import Data.Coerce (coerce)
 import Data.Default (Default (..))
@@ -84,12 +83,13 @@ import GHC.Generics (C1, D1, Generic (..), Generically (..), K1 (..), M1 (..),
                      Meta (..), S1, (:*:) (..))
 import GHC.TypeLits (KnownSymbol, symbolVal)
 
+import Network.MQTT.Codec.Encoding (Encoding (..), byteE, word16E, word32E)
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
-import Network.MQTT.Codec.Primitive (Parser, encodeVarInt, encodeWord16,
-                                     encodeWord32, parseBinary, parseString,
+import Network.MQTT.Codec.Primitive (Parser, parseBinary, parseString,
                                      parseStringPair, parseVarInt, parseWhole,
                                      parseWord16, parseWord32, parseWord8,
-                                     putBinary, putString, putStringPair)
+                                     putBinary, putString, putStringPair,
+                                     putVarInt)
 import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId,
                           qosToWord8)
 import Network.MQTT.Diagnostics (ProtocolError (..))
@@ -110,24 +110,24 @@ import Network.MQTT.Topic (Topic, TopicNameError, mkTopicName, renderTopicName)
 
 -- | A property to encode, and its value, or the reason the value cannot be
 -- encoded.
-type Field = (PropertyIdentifier, Either EncodeError ByteString)
+type Field = (PropertyIdentifier, Either EncodeError Encoding)
 
 -- | The properties of a packet, with their length before them. The first
 -- argument names them in the error.
-encodeFields :: MonadError EncodeError m => Text -> [Field] -> m ByteString
+encodeFields :: MonadError EncodeError m => Text -> [Field] -> m Encoding
 encodeFields name fields = do
-  body <- ByteString.concat <$> traverse entry fields
-  len <- maybe (throwError (PropertiesTooLong name (ByteString.length body))) pure (encodeVarInt (ByteString.length body))
+  body <- mconcat <$> traverse entry fields
+  len <- maybe (throwError (PropertiesTooLong name (encodingLength body))) pure (putVarInt (encodingLength body))
   pure (len <> body)
   where
-    entry :: MonadError EncodeError n => Field -> n ByteString
-    entry (property, value) = ByteString.cons (propertyIdentifierToWord8 property) <$> liftEither value
+    entry :: MonadError EncodeError n => Field -> n Encoding
+    entry (property, value) = (byteE (propertyIdentifierToWord8 property) <>) <$> liftEither value
 
 -- Property --------------------------------------------------------------------
 
 -- | The encoder of a property's value. Its first argument names the property
 -- in the error.
-type Encoder a = Text -> a -> Either EncodeError ByteString
+type Encoder a = Text -> a -> Either EncodeError Encoding
 
 -- | A property of Table 2-4 (v5 §2.2.2.2): its identifier, and how its value
 -- is written and read. The decoder parses the value and then checks it, so a
@@ -222,7 +222,7 @@ subscriptionIdentifier = checked PropSubscriptionIdentifier enc parseVarInt chec
     enc _ identifier =
       maybe (Left (EncodeViolation (InvalidPropertyValue PropSubscriptionIdentifier))) Right do
         valid <- mkSubscriptionIdentifier (getSubscriptionIdentifier identifier)
-        encodeVarInt (fromIntegral (getSubscriptionIdentifier valid))
+        putVarInt (fromIntegral (getSubscriptionIdentifier valid))
 
     check :: Int -> Either DecodeError SubscriptionIdentifier
     check = maybe (Left (ProtocolViolation (InvalidPropertyValue PropSubscriptionIdentifier))) Right . integralToSubscriptionIdentifier
@@ -302,7 +302,7 @@ maximumQoS :: Property QoS
 maximumQoS = checked PropMaximumQoS enc parseWord8 check
   where
     enc :: Encoder QoS
-    enc _ = Right . ByteString.singleton . qosToWord8
+    enc _ = Right . byteE . qosToWord8
 
     check :: Word8 -> Either DecodeError QoS
     check 0 = pure AtMostOnce
@@ -331,13 +331,13 @@ sharedSubscriptionAvailable :: Property Bool
 sharedSubscriptionAvailable = available PropSharedSubscriptionAvailable
 
 flag :: Encoder Bool
-flag _ b = Right (ByteString.singleton (if b then 1 else 0))
+flag _ b = Right (byteE (if b then 1 else 0))
 
 word16 :: Encoder Word16
-word16 _ = Right . encodeWord16
+word16 _ = Right . word16E
 
 word32 :: Encoder Word32
-word32 _ = Right . encodeWord32
+word32 _ = Right . word32E
 
 flagValue :: DecodeError -> Word8 -> Either DecodeError Bool
 flagValue _ 0   = pure False

@@ -26,6 +26,7 @@ import Control.DeepSeq (NFData)
 import Control.Monad (when)
 import Control.Monad.Except (MonadError (..))
 
+import Data.Aeson.Types (FromJSON (..), ToJSON (..), withText)
 import Data.Bifunctor (first)
 import Data.Data (Data)
 import Data.Hashable (Hashable)
@@ -46,7 +47,7 @@ import Language.Haskell.TH.Syntax (Lift)
 -- | TODO: docs
 newtype TopicLevel = TopicLevel
   { getTopicLevel :: Text }
-  deriving newtype (Eq, Hashable, Ord, Show)
+  deriving newtype (Eq, Hashable, Ord, Read, Show)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -73,6 +74,14 @@ newtype Topic = Topic
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
+instance ToJSON Topic where
+  toJSON = toJSON . renderTopicName
+
+-- | @since 1.0.0
+instance FromJSON Topic where
+  parseJSON = withText "Topic" (either (fail . show) pure . mkTopicName)
+
+-- | @since 1.0.0
 instance IsString Topic where
   fromString = either (error . show) id . mkTopicName . Text.pack
 
@@ -82,6 +91,10 @@ instance Semigroup Topic where
 
 instance Show Topic where
   showsPrec d = showsPrec d . renderTopicName
+
+-- | @since 1.0.0
+instance Read Topic where
+  readsPrec d s = [(t, rest) | (txt, rest) <- readsPrec d s, Right t <- [mkTopicName txt]]
 
 -- Topic - Basic Operations ----------------------------------------------------
 
@@ -117,7 +130,7 @@ data FilterLevel
     -- ^ a level that must match exactly
   | AnyLevel
     -- ^ @+@, which matches any one level
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -131,7 +144,7 @@ data TopicFilter = TopicFilter
   , filterMultiLevel :: Bool
     -- ^ whether the filter ends with @#@
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -230,7 +243,7 @@ data WildcardError
     -- ^ a @#@ shares a level with other characters
   | HashNotLast
     -- ^ a @#@ level is followed by another level
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- TopicNameError --------------------------------------------------------------
@@ -247,7 +260,7 @@ data TopicNameError
     -- ^ the name contains a wildcard
   | TopicNameContainsSeparator
     -- ^ a level contains @/@
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- TopicFilterError ------------------------------------------------------------
@@ -262,5 +275,5 @@ data TopicFilterError
     -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
   | TopicFilterWildcard WildcardError
     -- ^ a @+@ or @#@ is misplaced
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)

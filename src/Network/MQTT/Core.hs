@@ -29,21 +29,25 @@ where
 
 import Control.Applicative (Alternative (..))
 import Control.DeepSeq (NFData)
-import Control.Monad (when)
+import Control.Monad (when, (>=>))
 import Control.Monad.Except (MonadError (..))
 
+import Data.Aeson.Types (FromJSON (..), ToJSON (..), withScientific)
 import Data.Bits (Bits, toIntegralSized)
 import Data.Coerce (coerce)
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Hashable (Hashable)
 import Data.Maybe (fromMaybe)
+import Data.Scientific (toBoundedInteger)
 import Data.String (IsString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Foreign (lengthWord8)
 import Data.Word (Word16, Word8)
+
 import GHC.Generics (Generic)
+
 import Language.Haskell.TH.Syntax (Lift)
 
 -- ProtocolVersion -------------------------------------------------------------
@@ -54,7 +58,7 @@ data ProtocolVersion
     -- ^ MQTT protocol 3.1.1
   | MQTT50
     -- ^ MQTT protocol 5.0
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -86,11 +90,19 @@ data QoS
     -- ^ QoS 1: delivered at least once, acknowledged by PUBACK.
   | ExactlyOnce
     -- ^ QoS 2: delivered exactly once, through PUBREC, PUBREL and PUBCOMP.
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable QoS
+
+-- | @since 1.0.0
+instance ToJSON QoS where
+  toJSON = toJSON . qosToWord8
+
+-- | @since 1.0.0
+instance FromJSON QoS where
+  parseJSON = withScientific "QoS" (maybe (fail "QoS: not 0, 1 or 2") pure . (toBoundedInteger >=> word8ToQoS))
 
 -- QoS - Basic Operations ------------------------------------------------------
 
@@ -111,7 +123,7 @@ word8ToQoS _ = empty
 -- assign one.
 newtype ClientId = ClientId
   { getClientId :: Text }
-  deriving newtype (Eq, Hashable, IsString, Monoid, Ord, Semigroup, Show)
+  deriving newtype (Eq, FromJSON, Hashable, IsString, Monoid, Ord, Read, Semigroup, Show, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -158,7 +170,7 @@ data ClientIdError
     -- ^ the identifier contains U+0000
   | ClientIdTooLong Int
     -- ^ the UTF-8 encoding is over 65,535 bytes; carries the actual length
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- PacketId --------------------------------------------------------------------
@@ -167,7 +179,7 @@ newtype PacketId = PacketId
   { getPacketId :: Word16 }
   deriving stock (Data, Eq, Generic, Lift, Ord, Show)
   deriving anyclass (NFData)
-  deriving newtype (Hashable)
+  deriving newtype (Hashable, Read)
 
 -- | @since 1.0.0
 instance Bounded PacketId where

@@ -20,6 +20,7 @@ import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Client.WriteBuffer (fillWriteBuffer, newWriteBuffer)
+import Network.MQTT.Codec.Encoding (bytesE)
 import Test.Tree (example, prop)
 
 --------------------------------------------------------------------------------
@@ -42,7 +43,7 @@ prop_fillIsConcat = property do
   batches <- forAll (Gen.list (Range.linear 1 8) (Gen.list (Range.linear 0 6) chunk))
   filled <- evalIO do
     buffer <- newWriteBuffer
-    forM batches (evaluate . ByteString.copy <=< fillWriteBuffer buffer)
+    forM batches (evaluate . ByteString.copy <=< fillWriteBuffer buffer . foldMap bytesE)
   filled === map ByteString.concat batches
   where
     chunk :: Gen ByteString
@@ -53,7 +54,7 @@ prop_reusesBuffer :: Property
 prop_reusesBuffer = property do
   (larger, smaller) <- evalIO do
     buffer <- newWriteBuffer
-    larger <- fst . toForeignPtr0 <$> fillWriteBuffer buffer [ByteString.replicate (2 * smallChunkSize) 1]
-    smaller <- fst . toForeignPtr0 <$> fillWriteBuffer buffer [ByteString.replicate 10 2]
+    larger <- fst . toForeignPtr0 <$> fillWriteBuffer buffer (bytesE (ByteString.replicate (2 * smallChunkSize) 1))
+    smaller <- fst . toForeignPtr0 <$> fillWriteBuffer buffer (bytesE (ByteString.replicate 10 2))
     pure (larger, smaller)
   larger === smaller

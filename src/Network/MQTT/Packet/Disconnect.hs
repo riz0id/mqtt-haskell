@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {-# LANGUAGE DerivingVia #-}
 
 module Network.MQTT.Packet.Disconnect
@@ -12,6 +14,7 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.Data (Data)
+import Data.Aeson.Types (FromJSON (..), ToJSON (..), object, withObject, (.!=), (.:?))
 import Data.Default (Default (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -19,7 +22,7 @@ import Data.Text qualified as Text
 import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Property (Properties)
-import Network.MQTT.Property (ReasonString (..), SessionExpiryInterval)
+import Network.MQTT.Property (ReasonString (..), SessionExpiryInterval, omitDefault)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- Disconnect ------------------------------------------------------------------
@@ -31,7 +34,7 @@ data Disconnect = Disconnect
   , disconnectProperties :: DisconnectProperties
     -- ^ MQTT 5.0 properties
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- DisconnectProperties --------------------------------------------------------
@@ -56,7 +59,7 @@ data DisconnectProperties = DisconnectProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
   deriving (Properties) via Generically DisconnectProperties
 
@@ -65,6 +68,24 @@ data DisconnectProperties = DisconnectProperties
 -- @since 1.0.0
 instance Default DisconnectProperties where
   def = defaultDisconnectProperties
+
+-- | @since 1.0.0
+instance ToJSON DisconnectProperties where
+  toJSON r =
+    object
+      ( omitDefault "propSessionExpiryInterval" (propSessionExpiryInterval def) (propSessionExpiryInterval r)
+          <> omitDefault "propServerReference" (propServerReference def) (propServerReference r)
+          <> omitDefault "propReasonString" (propReasonString def) (propReasonString r)
+          <> omitDefault "propUserProperties" (propUserProperties def) (propUserProperties r)
+      )
+-- | @since 1.0.0
+instance FromJSON DisconnectProperties where
+  parseJSON = withObject "DisconnectProperties" \o ->
+    DisconnectProperties
+      <$> (o .:? "propSessionExpiryInterval" .!= propSessionExpiryInterval def)
+      <*> (o .:? "propServerReference" .!= propServerReference def)
+      <*> (o .:? "propReasonString" .!= propReasonString def)
+      <*> (o .:? "propUserProperties" .!= propUserProperties def)
 
 -- DisconnectProperties - Basic Operations -------------------------------------
 

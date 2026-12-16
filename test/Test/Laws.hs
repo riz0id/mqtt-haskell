@@ -10,9 +10,11 @@ module Test.Laws
     ordLaws,
     boundedLaws,
     enumLaws,
+    jsonRoundTrip,
   )
 where
 
+import Data.Aeson (FromJSON, ToJSON, eitherDecode, encode)
 import Hedgehog (Gen, assert, forAll, property, withTests, (/==), (===))
 import Hedgehog.Gen qualified as Gen
 import Test.Tasty (TestName, TestTree, testGroup)
@@ -24,6 +26,12 @@ import Test.Tree (law)
 -- | The Eq, Ord, Bounded and Enum laws for one type.
 laws :: (Bounded a, Enum a, Ord a, Show a) => TestName -> Gen a -> TestTree
 laws name gen = testGroup name (eqLaws gen <> ordLaws gen <> boundedLaws gen <> enumLaws gen)
+
+-- | A value survives encoding to JSON and decoding back.
+jsonRoundTrip :: (Eq a, Show a, ToJSON a, FromJSON a) => TestName -> Gen a -> TestTree
+jsonRoundTrip name gen = law name $ withTests 1000 $ property do
+  a <- forAll gen
+  eitherDecode (encode a) === Right a
 
 -- | A second value equal to the first about half the time, so the premises
 -- of the laws hold often enough to be tested. It shrinks to the equal value.

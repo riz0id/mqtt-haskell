@@ -17,6 +17,7 @@ module MQTT.Codec.Primitive
     prop_stringLimits,
     prop_binaryRoundTrip,
     prop_stringPairRoundTrip,
+    prop_putAgrees,
   )
 where
 
@@ -33,7 +34,8 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Codec.Error (decodeErrorReason)
+import Network.MQTT.Codec.Encoding (Encoding, encodingLength, encodingToByteString)
+import Network.MQTT.Codec.Error (EncodeError, decodeErrorReason)
 import Network.MQTT.Codec.Primitive
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Test.Gen.Core (genBytes, genSmallBytes, genSmallText, genText)
@@ -57,7 +59,8 @@ tests =
       prop "stringInvalid" prop_stringInvalid,
       example "stringLimits" prop_stringLimits,
       prop "binaryRoundTrip" prop_binaryRoundTrip,
-      prop "stringPairRoundTrip" prop_stringPairRoundTrip
+      prop "stringPairRoundTrip" prop_stringPairRoundTrip,
+      prop "putAgrees" prop_putAgrees
     ]
 
 -- | A Variable Byte Integer, spread so every encoded length occurs, with the
@@ -206,6 +209,24 @@ prop_binaryRoundTrip = withTests 1000 $ property do
   encoded <- evalMaybe (encodeBinary b)
   decodes parseBinary encoded rest === Decoded b rest
   parsedWith parseBinary (ByteString.take (ByteString.length encoded - 1) encoded) === NeedMore
+
+-- | The 'put' functions and 'putVarInt' build the bytes of their 'encode'
+-- functions, and their lengths are the lengths of those bytes.
+prop_putAgrees :: Property
+prop_putAgrees = withTests 1000 $ property do
+  n <- forAll (Gen.int (Range.linear (-1) (maxVarInt + 1)))
+  t <- forAll genSmallText
+  fmap encodingToByteString (putVarInt n :: Maybe Encoding) === (encodeVarInt n :: Maybe ByteString)
+  fmap encodingLength (putVarInt n :: Maybe Encoding) === fmap ByteString.length (encodeVarInt n :: Maybe ByteString)
+  built (putString "field" t) === encodeString t
+  fmap encodingLength (built' (putString "field" t)) === fmap ByteString.length (encodeString t)
+  built (putBinary "field" (Text.encodeUtf8 t)) === encodeBinary (Text.encodeUtf8 t)
+  where
+    built :: Either EncodeError Encoding -> Maybe ByteString
+    built = either (const Nothing) (Just . encodingToByteString)
+
+    built' :: Either EncodeError Encoding -> Maybe Encoding
+    built' = either (const Nothing) Just
 
 prop_stringPairRoundTrip :: Property
 prop_stringPairRoundTrip = withTests 1000 $ property do

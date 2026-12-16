@@ -14,6 +14,7 @@ module Network.MQTT.Codec.Primitive
     -- * Variable Byte Integer
     maxVarInt,
     encodeVarInt,
+    putVarInt,
     decodeVarInt,
     parseVarInt,
     -- * UTF-8 string
@@ -42,6 +43,7 @@ import Data.Attoparsec.ByteString qualified as AP
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.ByteString.Builder qualified as Builder
 import Data.List (intercalate)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -49,6 +51,7 @@ import Data.Text.Encoding qualified as Text
 import Data.Text.Foreign (lengthWord8)
 import Data.Word (Word16, Word32, Word8)
 
+import Network.MQTT.Codec.Encoding (Encoding (..), bytesE, utf8E, word16E)
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..),
                                  Parsed (..))
 
@@ -113,18 +116,31 @@ maxVarInt = 268435455
 -- | Encode a Variable Byte Integer in the fewest bytes (v5 §1.5.5,
 -- [MQTT-1.5.5-1]). 'Nothing' if the value is negative or above 'maxVarInt'.
 encodeVarInt :: Alternative m => Int -> m ByteString
-encodeVarInt n = ByteString.pack (go n) <$ guard (n >= 0 && n <= maxVarInt)
-  where
-    go :: Int -> [Word8]
-    go x
-      | x' == 0 = [fromIntegral low]
-      | otherwise = fromIntegral (low .|. 0x80) : go x'
-      where
-        low :: Int
-        low = x .&. 0x7F
+encodeVarInt n = ByteString.pack (varIntBytes n) <$ guard (n >= 0 && n <= maxVarInt)
 
-        x' :: Int
-        x' = x `shiftR` 7
+-- | 'encodeVarInt', as an 'Encoding' whose length is known without its bytes.
+putVarInt :: Alternative m => Int -> m Encoding
+putVarInt n = Encoding (varIntLength n) (foldMap Builder.word8 (varIntBytes n)) <$ guard (n >= 0 && n <= maxVarInt)
+
+varIntBytes :: Int -> [Word8]
+varIntBytes x
+  | x' == 0 = [fromIntegral low]
+  | otherwise = fromIntegral (low .|. 0x80) : varIntBytes x'
+  where
+    low :: Int
+    low = x .&. 0x7F
+
+    x' :: Int
+    x' = x `shiftR` 7
+
+-- | The number of bytes of a Variable Byte Integer, for a value up to
+-- 'maxVarInt'.
+varIntLength :: Int -> Int
+varIntLength n
+  | n < 0x80 = 1
+  | n < 0x4000 = 2
+  | n < 0x200000 = 3
+  | otherwise = 4
 
 -- | Decode a Variable Byte Integer from the front of a buffer. Returns
 -- 'NeedMore' while the continuation chain is still open and shorter than four
@@ -164,12 +180,14 @@ encodeString t =
 
 -- | 'encodeString', with the error of a string that cannot be encoded. The
 -- first argument names the field.
-putString :: MonadError EncodeError m => Text -> Text -> m ByteString
-putString field t = case encodeString t of
-  Just b -> pure b
-  Nothing
-    | Text.any (== '\0') t -> throwError (StringContainsNull field)
-    | otherwise -> throwError (StringTooLong field (lengthWord8 t))
+putString :: MonadError EncodeError m => Text -> Text -> m Encoding
+putString field t
+  | Text.any (== '\0') t = throwError (StringContainsNull field)
+  | len > 65535 = throwError (StringTooLong field len)
+  | otherwise = pure (word16E (fromIntegral len) <> utf8E t)
+  where
+    len :: Int
+    len = lengthWord8 t
 
 -- | A length-prefixed UTF-8 string. Invalid UTF-8, including surrogate code
 -- points, is Malformed Packet ([MQTT-1.5.4-1] in v5; [MQTT-1.5.3-1] in v3).
@@ -198,9 +216,13 @@ encodeBinary b =
 
 -- | 'encodeBinary', with the error of data that cannot be encoded. The first
 -- argument names the field.
-putBinary :: MonadError EncodeError m => Text -> ByteString -> m ByteString
-putBinary field b =
-  maybe (throwError (BinaryTooLong field (ByteString.length b))) pure (encodeBinary b)
+putBinary :: MonadError EncodeError m => Text -> ByteString -> m Encoding
+putBinary field b
+  | len > 65535 = throwError (BinaryTooLong field len)
+  | otherwise = pure (word16E (fromIntegral len) <> bytesE b)
+  where
+    len :: Int
+    len = ByteString.length b
 
 -- | Length-prefixed binary data. Run by 'parsedWith', a prefix or data cut short
 -- is 'NeedMore'.
@@ -218,7 +240,7 @@ encodeStringPair (k, v) = liftA2 (<>) (encodeString k) (encodeString v)
 
 -- | 'encodeStringPair', with the error of a string that cannot be encoded.
 -- The first argument names the field.
-putStringPair :: MonadError EncodeError m => Text -> (Text, Text) -> m ByteString
+putStringPair :: MonadError EncodeError m => Text -> (Text, Text) -> m Encoding
 putStringPair field (k, v) = liftA2 (<>) (putString field k) (putString field v)
 
 -- | A UTF-8 string pair. Errors are those of 'parseString'.

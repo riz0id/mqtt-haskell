@@ -60,7 +60,7 @@ data Subscription = Subscription
   , subscriptionOptions :: SubscribeOptions
     -- ^ options for this filter
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -79,7 +79,7 @@ data SubscribeOptions = SubscribeOptions
   , subOptRetainHandling    :: RetainHandling
     -- ^ when retained messages are sent (MQTT 5.0)
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -96,7 +96,7 @@ data RetainHandling
     -- ^ wire value 1
   | DoNotSendRetained
     -- ^ wire value 2
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -108,7 +108,7 @@ instance Hashable RetainHandling
 data SubscriptionFilter
   = PlainFilter TopicFilter
   | SharedSubscription SharedFilter
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -174,7 +174,7 @@ wild filt = filterMultiLevel filt || AnyLevel `elem` filterLevels filt
 data Shape
   = Plain Text
   | Shared Text Text
-  deriving stock (Data, Generic, Lift)
+  deriving stock (Data, Generic, Lift, Read)
   deriving anyclass (NFData)
 
 shapeParser :: AP.Parser Shape
@@ -195,7 +195,7 @@ data SharedFilter = SharedFilter
   , sharedFilter :: TopicFilter
     -- ^ the filter the group subscribes to
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
@@ -234,7 +234,7 @@ data SharedFilterError
     -- ^ the group name contains U+0000
   | SharedGroupInvalidChar
     -- ^ the group name contains @/@, @+@ or @#@
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- SubscriptionFilterError -----------------------------------------------------
@@ -247,5 +247,5 @@ data SubscriptionFilterError
     -- ^ the share name is empty or contains @/@, @+@ or @#@
   | SubscriptionFilterShareWithoutFilter
     -- ^ the text is @$share/{name}@ with no @/{filter}@ after the name
-  deriving stock (Data, Eq, Generic, Lift, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)

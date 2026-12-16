@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {-# LANGUAGE DerivingVia #-}
 
 module Network.MQTT.Packet.Ack
@@ -18,6 +20,7 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.Data (Data)
+import Data.Aeson.Types (FromJSON (..), ToJSON (..), object, withObject, (.!=), (.:?))
 import Data.Default (Default (..))
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
@@ -26,7 +29,7 @@ import GHC.Generics (Generic, Generically (..))
 import Language.Haskell.TH.Syntax (Lift)
 import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (PacketId)
-import Network.MQTT.Property (ReasonString (..))
+import Network.MQTT.Property (ReasonString (..), omitDefault)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- Ack -------------------------------------------------------------------------
@@ -52,7 +55,7 @@ data SomeAck reason = SomeAck
   , ackProperties :: AckProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- AckProperties ---------------------------------------------------------------
@@ -71,7 +74,7 @@ data AckProperties = AckProperties
     --
     -- Default: the empty list, @[]@.
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
   deriving (Properties) via Generically AckProperties
 
@@ -80,6 +83,20 @@ data AckProperties = AckProperties
 -- @since 1.0.0
 instance Default AckProperties where
   def = defaultAckProperties
+
+-- | @since 1.0.0
+instance ToJSON AckProperties where
+  toJSON r =
+    object
+      ( omitDefault "propReasonString" (propReasonString def) (propReasonString r)
+          <> omitDefault "propUserProperties" (propUserProperties def) (propUserProperties r)
+      )
+-- | @since 1.0.0
+instance FromJSON AckProperties where
+  parseJSON = withObject "AckProperties" \o ->
+    AckProperties
+      <$> (o .:? "propReasonString" .!= propReasonString def)
+      <*> (o .:? "propUserProperties" .!= propUserProperties def)
 
 -- AckProperties - Basic Operations --------------------------------------------
 

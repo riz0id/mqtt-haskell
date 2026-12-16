@@ -50,22 +50,32 @@ module Network.MQTT.Property
     Authentication (..),
     -- ** Basic Operations
     defaultAuthentication,
+    -- * JSON
+    omitDefault,
+    encodeBase64Text,
+    decodeBase64Text,
   )
 where
 
 import Control.Applicative (Alternative (..))
 
 import Control.DeepSeq (NFData)
+import Data.Aeson.Key (Key)
+import Data.Aeson.Types (FromJSON (..), Pair, Parser, ToJSON (..), Value (Null), object, withObject, withScientific, withText, (.!=), (.:?), (.=))
+import Data.Scientific (toBoundedInteger)
 import Data.Bits (Bits, finiteBitSize, toIntegralSized)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.ByteString.Base64 qualified as Base64
 import Data.Coerce (coerce)
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Hashable (Hashable)
+import Data.List (find)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Data.Text.Foreign (lengthWord8)
 import Data.Word (Word16, Word32, Word8)
 import GHC.Generics (Generic)
@@ -118,11 +128,21 @@ data PropertyIdentifier
   | PropWildcardSubscriptionAvailable
   | PropSubscriptionIdentifierAvailable
   | PropSharedSubscriptionAvailable
-  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Bounded, Data, Enum, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | @since 1.0.0
 instance Hashable PropertyIdentifier
+
+-- | @since 1.0.0
+instance ToJSON PropertyIdentifier where
+  toJSON = toJSON . propertyName
+
+-- | @since 1.0.0
+instance FromJSON PropertyIdentifier where
+  parseJSON = withText "PropertyIdentifier" \name ->
+    maybe (fail ("unknown property: " <> Text.unpack name)) pure
+      (find ((== name) . propertyName) [minBound .. maxBound])
 
 -- PropertyIdentifier - Basic Operations ---------------------------------------
 
@@ -232,7 +252,7 @@ propertyName property =
 
 newtype PacketSize = PacketSize
   { getPacketSize :: Word32 }
-  deriving newtype (Eq, Hashable)
+  deriving newtype (Eq, FromJSON, Hashable, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -304,7 +324,7 @@ word32ToPacketSize = mkPacketSize
 
 newtype SessionExpiryInterval = SessionExpiryInterval
   { getSessionExpiryInterval :: Word32 }
-  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
+  deriving newtype (Bounded, Enum, Eq, FromJSON, Hashable, Ord, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -342,7 +362,7 @@ defaultSessionExpiryInterval = SessionEndsOnClose
 -- @since 1.0.0
 newtype WillDelayInterval = WillDelayInterval
   { getWillDelayInterval :: Word32 }
-  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
+  deriving newtype (Bounded, Enum, Eq, FromJSON, Hashable, Ord, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -360,7 +380,7 @@ instance Show WillDelayInterval where
 
 newtype KeepAlive = KeepAlive
   { getKeepAlive :: Word16 }
-  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
+  deriving newtype (Bounded, Enum, Eq, FromJSON, Hashable, Ord, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -393,7 +413,7 @@ pattern KeepAliveDisabled = KeepAlive { getKeepAlive = 0 }
 -- @since 1.0.0
 newtype MessageExpiryInterval = MkMessageExpiryInterval
   { getMessageExpiryInterval :: Maybe Word32 }
-  deriving newtype (Eq, Hashable)
+  deriving newtype (Eq, FromJSON, Hashable, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -473,7 +493,7 @@ integralToMessageExpiryInterval = maybe empty (pure . mkMessageExpiryInterval) .
 
 newtype TopicAlias = TopicAlias
   { getTopicAlias :: Word16 }
-  deriving newtype (Enum, Eq, Hashable, Ord)
+  deriving newtype (Enum, Eq, Hashable, Ord, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -503,6 +523,14 @@ instance Show TopicAlias where
   showsPrec _ NoTopicAlias   = showString "NoTopicAlias"
   showsPrec p (TopicAlias n) = showsConstructor "TopicAlias" p n
 
+-- | @since 1.0.0
+instance FromJSON TopicAlias where
+  parseJSON = withScientific "TopicAlias" \n -> do
+    w <- maybe (fail "TopicAlias: out of range") pure (toBoundedInteger n)
+    if w == 0
+      then fail "TopicAlias: 0 is not a Topic Alias"
+      else pure TopicAlias { getTopicAlias = w }
+
 -- TopicAliasMaximum -----------------------------------------------------------
 
 -- | The Topic Alias Maximum property (v5 §3.1.2.11.5): the highest Topic Alias
@@ -514,7 +542,7 @@ instance Show TopicAlias where
 -- @since 1.0.0
 newtype TopicAliasMaximum = TopicAliasMaximum
   { getTopicAliasMaximum :: Word16 }
-  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
+  deriving newtype (Bounded, Enum, Eq, FromJSON, Hashable, Ord, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -541,7 +569,7 @@ instance Show TopicAliasMaximum where
 
 newtype ReceiveMaximum = ReceiveMaximum
   { getReceiveMaximum :: Word16 }
-  deriving newtype (Eq, Hashable, Ord)
+  deriving newtype (Eq, Hashable, Ord, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -571,6 +599,11 @@ instance Enum ReceiveMaximum where
 instance Show ReceiveMaximum where
   showsPrec p (ReceiveMaximum n) = showsConstructor "ReceiveMaximum" p n
 
+-- | @since 1.0.0
+instance FromJSON ReceiveMaximum where
+  parseJSON = withScientific "ReceiveMaximum" \n ->
+    maybe (fail "ReceiveMaximum: 0 is not a Receive Maximum") pure (toBoundedInteger n >>= mkReceiveMaximum)
+
 -- ReceiveMaximum - Basic Operations -------------------------------------------
 
 -- | @since 1.0.0
@@ -586,7 +619,7 @@ mkReceiveMaximum n = pure ReceiveMaximum { getReceiveMaximum = n }
 
 newtype ReasonString = ReasonString
   { getReasonString :: Maybe Text }
-  deriving newtype (Eq, Hashable, Monoid, Ord, Semigroup)
+  deriving newtype (Eq, Hashable, Monoid, Ord, Read, Semigroup, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -602,6 +635,11 @@ pattern NoReasonString = ReasonString { getReasonString = Nothing }
 instance Show ReasonString where
   showsPrec _ NoReasonString   = showString "NoReasonString"
   showsPrec p (ReasonString n) = showsConstructor "ReasonString" p n
+
+-- | @since 1.0.0
+instance FromJSON ReasonString where
+  parseJSON Null = pure NoReasonString
+  parseJSON v = withText "ReasonString" (maybe (fail "ReasonString: longer than 65,535 bytes") pure . textToReasonString) v
 
 -- | Implemented via 'NoReasonString'.
 --
@@ -624,7 +662,7 @@ textToReasonString txt
 
 newtype SubscriptionIdentifier = SubscriptionIdentifier
   { getSubscriptionIdentifier :: Word32 }
-  deriving newtype (Eq, Hashable, Ord)
+  deriving newtype (Eq, Hashable, Ord, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -664,6 +702,11 @@ instance Show SubscriptionIdentifier where
   showsPrec _ NoSubscriptionIdentifier = showString "NoSubscriptionIdentifier"
   showsPrec p (SubscriptionIdentifier n) = showsConstructor "SubscriptionIdentifier" p n
 
+-- | @since 1.0.0
+instance FromJSON SubscriptionIdentifier where
+  parseJSON = withScientific "SubscriptionIdentifier" \n ->
+    maybe (fail "SubscriptionIdentifier: out of range") pure (toBoundedInteger n >>= mkSubscriptionIdentifier)
+
 -- SubscriptionIdentifier - Basic Operations -----------------------------------
 
 -- | @since 1.0.0
@@ -698,7 +741,7 @@ data Authentication = Authentication
     --
     -- Default: @Text.empty@.
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- | Implemented via an empty method and empty data, so neither property is on
@@ -719,6 +762,38 @@ defaultAuthentication =
 
 -- | @since 1.0.0
 instance Hashable Authentication
+
+-- | @since 1.0.0
+instance ToJSON Authentication where
+  toJSON auth =
+    object
+      ( omitDefault "propAuthenticationData" Text.empty (encodeBase64Text (propAuthenticationData auth))
+          <> omitDefault "propAuthenticationMethod" Text.empty (propAuthenticationMethod auth)
+      )
+
+-- | @since 1.0.0
+instance FromJSON Authentication where
+  parseJSON = withObject "Authentication" \obj -> do
+    dat <- obj .:? "propAuthenticationData" .!= Text.empty
+    method <- obj .:? "propAuthenticationMethod" .!= Text.empty
+    Authentication <$> decodeBase64Text dat <*> pure method
+
+encodeBase64Text :: ByteString -> Text
+encodeBase64Text = decodeUtf8 . Base64.encode
+
+decodeBase64Text :: Text -> Parser ByteString
+decodeBase64Text txt =
+  either (fail . ("Authentication Data is not base64: " <>)) pure (Base64.decode (encodeUtf8 txt))
+
+-- JSON - Records --------------------------------------------------------------
+
+-- | The pair for a record field, or no pair when the value is its default.
+-- The 'ToJSON' instances of property records use this to leave default fields
+-- out; the matching 'FromJSON' reads a missing field as its default.
+omitDefault :: (Eq a, ToJSON a) => Key -> a -> a -> [Pair]
+omitDefault key def' x
+  | x == def' = []
+  | otherwise = [key .= x]
 
 -- Show ------------------------------------------------------------------------
 

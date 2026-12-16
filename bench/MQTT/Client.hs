@@ -27,7 +27,7 @@ import Network.MQTT.Client (Client, connect, disconnect, publish, receive)
 import Network.MQTT.Client.ConnectOptions (connectOptions)
 import Network.MQTT.Client.WriteBuffer (WriteBuffer, fillWriteBuffer,
                                         newWriteBuffer)
-import Network.MQTT.Codec (encodeFrame)
+import Network.MQTT.Codec (Encoding (..), encodeFrame, encodingToByteString)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Message (Message (..), Payload (..))
 import Network.MQTT.Packet (Packet (..))
@@ -113,24 +113,24 @@ batch :: Int -> Int -> Benchmark
 batch size n =
   bgroup
     (show n)
-    [ fixture "concat" chunks (nf ByteString.concat),
+    [ bench "bytes" (nf encodingToByteString chunks),
       env (Filling chunks <$> newWriteBuffer) \filling ->
-        bench "buffer" (whnfIO (fillWriteBuffer (fillingBuffer filling) (fillingChunks filling)))
+        bench "buffer" (whnfIO (fillWriteBuffer (fillingBuffer filling) (fillingEncoding filling)))
     ]
   where
-    chunks :: [ByteString]
-    chunks = concat (replicate n (expect "encodeFrame" (encodeFrame MQTT50 (publishOf size))))
+    chunks :: Encoding
+    chunks = mconcat (replicate n (expect "encodeFrame" (encodeFrame MQTT50 (publishOf size))))
 
--- | The chunks of a batch, and the buffer they are filled into.
+-- | The encoding of a batch, and the buffer it is filled into.
 data Filling = Filling
-  { fillingChunks :: [ByteString],
-    fillingBuffer :: WriteBuffer
+  { fillingEncoding :: Encoding,
+    fillingBuffer   :: WriteBuffer
   }
 
 -- | The buffer holds an 'Data.IORef.IORef', which has no normal form beyond
 -- WHNF.
 instance NFData Filling where
-  rnf filling = rnf (fillingChunks filling)
+  rnf filling = encodingLength (fillingEncoding filling) `seq` ()
 
 qosName :: QoS -> String
 qosName AtMostOnce  = "qos0"

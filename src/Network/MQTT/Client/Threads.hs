@@ -48,8 +48,9 @@ import Network.MQTT.Client.Session (persistSession)
 import Network.MQTT.Client.Transport (closeQuietly)
 import Network.MQTT.Client.WriteBuffer (WriteBuffer, fillWriteBuffer,
                                         newWriteBuffer)
-import Network.MQTT.Codec (EncodeError, Parsed (..), PayloadCheck (..),
-                           decodePacket, encodeFrameWith, frameSize)
+import Network.MQTT.Codec (EncodeError, Encoding (..), Parsed (..),
+                           PayloadCheck (..), decodePacket, encodeFrameWith,
+                           frameSize)
 import Network.MQTT.Core (QoS (..))
 import Network.MQTT.Engine (Engine (..), forgetInbound, step)
 import Network.MQTT.Engine.Config (Config (..))
@@ -187,24 +188,24 @@ writerThread client = do
 -- engine has checked the payloads marked as UTF-8.
 writeBatch :: Client -> WriteBuffer -> [Write] -> IO ()
 writeBatch client buffer writes = do
-  unless (null chunks) (transportSend (clientTransport client) =<< fillWriteBuffer buffer chunks)
+  unless (encodingLength encoding == 0) (transportSend (clientTransport client) =<< fillWriteBuffer buffer encoding)
   mapM_ atomically dones
   forM_ failure throwIO
   where
-    chunks :: [ByteString]
+    encoding :: Encoding
     dones :: [STM ()]
     failure :: Maybe EncodeError
-    (chunks, dones, failure) = batch writes
+    (encoding, dones, failure) = batch writes
 
-    batch :: [Write] -> ([ByteString], [STM ()], Maybe EncodeError)
-    batch [] = ([], [], Nothing)
+    batch :: [Write] -> (Encoding, [STM ()], Maybe EncodeError)
+    batch [] = (mempty, [], Nothing)
     batch (WriteDone done : rest) = (later, done : laterDones, laterFailure)
       where
         (later, laterDones, laterFailure) = batch rest
     batch (WritePacket packet : rest) =
       case encodeFrameWith TrustPayload (clientVersion client) packet of
-        Left err    -> ([], [], Just err)
-        Right frame -> (frame ++ later, laterDones, laterFailure)
+        Left err    -> (mempty, [], Just err)
+        Right frame -> (frame <> later, laterDones, laterFailure)
       where
         (later, laterDones, laterFailure) = batch rest
 

@@ -48,7 +48,6 @@ import Data.Word (Word64)
 import GHC.Generics (Generic)
 import Network.MQTT.Client.ConnectOptions (AuthHandler, ConnectOptions (..),
                                            Transport)
-import Network.MQTT.Codec (PayloadCheck (..), encodedLengthWith)
 import Network.MQTT.Core (PacketId, ProtocolVersion (..))
 import Network.MQTT.Engine (Engine)
 import Network.MQTT.Engine.Input (Input)
@@ -113,11 +112,11 @@ clientReceiveLimit client =
 deliveryCapacity :: ConnectOptions -> Int
 deliveryCapacity options = max 1 (fromIntegral (getReceiveMaximum (optionsDeliveryCapacity options)))
 
--- | Evaluate, in the calling thread, what encoding the packet evaluates. An
--- exception in a lazy value of the packet is thrown here. A payload marked
--- as UTF-8 is not checked here: the engine checks it.
+-- | Evaluate, in the calling thread, every lazy value of the packet. An
+-- exception in one is thrown here, not in the writer thread that builds the
+-- bytes. A payload marked as UTF-8 is not checked here: the engine checks it.
 forcePacket :: Client -> Packet -> IO ()
-forcePacket client packet = mapM_ evaluate (encodedLengthWith TrustPayload (clientVersion client) packet)
+forcePacket _ packet = evaluate (rnf packet)
 
 -- Phase -----------------------------------------------------------------------
 

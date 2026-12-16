@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {-# LANGUAGE DerivingVia     #-}
 {-# LANGUAGE PatternSynonyms #-}
 
@@ -25,6 +27,7 @@ where
 
 import Control.DeepSeq (NFData)
 import Data.Data (Data)
+import Data.Aeson.Types (FromJSON (..), ToJSON (..), object, withObject, (.!=), (.:?))
 import Data.Default (Default (..))
 import Data.Hashable (Hashable)
 import Data.Text (Text)
@@ -37,7 +40,8 @@ import Network.MQTT.Codec.Property (Properties)
 import Network.MQTT.Core (ClientId, QoS (..))
 import Network.MQTT.Property (Authentication, KeepAlive, PacketSize (..),
                               ReasonString (..), ReceiveMaximum,
-                              SessionExpiryInterval, TopicAliasMaximum)
+                              SessionExpiryInterval, TopicAliasMaximum,
+                              omitDefault)
 import Network.MQTT.ReasonCode (ReasonCode)
 
 -- ConnAck ---------------------------------------------------------------------
@@ -52,7 +56,7 @@ data ConnAck = ConnAck
   , connAckProperties     :: ConnAckProperties
     -- ^ MQTT 5.0 properties; empty for MQTT 3.1.1
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- ConnAckResult ---------------------------------------------------------------
@@ -61,7 +65,7 @@ data ConnAck = ConnAck
 data ConnAckResult
   = ConnAckV311 ConnectReturnCode
   | ConnAckV50 ReasonCode
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
 
 -- ConnectReturnCode -----------------------------------------------------------
@@ -70,7 +74,7 @@ data ConnAckResult
 -- the wire. The codes from 0x06 to 0xFF are reserved.
 newtype ConnectReturnCode = ConnectReturnCode
   { getConnectReturnCode :: Word8 }
-  deriving newtype (Bounded, Enum, Eq, Hashable, Ord)
+  deriving newtype (Bounded, Enum, Eq, Hashable, Ord, Read)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -194,7 +198,7 @@ data ConnAckProperties = ConnAckProperties
     --
     -- Default: 'True', Shared Subscriptions are supported.
   }
-  deriving stock (Data, Eq, Generic, Lift, Ord, Show)
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
   deriving (Properties) via Generically ConnAckProperties
 
@@ -203,6 +207,48 @@ data ConnAckProperties = ConnAckProperties
 -- @since 1.0.0
 instance Default ConnAckProperties where
   def = defaultConnAckProperties
+
+-- | @since 1.0.0
+instance ToJSON ConnAckProperties where
+  toJSON r =
+    object
+      ( omitDefault "propSessionExpiryInterval" (propSessionExpiryInterval def) (propSessionExpiryInterval r)
+          <> omitDefault "propAssignedClientIdentifier" (propAssignedClientIdentifier def) (propAssignedClientIdentifier r)
+          <> omitDefault "propServerKeepAlive" (propServerKeepAlive def) (propServerKeepAlive r)
+          <> omitDefault "propAuthentication" (propAuthentication def) (propAuthentication r)
+          <> omitDefault "propResponseInformation" (propResponseInformation def) (propResponseInformation r)
+          <> omitDefault "propServerReference" (propServerReference def) (propServerReference r)
+          <> omitDefault "propReasonString" (propReasonString def) (propReasonString r)
+          <> omitDefault "propReceiveMaximum" (propReceiveMaximum def) (propReceiveMaximum r)
+          <> omitDefault "propTopicAliasMaximum" (propTopicAliasMaximum def) (propTopicAliasMaximum r)
+          <> omitDefault "propMaximumQoS" (propMaximumQoS def) (propMaximumQoS r)
+          <> omitDefault "propRetainAvailable" (propRetainAvailable def) (propRetainAvailable r)
+          <> omitDefault "propUserProperties" (propUserProperties def) (propUserProperties r)
+          <> omitDefault "propMaximumPacketSize" (propMaximumPacketSize def) (propMaximumPacketSize r)
+          <> omitDefault "propWildcardSubscriptionAvailable" (propWildcardSubscriptionAvailable def) (propWildcardSubscriptionAvailable r)
+          <> omitDefault "propSubscriptionIdentifierAvailable" (propSubscriptionIdentifierAvailable def) (propSubscriptionIdentifierAvailable r)
+          <> omitDefault "propSharedSubscriptionAvailable" (propSharedSubscriptionAvailable def) (propSharedSubscriptionAvailable r)
+      )
+-- | @since 1.0.0
+instance FromJSON ConnAckProperties where
+  parseJSON = withObject "ConnAckProperties" \o ->
+    ConnAckProperties
+      <$> (o .:? "propSessionExpiryInterval" .!= propSessionExpiryInterval def)
+      <*> (o .:? "propAssignedClientIdentifier" .!= propAssignedClientIdentifier def)
+      <*> (o .:? "propServerKeepAlive" .!= propServerKeepAlive def)
+      <*> (o .:? "propAuthentication" .!= propAuthentication def)
+      <*> (o .:? "propResponseInformation" .!= propResponseInformation def)
+      <*> (o .:? "propServerReference" .!= propServerReference def)
+      <*> (o .:? "propReasonString" .!= propReasonString def)
+      <*> (o .:? "propReceiveMaximum" .!= propReceiveMaximum def)
+      <*> (o .:? "propTopicAliasMaximum" .!= propTopicAliasMaximum def)
+      <*> (o .:? "propMaximumQoS" .!= propMaximumQoS def)
+      <*> (o .:? "propRetainAvailable" .!= propRetainAvailable def)
+      <*> (o .:? "propUserProperties" .!= propUserProperties def)
+      <*> (o .:? "propMaximumPacketSize" .!= propMaximumPacketSize def)
+      <*> (o .:? "propWildcardSubscriptionAvailable" .!= propWildcardSubscriptionAvailable def)
+      <*> (o .:? "propSubscriptionIdentifierAvailable" .!= propSubscriptionIdentifierAvailable def)
+      <*> (o .:? "propSharedSubscriptionAvailable" .!= propSharedSubscriptionAvailable def)
 
 -- ConnAckProperties - Basic Operations ----------------------------------------
 
