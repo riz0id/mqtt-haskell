@@ -1,5 +1,8 @@
+{-# LANGUAGE CPP               #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms   #-}
+
+#include "MachDeps.h"
 
 module Network.MQTT.Property
   ( -- * PropertyIdentifier
@@ -13,8 +16,8 @@ module Network.MQTT.Property
     PacketSize (PacketSizeUnspecified, ..),
     -- ** Basic Operations
     packetSizeToWord32,
-    mkPacketSize,
     word32ToPacketSize,
+    integralToPacketSize,
     -- * SessionExpiryInterval
     SessionExpiryInterval (SessionEndsOnClose, SessionNeverExpires, ..),
     -- ** Basic Operations
@@ -218,41 +221,39 @@ word8ToPropertyIdentifier _    = empty
 
 -- | The name of a property, as Table 2-4 gives it.
 propertyName :: PropertyIdentifier -> Text
-propertyName property =
-  case property of
-    PropPayloadFormatIndicator          -> "Payload Format Indicator"
-    PropMessageExpiryInterval           -> "Message Expiry Interval"
-    PropContentType                     -> "Content Type"
-    PropResponseTopic                   -> "Response Topic"
-    PropCorrelationData                 -> "Correlation Data"
-    PropSubscriptionIdentifier          -> "Subscription Identifier"
-    PropSessionExpiryInterval           -> "Session Expiry Interval"
-    PropAssignedClientIdentifier        -> "Assigned Client Identifier"
-    PropServerKeepAlive                 -> "Server Keep Alive"
-    PropAuthenticationMethod            -> "Authentication Method"
-    PropAuthenticationData              -> "Authentication Data"
-    PropRequestProblemInformation       -> "Request Problem Information"
-    PropWillDelayInterval               -> "Will Delay Interval"
-    PropRequestResponseInformation      -> "Request Response Information"
-    PropResponseInformation             -> "Response Information"
-    PropServerReference                 -> "Server Reference"
-    PropReasonString                    -> "Reason String"
-    PropReceiveMaximum                  -> "Receive Maximum"
-    PropTopicAliasMaximum               -> "Topic Alias Maximum"
-    PropTopicAlias                      -> "Topic Alias"
-    PropMaximumQoS                      -> "Maximum QoS"
-    PropRetainAvailable                 -> "Retain Available"
-    PropUserProperty                    -> "User Property"
-    PropMaximumPacketSize               -> "Maximum Packet Size"
-    PropWildcardSubscriptionAvailable   -> "Wildcard Subscription Available"
-    PropSubscriptionIdentifierAvailable -> "Subscription Identifier Available"
-    PropSharedSubscriptionAvailable     -> "Shared Subscription Available"
+propertyName PropPayloadFormatIndicator          = "Payload Format Indicator"
+propertyName PropMessageExpiryInterval           = "Message Expiry Interval"
+propertyName PropContentType                     = "Content Type"
+propertyName PropResponseTopic                   = "Response Topic"
+propertyName PropCorrelationData                 = "Correlation Data"
+propertyName PropSubscriptionIdentifier          = "Subscription Identifier"
+propertyName PropSessionExpiryInterval           = "Session Expiry Interval"
+propertyName PropAssignedClientIdentifier        = "Assigned Client Identifier"
+propertyName PropServerKeepAlive                 = "Server Keep Alive"
+propertyName PropAuthenticationMethod            = "Authentication Method"
+propertyName PropAuthenticationData              = "Authentication Data"
+propertyName PropRequestProblemInformation       = "Request Problem Information"
+propertyName PropWillDelayInterval               = "Will Delay Interval"
+propertyName PropRequestResponseInformation      = "Request Response Information"
+propertyName PropResponseInformation             = "Response Information"
+propertyName PropServerReference                 = "Server Reference"
+propertyName PropReasonString                    = "Reason String"
+propertyName PropReceiveMaximum                  = "Receive Maximum"
+propertyName PropTopicAliasMaximum               = "Topic Alias Maximum"
+propertyName PropTopicAlias                      = "Topic Alias"
+propertyName PropMaximumQoS                      = "Maximum QoS"
+propertyName PropRetainAvailable                 = "Retain Available"
+propertyName PropUserProperty                    = "User Property"
+propertyName PropMaximumPacketSize               = "Maximum Packet Size"
+propertyName PropWildcardSubscriptionAvailable   = "Wildcard Subscription Available"
+propertyName PropSubscriptionIdentifierAvailable = "Subscription Identifier Available"
+propertyName PropSharedSubscriptionAvailable     = "Shared Subscription Available"
 
 -- PacketSize ------------------------------------------------------------------
 
 newtype PacketSize = PacketSize
   { getPacketSize :: Word32 }
-  deriving newtype (Eq, FromJSON, Hashable, Read, ToJSON)
+  deriving newtype (Bits, Eq, FromJSON, Hashable, Read, ToJSON)
   deriving stock (Data, Generic, Lift)
   deriving anyclass (NFData)
 
@@ -273,14 +274,21 @@ instance Default PacketSize where
 -- @since 1.0.0
 instance Enum PacketSize where
   fromEnum PacketSizeUnspecified = word32Limit
+#if WORD_SIZE_IN_BITS < 64
   fromEnum (PacketSize n)
     | toInteger n <= toInteger (maxBound :: Int) = fromIntegral n
     | otherwise = error "fromEnum: 'PacketSize' out of 'Int' range"
+#else
+  fromEnum (PacketSize n) = fromIntegral n
+#endif
 
   toEnum n
     | n == word32Limit = PacketSizeUnspecified
-    | 1 <= n && toInteger n <= toInteger (maxBound :: Word32) = PacketSize { getPacketSize = fromIntegral n }
-    | otherwise = error "toEnum: not a 'PacketSize'"
+    | 1 <= n = fromMaybe invalid (integralToPacketSize n)
+    | otherwise = invalid
+    where
+      invalid :: PacketSize
+      invalid = error "toEnum: not a 'PacketSize'"
 
   enumFrom = enumFromBounded
 
@@ -311,14 +319,17 @@ packetSizeToWord32 :: Alternative m => PacketSize -> m Word32
 packetSizeToWord32 (PacketSize 0) = empty
 packetSizeToWord32 (PacketSize n) = pure n
 
-mkPacketSize :: Word32 -> PacketSize
-mkPacketSize = coerce
-
--- | Same as 'mkPacketSize'.
+-- | Convert a 'Word32' to a 'PacketSize'. The inverse of 'packetSizeToWord32'.
 --
 -- @since 1.0.0
 word32ToPacketSize :: Word32 -> PacketSize
-word32ToPacketSize = mkPacketSize
+word32ToPacketSize = coerce
+
+-- | Convert some @('Integral' a)@ to a 'PacketSize'.
+--
+-- @since 1.0.0
+integralToPacketSize :: (Alternative m, Bits a, Integral a) => a -> m PacketSize
+integralToPacketSize = maybe empty (pure . word32ToPacketSize) . toIntegralSized
 
 -- SessionExpiryInterval -------------------------------------------------------
 
@@ -446,9 +457,13 @@ instance Default MessageExpiryInterval where
 -- @since 1.0.0
 instance Enum MessageExpiryInterval where
   fromEnum NoMessageExpiryInterval = word32Limit
+#if WORD_SIZE_IN_BITS < 64
   fromEnum (MessageExpiryInterval n)
     | toInteger n <= toInteger (maxBound :: Int) = fromIntegral n
     | otherwise = error "fromEnum: 'MessageExpiryInterval' out of 'Int' range"
+#else
+  fromEnum (MessageExpiryInterval n) = fromIntegral n
+#endif
 
   toEnum n
     | n == word32Limit = NoMessageExpiryInterval
