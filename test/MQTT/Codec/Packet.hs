@@ -18,9 +18,11 @@ module MQTT.Codec.Packet
     prop_reservedFlags,
     prop_subscribeOptionsByte,
     prop_shortBytesCopied,
+    prop_shortBytesCopiedOnDecode,
   )
 where
 
+import Control.Exception (evaluate)
 import Control.Monad (void)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
@@ -32,6 +34,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Word (Word8)
+import Foreign.Marshal.Utils (fillBytes)
 import Foreign.Ptr (plusPtr)
 import Hedgehog (Gen, Property, PropertyT, annotate, cover, eval, evalEither,
                  evalIO, failure, forAll, property, withTests, (===))
@@ -81,7 +84,8 @@ tests =
           prop "decodeTotal" prop_decodeTotal,
           prop "reservedFlags" prop_reservedFlags,
           prop "subscribeOptionsByte" prop_subscribeOptionsByte,
-          prop "shortBytesCopied" prop_shortBytesCopied
+          prop "shortBytesCopied" prop_shortBytesCopied,
+          prop "shortBytesCopiedOnDecode" prop_shortBytesCopiedOnDecode
         ],
       testGroup "vectors" [Golden.tests, Malformed.tests, Rejected.tests]
     ]
@@ -274,19 +278,9 @@ prop_subscribeOptionsByte = withTests 1000 $ property do
 prop_shortBytesCopied :: Property
 prop_shortBytesCopied = property do
   size <- forAll (Gen.element [1, 100, copyLimit - 1, copyLimit, copyLimit + 1, 20000])
-  let bytes :: ByteString
-      bytes = ByteString.replicate size 0x61
-      publish :: Packet
-      publish = PublishPacket (Publish False Nothing (Message (Named "t") (Payload bytes) AtMostOnce False def {Publish.propCorrelationData = Just bytes}))
-      connect :: Packet
-      connect =
-        ConnectPacket
-          ( Connect MQTT50 True KeepAliveDisabled (ClientId "c") (Just (Message "w" (Payload bytes) AtMostOnce False def)) (Just "u") (Just bytes) $
-              def {Connect.propAuthentication = Authentication {propAuthenticationData = bytes, propAuthenticationMethod = "m"}}
-          )
   cover 30 "copied" (size < copyLimit)
   cover 30 "sliced" (size >= copyLimit)
-  buffers <- traverse (evalEither . encodePacket MQTT50) [publish, connect]
+  buffers <- traverse (evalEither . encodePacket MQTT50) (binaryPackets (ByteString.replicate size 0x61))
   shared <- evalIO (concat <$> traverse fields buffers)
   shared === replicate 5 (size >= copyLimit)
   where
@@ -294,15 +288,51 @@ prop_shortBytesCopied = property do
     fields :: ByteString -> IO [Bool]
     fields buffer =
       traverse (within buffer) case decodePacket MQTT50 buffer of
-        Decoded (PublishPacket p) _ -> getPayload (messagePayload (publishMessage p)) : foldMap pure (Publish.propCorrelationData (messageProperties (publishMessage p)))
-        Decoded (ConnectPacket c) _ ->
-          foldMap (pure . getPayload . messagePayload) (connectWill c)
-            <> foldMap pure (connectPassword c)
-            <> [propAuthenticationData (Connect.propAuthentication (connectProperties c))]
-        _ -> []
+        Decoded packet _ -> binaryFields packet
+        _                -> []
 
     within :: ByteString -> ByteString -> IO Bool
     within buffer bytes =
       unsafeUseAsCStringLen buffer \(start, size) ->
         unsafeUseAsCStringLen bytes \(at, _) ->
           pure (start <= at && at < start `plusPtr` size)
+
+-- | The copies are made when the packet is decoded, not when a value is first
+-- read: they hold their bytes after the buffer is overwritten.
+prop_shortBytesCopiedOnDecode :: Property
+prop_shortBytesCopiedOnDecode = property do
+  size <- forAll (Gen.element [1, 100, copyLimit - 1])
+  let bytes :: ByteString
+      bytes = ByteString.replicate size 0x61
+  buffers <- traverse (evalEither . encodePacket MQTT50) (binaryPackets bytes)
+  kept <- evalIO (concat <$> traverse fields buffers)
+  kept === replicate 5 bytes
+  where
+    fields :: ByteString -> IO [ByteString]
+    fields buffer =
+      case decodePacket MQTT50 buffer of
+        Decoded packet _ -> do
+          _ <- evaluate packet
+          unsafeUseAsCStringLen buffer \(start, size) -> fillBytes start 0x62 size
+          pure (binaryFields packet)
+        _ -> pure []
+
+-- | A PUBLISH and a CONNECT that carry these bytes in every binary value they
+-- have, five in all.
+binaryPackets :: ByteString -> [Packet]
+binaryPackets bytes =
+  [ PublishPacket (Publish False Nothing (Message (Named "t") (Payload bytes) AtMostOnce False def {Publish.propCorrelationData = Just bytes})),
+    ConnectPacket
+      ( Connect MQTT50 True KeepAliveDisabled (ClientId "c") (Just (Message "w" (Payload bytes) AtMostOnce False def)) (Just "u") (Just bytes) $
+          def {Connect.propAuthentication = Authentication {propAuthenticationData = bytes, propAuthenticationMethod = "m"}}
+      )
+  ]
+
+-- | The binary values of a PUBLISH or a CONNECT.
+binaryFields :: Packet -> [ByteString]
+binaryFields (PublishPacket p) = getPayload (messagePayload (publishMessage p)) : foldMap pure (Publish.propCorrelationData (messageProperties (publishMessage p)))
+binaryFields (ConnectPacket c) =
+  foldMap (pure . getPayload . messagePayload) (connectWill c)
+    <> foldMap pure (connectPassword c)
+    <> [propAuthenticationData (Connect.propAuthentication (connectProperties c))]
+binaryFields _ = []

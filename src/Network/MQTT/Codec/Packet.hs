@@ -15,7 +15,7 @@ module Network.MQTT.Codec.Packet
 where
 
 import Control.DeepSeq (NFData)
-import Control.Monad (guard, unless, when)
+import Control.Monad (guard, unless, when, (<$!>))
 import Control.Monad.Except (MonadError (..), liftEither)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
@@ -661,7 +661,7 @@ labelled :: Text -> Parser a -> Parser a
 labelled field p = ExceptT (runExceptT p AP.<?> Text.unpack field)
 
 readRest :: Parser ByteString
-readRest = copyByteString <$> lift AP.takeByteString
+readRest = copyByteString <$!> lift AP.takeByteString
 
 atEnd :: Parser Bool
 atEnd = lift AP.atEnd
@@ -681,7 +681,7 @@ readString :: Text -> Parser Text
 readString field = labelled field parseString
 
 readBinary :: Text -> Parser ByteString
-readBinary field = labelled field (copyByteString <$> parseBinary)
+readBinary field = labelled field (copyByteString <$!> parseBinary)
 
 readPacketId :: Parser PacketId
 readPacketId = do

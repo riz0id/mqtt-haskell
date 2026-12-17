@@ -47,7 +47,7 @@ import Network.MQTT.Client.Internal (Client (..), InboxEntry, Write (..),
 import Network.MQTT.Client.Session (persistSession)
 import Network.MQTT.Client.Transport (closeQuietly)
 import Network.MQTT.Client.WriteBuffer (WriteBuffer, fillWriteBuffer,
-                                        newWriteBuffer)
+                                        newWriteBuffer, trimWriteBuffer)
 import Network.MQTT.Codec (EncodeError, Encoding (..), Parsed (..),
                            PayloadCheck (..), decodePacket, encodeFrameWith,
                            frameSize)
@@ -183,12 +183,15 @@ writerThread client = do
     writeBatch client buffer writes
 
 -- | Write the packets among these in one write, from the buffer, then run
--- what waits for them. A packet that cannot be encoded ends the batch before
+-- what waits for them. A buffer the batch has grown large is given up once
+-- it is written. A packet that cannot be encoded ends the batch before
 -- it: the ones before it are written, and the encoding error is thrown. The
 -- engine has checked the payloads marked as UTF-8.
 writeBatch :: Client -> WriteBuffer -> [Write] -> IO ()
 writeBatch client buffer writes = do
-  unless (encodingLength encoding == 0) (transportSend (clientTransport client) =<< fillWriteBuffer buffer encoding)
+  unless (encodingLength encoding == 0) do
+    transportSend (clientTransport client) =<< fillWriteBuffer buffer encoding
+    trimWriteBuffer buffer
   mapM_ atomically dones
   forM_ failure throwIO
   where

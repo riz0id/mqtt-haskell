@@ -5,6 +5,8 @@ module MQTT.Client.WriteBuffer
     -- * Properties
     prop_fillIsConcat,
     prop_reusesBuffer,
+    prop_trimKeepsSmall,
+    prop_trimDropsLarge,
   )
 where
 
@@ -14,12 +16,15 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Builder.Extra (smallChunkSize)
 import Data.ByteString.Internal (toForeignPtr0)
+import Data.IORef (readIORef)
 import Hedgehog (Gen, Property, evalIO, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
-import Network.MQTT.Client.WriteBuffer (fillWriteBuffer, newWriteBuffer)
+import Network.MQTT.Client.WriteBuffer (WriteBuffer (..), fillWriteBuffer,
+                                        keptCapacity, newWriteBuffer,
+                                        trimWriteBuffer)
 import Network.MQTT.Codec.Encoding (bytesE)
 import Test.Tree (example, prop)
 
@@ -30,7 +35,9 @@ tests =
   testGroup
     "WriteBuffer"
     [ prop "fillIsConcat" prop_fillIsConcat,
-      example "reusesBuffer" prop_reusesBuffer
+      example "reusesBuffer" prop_reusesBuffer,
+      example "trimKeepsSmall" prop_trimKeepsSmall,
+      example "trimDropsLarge" prop_trimDropsLarge
     ]
 
 --------------------------------------------------------------------------------
@@ -58,3 +65,33 @@ prop_reusesBuffer = property do
     smaller <- fst . toForeignPtr0 <$> fillWriteBuffer buffer (bytesE (ByteString.replicate 10 2))
     pure (larger, smaller)
   larger === smaller
+
+-- | A buffer no larger than 'keptCapacity' is kept when trimmed: the next
+-- batch is written into the same memory.
+prop_trimKeepsSmall :: Property
+prop_trimKeepsSmall = property do
+  (before, after) <- evalIO do
+    buffer <- newWriteBuffer
+    before <- fst . toForeignPtr0 <$> fillWriteBuffer buffer (bytesE (ByteString.replicate keptCapacity 1))
+    trimWriteBuffer buffer
+    after <- fst . toForeignPtr0 <$> fillWriteBuffer buffer (bytesE (ByteString.replicate 10 2))
+    pure (before, after)
+  before === after
+
+-- | A buffer grown above 'keptCapacity' is given up when trimmed, and the
+-- next batch is still written whole.
+prop_trimDropsLarge :: Property
+prop_trimDropsLarge = property do
+  (grown, trimmed, next) <- evalIO do
+    buffer <- newWriteBuffer
+    _ <- fillWriteBuffer buffer (bytesE (ByteString.replicate (keptCapacity + 1) 1))
+    grown <- capacityOf buffer
+    trimWriteBuffer buffer
+    trimmed <- capacityOf buffer
+    next <- evaluate . ByteString.copy =<< fillWriteBuffer buffer (bytesE (ByteString.replicate 10 2))
+    pure (grown, trimmed, next)
+  (grown > keptCapacity, trimmed) === (True, smallChunkSize)
+  next === ByteString.replicate 10 2
+  where
+    capacityOf :: WriteBuffer -> IO Int
+    capacityOf (WriteBuffer ref) = snd <$> readIORef ref

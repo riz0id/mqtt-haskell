@@ -28,6 +28,7 @@
 
 - A PUBLISH is built into bytes once, by the writer. Its encoded length is known without them, so validating a packet and measuring it no longer build its bytes. `Network.MQTT.Codec.Encoding` adds `Encoding`, its length and lazy builder, and `encodingToByteString`. `encodeFrame` and `encodeFrameWith` return an `Encoding`; `encodePacket` is unchanged. `fillWriteBuffer` takes an `Encoding`; `putString`, `putBinary`, `putStringPair` and the property encoders return an `Encoding`; `encodeFields` returns one.
 - Sending a packet evaluates all of its lazy values in the calling thread, so a bottom in a field that only the bytes read is thrown there rather than in the writer thread.
+- The fields of `Engine`, `Timers` and `InFlight` are strict, so the engine no longer keeps an acknowledged publish or per-packet timer updates alive.
 
 - `DecodeError` is `MalformedPacket Text | ProtocolViolation ProtocolError`. `ErrorClass` is removed; use `decodeErrorReason` for the Reason Code.
 - `ClosedProtocolError` carries a `ProtocolError`, not a Reason Code and text. `ClosedAuthFailed` carries an `AuthFailure`.
@@ -41,7 +42,7 @@
 - `Network.MQTT.Codec.Property` describes each property once, as a `Property`, and each record by a `Schema`. `PropertyContext`, `Entry`, `parseEntries` and the `…Fields` and `…FromEntries` functions of each record are removed; use `propertyFields` and `parseProperties`.
 - `ConnectProperties`, `ConnAckProperties` and `AuthProperties` hold the Authentication Method and Authentication Data in one field, `propAuthentication :: Authentication`. `propAuthenticationMethod` and `propAuthenticationData` are fields of `Authentication`.
 - `DecodeResult` is defined in `Network.MQTT.Codec.Packet`. `Network.MQTT` and `Network.MQTT.Codec` still export it; `Network.MQTT.Codec.Error` does not.
-- The writer thread encodes each batch into one buffer that it reuses for the whole connection, `Network.MQTT.Client.WriteBuffer`, rather than into new memory for each batch. The bytes given to `transportSend` are valid only until it returns: a transport that keeps them must copy them with `Data.ByteString.copy`.
+- The writer thread encodes each batch into one buffer that it reuses for the whole connection, `Network.MQTT.Client.WriteBuffer`, rather than into new memory for each batch. The bytes given to `transportSend` are valid only until it returns: a transport that keeps them must copy them with `Data.ByteString.copy`. A buffer that a batch grows above 64 KiB (`keptCapacity`) is given up once the batch is written (`trimWriteBuffer`), so a large publish does not hold its memory for the rest of the connection.
 - The client checks a payload marked as UTF-8 once for each publish, when the engine accepts it, rather than in every encode of the PUBLISH.
 - `engineInFlight` is an `IntMap InFlight` keyed in flight order, and `totalsInUse` maps each packet identifier to its key there. `findInFlight`, `removeFlight` and `adjustFlight` take a packet identifier, so an acknowledgement finds its flow in logarithmic time rather than by a search of every flow in flight.
 

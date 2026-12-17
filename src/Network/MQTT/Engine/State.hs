@@ -115,26 +115,26 @@ import Network.MQTT.Topic (Topic)
 -- Engine ----------------------------------------------------------------------
 
 data Engine = Engine
-  { engineVersion          :: ProtocolVersion
-  , engineConnState        :: ConnState
-  , engineNegotiated       :: Negotiated
-  , engineInFlight         :: IntMap InFlight
+  { engineVersion          :: !ProtocolVersion
+  , engineConnState        :: !ConnState
+  , engineNegotiated       :: !Negotiated
+  , engineInFlight         :: !(IntMap InFlight)
     -- ^ the flights, keyed in the order they were sent
-  , engineFlightTotals     :: FlightTotals
-  , engineWaitingPublishes :: Seq WaitingPublish
-  , engineWaitingRequests  :: Seq WaitingRequest
-  , engineInboundQoS2      :: Set PacketId
-  , engineInboundUnacked   :: Set PacketId
-  , engineAckQueue         :: Seq PendingAck
-  , engineAliasSend        :: Map Topic TopicAlias
-  , engineAliasReceive     :: Map TopicAlias Topic
-  , engineTimers           :: Maybe Timers
+  , engineFlightTotals     :: !FlightTotals
+  , engineWaitingPublishes :: !(Seq WaitingPublish)
+  , engineWaitingRequests  :: !(Seq WaitingRequest)
+  , engineInboundQoS2      :: !(Set PacketId)
+  , engineInboundUnacked   :: !(Set PacketId)
+  , engineAckQueue         :: !(Seq PendingAck)
+  , engineAliasSend        :: !(Map Topic TopicAlias)
+  , engineAliasReceive     :: !(Map TopicAlias Topic)
+  , engineTimers           :: !(Maybe Timers)
     -- ^ the keep-alive times of the connection, while one is open or opening
-  , engineConnectRequest   :: Maybe RequestId
-  , engineSession          :: SessionState
-  , engineClock            :: MonoTime
+  , engineConnectRequest   :: !(Maybe RequestId)
+  , engineSession          :: !SessionState
+  , engineClock            :: !MonoTime
     -- ^ the time of the step under way
-  , engineAuthExchange     :: AuthExchange
+  , engineAuthExchange     :: !AuthExchange
   }
   deriving stock (Eq, Generic, Ord, Show)
   deriving anyclass (NFData)
@@ -312,11 +312,11 @@ defaultSession =
 
 -- | A packet identifier in use.
 data InFlight = InFlight
-  { flightRequestId :: Maybe RequestId
+  { flightRequestId :: !(Maybe RequestId)
     -- ^ the request to answer. A publish restored from a store has none.
-  , flightPacketId  :: PacketId
-  , flightStage     :: Stage
-  , flightHold      :: Hold
+  , flightPacketId  :: !PacketId
+  , flightStage     :: !Stage
+  , flightHold      :: !Hold
   }
   deriving stock (Eq, Generic, Ord, Show)
   deriving anyclass (NFData)
@@ -506,13 +506,13 @@ toIdle engine =
 
 -- | The keep-alive times of a connection.
 data Timers = Timers
-  { timersLastSent     :: MonoTime
+  { timersLastSent     :: !MonoTime
     -- ^ when the last packet was sent
-  , timersLastReceived :: MonoTime
+  , timersLastReceived :: !MonoTime
     -- ^ when the last packet was received
-  , timersPingSent     :: Maybe MonoTime
+  , timersPingSent     :: !(Maybe MonoTime)
     -- ^ when the PINGREQ still awaiting its PINGRESP was sent
-  , timersReadPaused   :: Bool
+  , timersReadPaused   :: !Bool
     -- ^ the runtime is not reading, so no PINGRESP can arrive
   }
   deriving stock (Eq, Generic, Ord, Show)
@@ -534,7 +534,9 @@ startTimers engine =
 
 -- | Change the timers, when a connection has them.
 adjustTimers :: (Timers -> Timers) -> Engine -> Engine
-adjustTimers change engine = engine {engineTimers = change <$> engineTimers engine}
+adjustTimers change engine = case engineTimers engine of
+  Nothing     -> engine
+  Just timers -> engine {engineTimers = Just $! change timers}
 
 stamp :: Engine -> Engine
 stamp engine = adjustTimers (\timers -> timers {timersLastSent = engineClock engine}) engine
@@ -547,12 +549,15 @@ heard engine = adjustTimers (\timers -> timers {timersLastReceived = engineClock
 resumeReading :: Engine -> Engine
 resumeReading engine = adjustTimers resumed engine
   where
+    now :: MonoTime
+    !now = engineClock engine
+
     resumed :: Timers -> Timers
     resumed timers =
       timers
         { timersReadPaused = False
-        , timersLastReceived = engineClock engine
-        , timersPingSent = engineClock engine <$ timersPingSent timers
+        , timersLastReceived = now
+        , timersPingSent = now <$ timersPingSent timers
         }
 
 checkOutbound :: Engine -> Packet -> Maybe LocalError

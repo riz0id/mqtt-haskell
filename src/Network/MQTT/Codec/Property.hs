@@ -62,6 +62,7 @@ module Network.MQTT.Codec.Property
   )
 where
 
+import Control.Monad ((<$!>))
 import Control.Monad.Except (MonadError (..), liftEither)
 import Control.Monad.Trans.Class (lift)
 import Data.Attoparsec.ByteString qualified as AP
@@ -212,7 +213,7 @@ responseTopic = checked PropResponseTopic enc parseString check
     check txt = first (const (ProtocolViolation (InvalidPropertyValue PropResponseTopic))) (mkTopicName txt :: Either TopicNameError Topic)
 
 correlationData :: Property ByteString
-correlationData = plain PropCorrelationData putBinary (copyByteString <$> parseBinary)
+correlationData = plain PropCorrelationData putBinary (copyByteString <$!> parseBinary)
 
 -- | A Subscription Identifier is from 1 to 268,435,455 (v5 §3.8.2.1.2).
 subscriptionIdentifier :: Property SubscriptionIdentifier
@@ -252,7 +253,7 @@ authenticationMethod :: Property Text
 authenticationMethod = plain PropAuthenticationMethod putString parseString
 
 authenticationData :: Property ByteString
-authenticationData = plain PropAuthenticationData putBinary (copyByteString <$> parseBinary)
+authenticationData = plain PropAuthenticationData putBinary (copyByteString <$!> parseBinary)
 
 requestProblemInformation :: Property Bool
 requestProblemInformation = available PropRequestProblemInformation

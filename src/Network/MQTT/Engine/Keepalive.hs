@@ -58,7 +58,7 @@ tickKeepAlive now = do
         | interval /= KeepAliveDisabled
         , idleSince (timersLastSent timers)
             || (isNothing (timersPingSent timers) && idleSince (timersLastReceived timers)) -> do
-            put engine {engineTimers = Just timers {timersLastSent = now, timersPingSent = Just (fromMaybe now (timersPingSent timers))}}
+            put engine {engineTimers = Just $! timers {timersLastSent = now, timersPingSent = Just $! fromMaybe now (timersPingSent timers)}}
             send PingReqPacket
         | otherwise -> pure ()
       where
