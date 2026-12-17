@@ -17,6 +17,7 @@ module MQTT.Codec.Packet
     prop_decodeTotal,
     prop_reservedFlags,
     prop_subscribeOptionsByte,
+    prop_shortBytesCopied,
   )
 where
 
@@ -24,20 +25,22 @@ import Control.Monad (void)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import Data.Default (def)
 import Data.Either (fromRight)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Word (Word8)
+import Foreign.Ptr (plusPtr)
 import Hedgehog (Gen, Property, PropertyT, annotate, cover, eval, evalEither,
-                 failure, forAll, property, withTests, (===))
+                 evalIO, failure, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Test.Tasty (TestTree, testGroup)
 
 import Network.MQTT.Codec
-import Network.MQTT.Codec.Primitive (decodeVarInt)
+import Network.MQTT.Codec.Primitive (copyLimit, decodeVarInt)
 import Network.MQTT.Core (ClientId (..), ProtocolVersion (..), QoS (..),
                           qosToWord8)
 import Network.MQTT.Message (Message (..), Payload (..))
@@ -47,7 +50,7 @@ import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishTopic (..))
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (Subscribe (..))
-import Network.MQTT.Property (KeepAlive (..))
+import Network.MQTT.Property (Authentication (..), KeepAlive (..))
 import Network.MQTT.Subscription (RetainHandling, SubscribeOptions (..),
                                   Subscription (..), SubscriptionFilter (..))
 import Test.Gen.Core (genBytes, genPacketId, genSmallBytes, genVersion)
@@ -77,7 +80,8 @@ tests =
           prop "framePieces" prop_framePieces,
           prop "decodeTotal" prop_decodeTotal,
           prop "reservedFlags" prop_reservedFlags,
-          prop "subscribeOptionsByte" prop_subscribeOptionsByte
+          prop "subscribeOptionsByte" prop_subscribeOptionsByte,
+          prop "shortBytesCopied" prop_shortBytesCopied
         ],
       testGroup "vectors" [Golden.tests, Malformed.tests, Rejected.tests]
     ]
@@ -263,3 +267,42 @@ prop_subscribeOptionsByte = withTests 1000 $ property do
 
     retainBits :: RetainHandling -> Word8
     retainBits = fromIntegral . fromEnum
+
+-- | Binary values shorter than 'copyLimit' are decoded as copies, so that
+-- keeping one does not keep the buffer it was read from. Longer ones stay
+-- slices of the buffer.
+prop_shortBytesCopied :: Property
+prop_shortBytesCopied = property do
+  size <- forAll (Gen.element [1, 100, copyLimit - 1, copyLimit, copyLimit + 1, 20000])
+  let bytes :: ByteString
+      bytes = ByteString.replicate size 0x61
+      publish :: Packet
+      publish = PublishPacket (Publish False Nothing (Message (Named "t") (Payload bytes) AtMostOnce False def {Publish.propCorrelationData = Just bytes}))
+      connect :: Packet
+      connect =
+        ConnectPacket
+          ( Connect MQTT50 True KeepAliveDisabled (ClientId "c") (Just (Message "w" (Payload bytes) AtMostOnce False def)) (Just "u") (Just bytes) $
+              def {Connect.propAuthentication = Authentication {propAuthenticationData = bytes, propAuthenticationMethod = "m"}}
+          )
+  cover 30 "copied" (size < copyLimit)
+  cover 30 "sliced" (size >= copyLimit)
+  buffers <- traverse (evalEither . encodePacket MQTT50) [publish, connect]
+  shared <- evalIO (concat <$> traverse fields buffers)
+  shared === replicate 5 (size >= copyLimit)
+  where
+    -- Whether each binary value of the packet in the buffer lies in the buffer.
+    fields :: ByteString -> IO [Bool]
+    fields buffer =
+      traverse (within buffer) case decodePacket MQTT50 buffer of
+        Decoded (PublishPacket p) _ -> getPayload (messagePayload (publishMessage p)) : foldMap pure (Publish.propCorrelationData (messageProperties (publishMessage p)))
+        Decoded (ConnectPacket c) _ ->
+          foldMap (pure . getPayload . messagePayload) (connectWill c)
+            <> foldMap pure (connectPassword c)
+            <> [propAuthenticationData (Connect.propAuthentication (connectProperties c))]
+        _ -> []
+
+    within :: ByteString -> ByteString -> IO Bool
+    within buffer bytes =
+      unsafeUseAsCStringLen buffer \(start, size) ->
+        unsafeUseAsCStringLen bytes \(at, _) ->
+          pure (start <= at && at < start `plusPtr` size)

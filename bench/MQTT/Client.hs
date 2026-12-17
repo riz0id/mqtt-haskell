@@ -13,7 +13,7 @@ import Control.Concurrent.Async (forConcurrently_)
 import Control.DeepSeq (NFData (..), rwhnf)
 import Control.Monad (void)
 import Criterion.Main (Benchmark, Benchmarkable, bench, bgroup, env, nf,
-                       perBatchEnvWithCleanup, whnfIO)
+                       perBatchEnvWithCleanup, perRunEnvWithCleanup, whnfIO)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Int (Int64)
@@ -46,7 +46,11 @@ benchmarks =
                  bgroup "utf8" [bench name (connectedFor (const ByteString.empty) (\c -> publish (connectionClient c) (utf8Message marked))) | (name, marked) <- [("marked", True), ("unmarked", False)]]
                ]
         ),
-      bgroup "receive" [bench (qosName qos) (connectedFor (inbound qos) received) | qos <- [AtMostOnce, AtLeastOnce]],
+      bgroup
+        "receive"
+        ( [bench (qosName qos) (connectedFor (inbound (message qos "21.5")) received) | qos <- [AtMostOnce, AtLeastOnce]]
+            ++ [bgroup "qos0" [bench name (connectedOnce (inbound (message AtMostOnce (Payload (ByteString.replicate size 0x61))) 1) received) | (name, size) <- [("64KiB", 65536), ("4MiB", 4194304)]]]
+        ),
       bgroup "batch" [bgroup name (map (batch size) [1, 10, 100]) | (name, size) <- [("4B", 4), ("4KiB", 4096)]]
     ]
   where
@@ -54,6 +58,11 @@ benchmarks =
     -- for a batch of this size until it is released.
     connectedFor :: NFData a => (Int64 -> ByteString) -> (Connection -> IO a) -> Benchmarkable
     connectedFor sent = perBatchEnvWithCleanup (opened . sent) (const (disconnect . connectionClient))
+
+    -- A connection for each run, whose server holds back these bytes: a batch
+    -- of long frames would hold every one of them in memory at once.
+    connectedOnce :: NFData a => ByteString -> (Connection -> IO a) -> Benchmarkable
+    connectedOnce sent = perRunEnvWithCleanup (opened sent) (disconnect . connectionClient)
 
     -- A hundred publishes at this QoS from threads of their own, at once.
     burst :: QoS -> Connection -> IO ()
@@ -96,14 +105,14 @@ opened sent = do
   result <- connect (connectOptions MQTT50 "bench" transport)
   either (error . show) (\(client, _) -> pure (Connection client release)) result
 
--- | This many PUBLISH packets from the server at this QoS, each with its own
--- packet identifier.
-inbound :: QoS -> Int64 -> ByteString
-inbound qos n = ByteString.concat [encoded MQTT50 (publishAt i) | i <- [0 .. n - 1]]
+-- | This many PUBLISH packets of the message from the server, each with its
+-- own packet identifier.
+inbound :: Message Topic PublishProperties -> Int64 -> ByteString
+inbound m n = ByteString.concat [encoded MQTT50 (publishAt i) | i <- [0 .. n - 1]]
   where
     publishAt :: Int64 -> Packet
-    publishAt i = case publishWith (message qos "21.5") of
-      PublishPacket p | qos /= AtMostOnce -> PublishPacket p {publishPacketId = Just (PacketId (fromIntegral (i `mod` 65535 + 1)))}
+    publishAt i = case publishWith m of
+      PublishPacket p | messageQoS m /= AtMostOnce -> PublishPacket p {publishPacketId = Just (PacketId (fromIntegral (i `mod` 65535 + 1)))}
       packet -> packet
 
 -- | This many PUBLISH packets on 5.0 with payloads of this size, as the

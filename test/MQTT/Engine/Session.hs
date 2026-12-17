@@ -63,7 +63,7 @@ import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe (SubscribeProperties)
 import Network.MQTT.Property (MessageExpiryInterval (..), ReceiveMaximum (..),
                               SessionExpiryInterval (..), TopicAlias (..),
-                              TopicAliasMaximum (..))
+                              TopicAliasMaximum (..), getMessageExpiryInterval)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (RetainHandling (..), SubscribeOptions (..),
                                   Subscription (..), SubscriptionFilter (..))

@@ -37,7 +37,7 @@ expireWaiting now = do
   mapM_ (\w -> complete (waitingPublishId w) (LocalFailure MessageExpired)) expired
   where
     hasExpired :: WaitingPublish -> Bool
-    hasExpired (WaitingPublish _ _ deadline) = any (<= now) deadline
+    hasExpired (WaitingPublish _ _ deadline _) = any (<= now) deadline
 
 tickKeepAlive :: MonoTime -> Transition ()
 tickKeepAlive now = do

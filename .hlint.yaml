@@ -62,6 +62,10 @@
 - warn: {name: "Use <>", lhs: Data.Text.append x y, rhs: x <> y}
 - warn: {name: "Use Data.ByteString.null", lhs: Data.ByteString.length x == 0, rhs: Data.ByteString.null x}
 - warn: {name: "Use <>", lhs: Data.ByteString.append x y, rhs: x <> y}
+- warn: {name: "Use copyByteString", lhs: Data.ByteString.copy, rhs: copyByteString}
+# 'copyByteString' is defined with it; the others copy out of memory that is
+# written again, so they must copy bytes of any length.
+- ignore: {name: "Use copyByteString", within: [Network.MQTT.Codec.Primitive.copyByteString, Test.Client, MQTT.Client.WriteBuffer, Bench.Transport]}
 
 # exceptions, lists, QuickCheck, NonEmpty and Control.Monad
 - warn: {name: "Remove redundant try", lhs: try x >>= either throwIO pure, rhs: x}

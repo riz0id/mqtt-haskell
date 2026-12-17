@@ -43,6 +43,9 @@ type AuthHandler = Auth -> IO Auth
 -- client writes its next batch into the same memory. A transport that keeps
 -- them, to send later or to record them, must copy them with
 -- 'Data.ByteString.copy'.
+--
+-- 'transportRecv' returns at most the number of bytes it is asked for, and no
+-- bytes when the peer has closed the connection.
 data Transport = Transport
   { transportSend  :: ByteString -> IO ()
   , transportRecv  :: Int -> IO ByteString

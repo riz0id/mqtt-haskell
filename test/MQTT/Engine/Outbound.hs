@@ -11,6 +11,7 @@ module MQTT.Engine.Outbound
     prop_outboundAliases,
     prop_freedIdentifierOrder,
     prop_aliasSizeFallback,
+    prop_aliasSizeBoundary,
     prop_waitingOrder,
     prop_quotaPubcomp,
     prop_pubcompErrorAcknowledged,
@@ -93,6 +94,7 @@ tests =
       prop "outboundAliases" prop_outboundAliases,
       example "freedIdentifierOrder" prop_freedIdentifierOrder,
       example "aliasSizeFallback" prop_aliasSizeFallback,
+      prop "aliasSizeBoundary" prop_aliasSizeBoundary,
       example "waitingOrder" prop_waitingOrder,
       example "quotaPubcomp" prop_quotaPubcomp,
       example "pubcompErrorAcknowledged" prop_pubcompErrorAcknowledged
@@ -472,6 +474,37 @@ prop_aliasSizeFallback = property do
       [ (nameOf (messageTopic (publishMessage p)), alias (publishMessage p), either (const 0) ByteString.length (encodePacket MQTT50 (PublishPacket p)))
       | PublishPacket p <- sent (traceOutputs t)
       ]
+
+-- | With the server's Maximum Packet Size within eight bytes of a PUBLISH,
+-- each of two publishes on a topic takes the alias form exactly when that
+-- form encodes to no more than the limit, and is refused when the PUBLISH
+-- with its full topic is too large.
+prop_aliasSizeBoundary :: Property
+prop_aliasSizeBoundary = withTests 1000 $ property do
+  spec "MQTT-3.2.2-15"
+  payload <- forAll (Gen.bytes (Range.linear 0 200))
+  -- The smallest PUBLISH here is 8 bytes, and a limit of 0 is no limit.
+  offset <- forAll (Gen.int (Range.constant (-7) 8))
+  let m = (outbound AtLeastOnce) {messagePayload = Payload payload}
+      sizeOf topic = either (const 0) ByteString.length (encodePacket MQTT50 (PublishPacket (Publish False (Just (PacketId 1)) (named m) {messageTopic = topic})))
+      limit = sizeOf (Named "t") + offset
+      fitting topic = sizeOf topic <= limit
+      defining = NamedWithAlias "t" (TopicAlias 1)
+      expected
+        | not (fitting (Named "t")) = []
+        | not (fitting defining) = [Named "t", Named "t"]
+        | fitting (AliasOnly (TopicAlias 1)) = [defining, AliasOnly (TopicAlias 1)]
+        | otherwise = [defining, Named "t"]
+      traces = run MQTT50 (opening (connectFor MQTT50) (accepting MQTT50 False (limits limit)) ++ at 0 [Command (CmdPublish (RequestId r) m) | r <- [5, 6]])
+  cover 10 "refused" (null expected)
+  cover 10 "no room for an alias" (take 1 expected == [Named "t"])
+  cover 5 "alias fits within the margin" (take 1 expected == [defining] && offset < 5)
+  cover 10 "alias fits beyond the margin" (offset >= 5)
+  annotate (renderTraces traces)
+  [messageTopic (publishMessage p) | t <- traces, PublishPacket p <- sent (traceOutputs t)] === expected
+  where
+    limits :: Int -> ConnAckProperties
+    limits n = def {ConnAck.propTopicAliasMaximum = TopicAliasMaximum 1, ConnAck.propMaximumPacketSize = PacketSize (fromIntegral n)}
 
 -- | Publishes waiting for the quota go out in request order as it is
 -- replenished; QoS 0 is not held back by them.

@@ -85,11 +85,11 @@ import GHC.TypeLits (KnownSymbol, symbolVal)
 
 import Network.MQTT.Codec.Encoding (Encoding (..), byteE, word16E, word32E)
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
-import Network.MQTT.Codec.Primitive (Parser, parseBinary, parseString,
-                                     parseStringPair, parseVarInt, parseWhole,
-                                     parseWord16, parseWord32, parseWord8,
-                                     putBinary, putString, putStringPair,
-                                     putVarInt)
+import Network.MQTT.Codec.Primitive (Parser, copyByteString, parseBinary,
+                                     parseString, parseStringPair, parseVarInt,
+                                     parseWhole, parseWord16, parseWord32,
+                                     parseWord8, putBinary, putString,
+                                     putStringPair, putVarInt)
 import Network.MQTT.Core (ClientId (..), ClientIdError, QoS (..), mkClientId,
                           qosToWord8)
 import Network.MQTT.Diagnostics (ProtocolError (..))
@@ -99,7 +99,6 @@ import Network.MQTT.Property (Authentication (..), KeepAlive (..),
                               ReceiveMaximum (..), SessionExpiryInterval (..),
                               SubscriptionIdentifier (..), TopicAlias (..),
                               TopicAliasMaximum (..), WillDelayInterval (..),
-                              getMessageExpiryInterval,
                               integralToSubscriptionIdentifier,
                               mkSubscriptionIdentifier,
                               propertyIdentifierToWord8, propertyName,
@@ -195,7 +194,8 @@ messageExpiryInterval :: Property MessageExpiryInterval
 messageExpiryInterval = plain PropMessageExpiryInterval enc (MessageExpiryInterval <$> parseWord32)
   where
     enc :: Encoder MessageExpiryInterval
-    enc name = word32 name . fromMaybe 0 . getMessageExpiryInterval
+    enc name (MessageExpiryInterval n) = word32 name n
+    enc name NoMessageExpiryInterval   = word32 name 0
 
 contentType :: Property Text
 contentType = plain PropContentType putString parseString
@@ -212,7 +212,7 @@ responseTopic = checked PropResponseTopic enc parseString check
     check txt = first (const (ProtocolViolation (InvalidPropertyValue PropResponseTopic))) (mkTopicName txt :: Either TopicNameError Topic)
 
 correlationData :: Property ByteString
-correlationData = plain PropCorrelationData putBinary parseBinary
+correlationData = plain PropCorrelationData putBinary (copyByteString <$> parseBinary)
 
 -- | A Subscription Identifier is from 1 to 268,435,455 (v5 §3.8.2.1.2).
 subscriptionIdentifier :: Property SubscriptionIdentifier
@@ -252,7 +252,7 @@ authenticationMethod :: Property Text
 authenticationMethod = plain PropAuthenticationMethod putString parseString
 
 authenticationData :: Property ByteString
-authenticationData = plain PropAuthenticationData putBinary parseBinary
+authenticationData = plain PropAuthenticationData putBinary (copyByteString <$> parseBinary)
 
 requestProblemInformation :: Property Bool
 requestProblemInformation = available PropRequestProblemInformation

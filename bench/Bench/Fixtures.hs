@@ -12,6 +12,7 @@ module Bench.Fixtures
     -- * Messages
     message,
     named,
+    richProperties,
     -- * Packets
     packets,
     publishWith,
@@ -111,6 +112,15 @@ message qos payload =
 named :: Message Topic p -> Message PublishTopic p
 named m = m {messageTopic = Named (messageTopic m)}
 
+-- | A Message Expiry Interval, a Content Type and two User Properties.
+richProperties :: PublishProperties
+richProperties =
+  defaultPublishProperties
+    { propMessageExpiryInterval = MessageExpiryInterval 60,
+      propContentType = Just "application/json",
+      propUserProperties = [("unit", "celsius"), ("sensor", "kitchen-1")]
+    }
+
 -- Packets ---------------------------------------------------------------------
 
 -- | A packet of every type the version has, each with its name.
@@ -142,14 +152,6 @@ packets version =
           ("AUTH", AuthPacket (Auth (ReasonCode 0x18) def {Auth.propAuthentication = authentication}))
         ]
   where
-    richProperties :: PublishProperties
-    richProperties =
-      defaultPublishProperties
-        { propMessageExpiryInterval = MessageExpiryInterval 60,
-          propContentType = Just "application/json",
-          propUserProperties = [("unit", "celsius"), ("sensor", "kitchen-1")]
-        }
-
     authentication :: Authentication
     authentication = Authentication {propAuthenticationData = "challenge", propAuthenticationMethod = "SCRAM-SHA-256"}
 

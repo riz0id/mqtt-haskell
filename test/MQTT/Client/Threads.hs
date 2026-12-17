@@ -6,6 +6,7 @@ module MQTT.Client.Threads
   ( tests,
     -- * Properties
     prop_frameReassembly,
+    prop_longFrameReadAlone,
     prop_inboundErrors,
     prop_pausedReceiveStaysOpen,
     prop_blockedWriteClosed,
@@ -71,6 +72,7 @@ tests =
   testGroup
     "Threads"
     [ prop "frameReassembly" prop_frameReassembly,
+      example "longFrameReadAlone" prop_longFrameReadAlone,
       example "inboundErrors" prop_inboundErrors,
       example "pausedReceiveStaysOpen" prop_pausedReceiveStaysOpen,
       example "blockedWriteClosed" prop_blockedWriteClosed,
@@ -143,6 +145,36 @@ genInbound version =
 
     long :: Int -> Payload
     long n = Payload (ByteString.pack [fromIntegral (0x41 + i `mod` 53) | i <- [0 .. n - 1]])
+
+-- | A frame longer than one read is read to its end and no further, so the
+-- packet after it is not joined into its buffer: once part of the frame is
+-- held, no read asks for more than the frame still needs.
+prop_longFrameReadAlone :: Property
+prop_longFrameReadAlone = property do
+  frames <- evalEither (traverse (encodePacket MQTT50) (ConnAckPacket (accepting MQTT50 False def) : map publishOf messages))
+  let start, end :: Int
+      start = sum (map ByteString.length (take 1 frames))
+      end = sum (map ByteString.length (take 2 frames))
+  (result, received, requests) <- evalIO do
+    asked <- newIORef []
+    transport <- streamTransport [ByteString.concat frames]
+    let recv :: Int -> IO ByteString
+        recv n = do
+          bytes <- transportRecv transport n
+          bytes <$ atomicModifyIORef' asked (\rs -> ((n, ByteString.length bytes) : rs, ()))
+    (result, received) <- whileConnected (guarded (options MQTT50 transport {transportRecv = recv})) (replicateM (length messages) . receiveNext)
+    (result,received,) . reverse <$> readIORef asked
+  result === Connected (accepting MQTT50 False def)
+  received === Just (map (Just . Right) messages)
+  let offsets :: [Int]
+      offsets = scanl (+) 0 (map snd requests)
+  [(offset, n) | (offset, (n, _)) <- zip offsets requests, start < offset, offset < end, n > end - offset] === []
+  where
+    messages :: [Message Topic PublishProperties]
+    messages = [message "long" (ByteString.replicate 10000 0x61) AtMostOnce False, message "short" "b" AtMostOnce False]
+
+    publishOf :: Message Topic PublishProperties -> Packet
+    publishOf m = PublishPacket (Publish False Nothing (named m))
 
 -- | An inbound protocol error: our CONNECT's properties, what the server
 -- answers our PUBLISH with, and the reason code it is closed with.

@@ -42,7 +42,8 @@ import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Property (MessageExpiryInterval (..),
-                              SessionExpiryInterval (..))
+                              SessionExpiryInterval (..),
+                              getMessageExpiryInterval)
 import Network.MQTT.Session (SnapshotError (..), decodeSnapshot, encodeSnapshot)
 import Network.MQTT.Topic (Topic)
 import Test.Engine (Trace (..), accepting, ackOf, at, fresh, inbound, outbound,

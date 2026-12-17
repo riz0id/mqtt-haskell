@@ -1,8 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Benchmarks for the pure engine: the handshake, whole publish flows each
--- way, and single steps as the publishes in flight, the publishes waiting or
--- the flows of a resumed session grow.
+-- way, publishes that define or use a topic alias, and single steps as the
+-- publishes in flight, the publishes waiting or the flows of a resumed
+-- session grow.
 module MQTT.Engine
   ( benchmarks,
   )
@@ -15,8 +16,8 @@ import Data.Word (Word16)
 import Nanotime (MonoTime (..))
 
 import Bench.Fixtures (ackOf, benchConfig, connAckFor, connectFor, connected,
-                       connectedBy, fixture, fresh, message, named, stepAll,
-                       versionName, versions)
+                       connectedBy, fixture, fresh, message, named,
+                       richProperties, stepAll, versionName, versions)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..))
 import Network.MQTT.Engine (Engine, PublishWait (..), SavedFlow (..),
                             Snapshot (..), restoredEngine, step)
@@ -31,7 +32,8 @@ import Network.MQTT.Packet.Connect (Connect (..))
 import Network.MQTT.Packet.Connect qualified as Connect
 import Network.MQTT.Packet.Publish (Publish (..), PublishProperties (..))
 import Network.MQTT.Property (MessageExpiryInterval (..), ReceiveMaximum (..),
-                              SessionExpiryInterval (..))
+                              SessionExpiryInterval (..),
+                              TopicAliasMaximum (..))
 import Network.MQTT.Topic (Topic)
 
 benchmarks :: Benchmark
@@ -41,6 +43,7 @@ benchmarks =
     [ bgroup "handshake" (map handshake versions),
       bgroup "publish" (map outboundFlows versions),
       bgroup "inbound" (map inboundFlows versions),
+      aliasFlows,
       bgroup "inflight" (map inflight [1, 100, 1000, 10000]),
       bgroup "tick" (map waiting [1, 100, 1000, 10000]),
       bgroup "outputs" (map resumes [1, 100, 1000, 10000])
@@ -88,6 +91,31 @@ inboundFlows version =
     inbound :: QoS -> Packet
     inbound qos =
       PublishPacket (Publish False (PacketId 1 <$ guard (qos /= AtMostOnce)) (named (message qos "21.5")))
+
+-- | One publish from a 5.0 client whose server allows topic aliases: the
+-- first on its topic, which defines the alias, and a later one, which goes
+-- with the alias alone.
+aliasFlows :: Benchmark
+aliasFlows =
+  bgroup
+    "alias"
+    [ bgroup "define" [flow "qos0" aliasing [publishing (message AtMostOnce "21.5")], flow "qos1" aliasing [publishing (message AtLeastOnce "21.5")]],
+      bgroup
+        "use"
+        [ flow "qos0" defined [publishing (message AtMostOnce "21.5")],
+          flow "qos1" defined [publishing (message AtLeastOnce "21.5")],
+          flow "props" defined [publishing (message AtLeastOnce "21.5") {messageProperties = richProperties}]
+        ]
+    ]
+  where
+    aliasing :: Engine
+    aliasing = connectedBy MQTT50 (connAckFor MQTT50) {connAckProperties = def {ConnAck.propTopicAliasMaximum = TopicAliasMaximum 10}}
+
+    defined :: Engine
+    defined = fst (checked "alias" aliasing [publishing (message AtMostOnce "21.5")])
+
+    publishing :: Message Topic PublishProperties -> Input
+    publishing = Command . CmdPublish (RequestId 1)
 
 -- | The inputs, run from this engine.
 flow :: String -> Engine -> [Input] -> Benchmark

@@ -29,6 +29,7 @@ import Data.Sequence qualified as Seq
 import Nanotime (MonoTime)
 
 import Network.MQTT.Codec (PayloadCheck (..))
+import Network.MQTT.Codec.Primitive (maxVarInt)
 import Network.MQTT.Core (PacketId (..), ProtocolVersion (..), QoS (..),
                           integralToPacketId)
 import Network.MQTT.Diagnostics (ProtocolError (..))
@@ -63,21 +64,20 @@ startPublish requestId message = do
   let publish :: Publish
       publish = publishWith Nothing message
 
-  if
-    | engineConnState engine /= Connected ->
-        complete requestId (LocalFailure NotConnected)
-    | Just err <- publishRefusal engine message ->
-        complete requestId (LocalFailure err)
-    | messageQoS message == AtMostOnce ->
-        case wirePublish engine deadline publish of
-          Left err -> complete requestId (LocalFailure err)
-          Right (wire, aliases) -> do
-            update (\e -> stamp e {engineAliasSend = aliases})
-            send (PublishPacket wire)
-            complete requestId PublishSent
-    | otherwise -> do
-        update (\e -> e {engineWaitingPublishes = engineWaitingPublishes e Seq.|> WaitingPublish requestId message deadline})
-        drainPublishes
+  case publishRefusal engine message of
+    _ | engineConnState engine /= Connected -> complete requestId (LocalFailure NotConnected)
+    Left err -> complete requestId (LocalFailure err)
+    Right size
+      | messageQoS message == AtMostOnce ->
+          case wirePublish engine deadline (Just size) publish of
+            Left err -> complete requestId (LocalFailure err)
+            Right (wire, aliases) -> do
+              update (\e -> stamp e {engineAliasSend = aliases})
+              send (PublishPacket wire)
+              complete requestId PublishSent
+      | otherwise -> do
+          update (\e -> e {engineWaitingPublishes = engineWaitingPublishes e Seq.|> WaitingPublish requestId message deadline size})
+          drainPublishes
 
 publishWith :: Maybe PacketId -> Message Topic PublishProperties -> Publish
 publishWith packetId message =
@@ -87,10 +87,10 @@ publishWith packetId message =
     , publishMessage = message {messageTopic = Named (messageTopic message)}
     }
 
-sendTracked :: RequestId -> Message Topic PublishProperties -> Maybe MonoTime -> PacketId -> Transition ()
-sendTracked requestId message deadline packetId = do
+sendTracked :: RequestId -> Message Topic PublishProperties -> Maybe MonoTime -> Int -> PacketId -> Transition ()
+sendTracked requestId message deadline size packetId = do
   engine <- get
-  case wirePublish engine deadline publish of
+  case wirePublish engine deadline (Just size) publish of
     Left err -> complete requestId (LocalFailure err)
     Right (wire, aliases) -> do
       update (\e -> stamp (addFlight inFlight e) {engineAliasSend = aliases})
@@ -114,11 +114,12 @@ sendTracked requestId message deadline packetId = do
         ExactlyOnce -> AwaitingRec
         _           -> AwaitingAck
 
-publishRefusal :: Engine -> Message Topic PublishProperties -> Maybe LocalError
+-- | Why a publish is refused, or the size of its PUBLISH.
+publishRefusal :: Engine -> Message Topic PublishProperties -> Either LocalError Int
 publishRefusal engine message
-  | not (null (propSubscriptionIdentifiers (messageProperties message))) = Just SubscriptionIdentifierNotAllowed
-  | Just err <- limitRefusal engine message = Just err
-  | otherwise = checkOutbound engine (draftPublish message)
+  | not (null (propSubscriptionIdentifiers (messageProperties message))) = Left SubscriptionIdentifierNotAllowed
+  | Just err <- limitRefusal engine message = Left err
+  | otherwise = outboundSize CheckPayload engine (draftPublish message)
 
 -- | The PUBLISH of a message before its packet identifier is chosen, with a
 -- placeholder where it will have one.
@@ -143,18 +144,24 @@ agedPublish age publish =
 
 -- | The PUBLISH as it first goes on the wire: with the seconds its message
 -- has left, and a topic alias where one fits. The caller has checked that it
--- can be sent without one.
-wirePublish :: Engine -> Maybe MonoTime -> Publish -> Either LocalError (Publish, Map Topic TopicAlias)
-wirePublish engine deadline publish =
-  aliasFor engine <$> agedPublish (ageMessage (remainingExpiry engine deadline)) publish
+-- can be sent without one, at this size when it gives one.
+wirePublish :: Engine -> Maybe MonoTime -> Maybe Int -> Publish -> Either LocalError (Publish, Map Topic TopicAlias)
+wirePublish engine deadline size publish =
+  aliasFor engine size <$> agedPublish (ageMessage (remainingExpiry engine deadline)) publish
 
-aliasFor :: Engine -> Publish -> (Publish, Map Topic TopicAlias)
-aliasFor engine publish = fromMaybe (publish, engineAliasSend engine) (aliased engine publish)
+aliasFor :: Engine -> Maybe Int -> Publish -> (Publish, Map Topic TopicAlias)
+aliasFor engine size publish = fromMaybe (publish, engineAliasSend engine) (aliased engine size publish)
+
+-- | The most bytes a topic alias adds to a PUBLISH: three of the property,
+-- and one more in each of the Property Length and the Remaining Length.
+aliasGrowth :: Int
+aliasGrowth = 5
 
 -- | The PUBLISH with a topic alias, when the connection has one to give and
--- the aliased packet can be sent.
-aliased :: Engine -> Publish -> Maybe (Publish, Map Topic TopicAlias)
-aliased engine publish = find (fits . fst) candidates
+-- the aliased packet can be sent. With the size of the PUBLISH as it is, an
+-- aliased packet that must fit is not encoded to check it.
+aliased :: Engine -> Maybe Int -> Publish -> Maybe (Publish, Map Topic TopicAlias)
+aliased engine size publish = find (fits . fst) candidates
   where
     table = engineAliasSend engine
     message = publishMessage publish
@@ -177,7 +184,10 @@ aliased engine publish = find (fits . fst) candidates
     withTopic topic = publish {publishMessage = message {messageTopic = topic}}
 
     -- The payload was checked before the alias was chosen.
-    fits p = isNothing (checkOutboundWith TrustPayload engine (PublishPacket p))
+    fits p = any roomy size || isNothing (checkOutboundWith TrustPayload engine (PublishPacket p))
+
+    roomy :: Int -> Bool
+    roomy n = n + aliasGrowth <= maxVarInt && withinSendLimit engine (n + aliasGrowth)
 
 -- | The lowest packet identifier not in use. The identifiers in use, in
 -- order, hold @i + 1@ at index @i@ up to the first gap, which bisection finds.
@@ -293,10 +303,10 @@ drainPublishes :: Transition ()
 drainPublishes = do
   engine <- get
   case (engineWaitingPublishes engine, allocatePacketId engine) of
-    (WaitingPublish requestId message deadline Seq.:<| rest, Just packetId)
+    (WaitingPublish requestId message deadline size Seq.:<| rest, Just packetId)
       | publishOpen engine -> do
           update (\e -> e {engineWaitingPublishes = rest})
-          sendTracked requestId message deadline packetId
+          sendTracked requestId message deadline size packetId
           drainPublishes
     _ -> pure ()
 
@@ -373,7 +383,7 @@ resendPublish packetId = do
         -- session was loaded.
         wired :: Publish -> Either LocalError (Publish, Map Topic TopicAlias)
         wired aged =
-          case aliased engine aged of
+          case aliased engine Nothing aged of
             Just withAlias -> Right withAlias
             Nothing -> maybe (Right (aged, engineAliasSend engine)) Left (checkOutboundWith TrustPayload engine (PublishPacket aged))
 

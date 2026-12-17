@@ -279,20 +279,27 @@ readerThread :: Client -> IO ()
 readerThread client = readMore ByteString.empty
   where
     readMore :: ByteString -> IO ()
-    readMore buffer = receiveChunk (\chunk -> decodeAll (buffer <> chunk))
+    readMore buffer = receiveChunk readSize (\chunk -> decodeAll (buffer <> chunk))
 
-    -- | Read the rest of a frame of this size, joining its chunks once.
+    -- | Read the rest of a frame of this size, joining its chunks once. A
+    -- frame longer than one read is read to its end and no further, so that
+    -- its buffer holds no other packet.
     fill :: Int -> [ByteString] -> Int -> IO ()
     fill size chunks held
       | held >= size = decodeAll (ByteString.concat (reverse chunks))
-      | otherwise = receiveChunk (\chunk -> fill size (chunk : chunks) (held + ByteString.length chunk))
+      | otherwise = receiveChunk wanted (\chunk -> fill size (chunk : chunks) (held + ByteString.length chunk))
+      where
+        wanted :: Int
+        wanted
+          | size > readSize = min readSize (size - held)
+          | otherwise = readSize
 
-    receiveChunk :: (ByteString -> IO ()) -> IO ()
-    receiveChunk continue = do
+    receiveChunk :: Int -> (ByteString -> IO ()) -> IO ()
+    receiveChunk wanted continue = do
       open <- awaitInboxSpace
       if open
         then do
-          received <- first transportError <$> tryAny (transportRecv (clientTransport client) readSize)
+          received <- first transportError <$> tryAny (transportRecv (clientTransport client) wanted)
           case received of
             Left err -> atomically (post client (TransportFailed err))
             Right chunk

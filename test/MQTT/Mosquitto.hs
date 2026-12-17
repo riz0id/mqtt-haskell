@@ -76,7 +76,8 @@ import Network.MQTT.Packet.Publish (Publish (..), PublishProperties)
 import Network.MQTT.Packet.Publish qualified as Publish
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Property (Authentication (..), SubscriptionIdentifier (..),
-                              TopicAliasMaximum (..), WillDelayInterval (..))
+                              TopicAliasMaximum (..), WillDelayInterval (..),
+                              getMessageExpiryInterval)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (RetainHandling (..), SharedFilter (..),
                                   SubscribeOptions (..), Subscription,

@@ -92,10 +92,9 @@ import Network.MQTT.Packet.Subscribe (Subscribe (..))
 import Network.MQTT.Packet.Subscribe qualified as Subscribe
 import Network.MQTT.Packet.Unsubscribe (Unsubscribe (..))
 import Network.MQTT.Property (Authentication (..), KeepAlive (..),
-                              MessageExpiryInterval (..),
                               SessionExpiryInterval (..),
                               SubscriptionIdentifier (NoSubscriptionIdentifier),
-                              TopicAlias (..))
+                              TopicAlias (..), getMessageExpiryInterval)
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (SharedFilter (..), SubscribeOptions (..),
                                   Subscription (..), SubscriptionFilter (..))

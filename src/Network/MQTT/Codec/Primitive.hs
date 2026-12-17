@@ -25,6 +25,8 @@ module Network.MQTT.Codec.Primitive
     encodeBinary,
     putBinary,
     parseBinary,
+    copyLimit,
+    copyByteString,
     -- * String pair
     encodeStringPair,
     putStringPair,
@@ -230,6 +232,17 @@ parseBinary :: Parser ByteString
 parseBinary = do
   n <- parseWord16
   lift (AP.take (fromIntegral n))
+
+-- | Bytes shorter than this are copied out of the buffer they are parsed from.
+copyLimit :: Int
+copyLimit = 4096
+
+-- | The bytes, as a copy when they are short, so that keeping them does not
+-- keep the buffer they were parsed from.
+copyByteString :: ByteString -> ByteString
+copyByteString b
+  | ByteString.length b < copyLimit = ByteString.copy b
+  | otherwise = b
 
 -- String pair -----------------------------------------------------------------
 

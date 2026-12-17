@@ -93,7 +93,7 @@ import Network.MQTT.Property (Authentication (..), MessageExpiryInterval (..),
                               SessionExpiryInterval (..),
                               SubscriptionIdentifier (NoSubscriptionIdentifier),
                               TopicAlias (..), TopicAliasMaximum (..),
-                              packetSizeToWord32)
+                              getMessageExpiryInterval, packetSizeToWord32)
 import Network.MQTT.Property qualified as Property
 import Network.MQTT.ReasonCode (ReasonCode (..))
 import Network.MQTT.Subscription (SharedFilter (..), Subscription (..),

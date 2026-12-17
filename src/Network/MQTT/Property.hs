@@ -27,9 +27,9 @@ module Network.MQTT.Property
     -- * KeepAlive
     KeepAlive (KeepAliveDisabled, ..),
     -- * MessageExpiryInterval
-    MessageExpiryInterval (NoMessageExpiryInterval, MessageExpiryInterval, ..),
+    MessageExpiryInterval (..),
     -- ** Basic Operations
-    mkMessageExpiryInterval,
+    getMessageExpiryInterval,
     integralToMessageExpiryInterval,
     -- * TopicAlias
     TopicAlias (NoTopicAlias, ..),
@@ -64,9 +64,10 @@ import Control.Applicative (Alternative (..))
 
 import Control.DeepSeq (NFData)
 import Data.Aeson.Key (Key)
-import Data.Aeson.Types (FromJSON (..), Pair, Parser, ToJSON (..), Value (Null), object, withObject, withScientific, withText, (.!=), (.:?), (.=))
-import Data.Scientific (toBoundedInteger)
-import Data.Bits (Bits, finiteBitSize, toIntegralSized)
+import Data.Aeson.Types (FromJSON (..), Pair, Parser, ToJSON (..), Value (Null),
+                         object, withObject, withScientific, withText, (.!=),
+                         (.:?), (.=))
+import Data.Bits (Bits, toIntegralSized)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Base64 qualified as Base64
@@ -74,11 +75,12 @@ import Data.Coerce (coerce)
 import Data.Data (Data)
 import Data.Default (Default (..))
 import Data.Hashable (Hashable)
-import Data.List (find)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
+import Data.Scientific (toBoundedInteger)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (decodeUtf8, encodeUtf8)
+import Data.Text.Encoding (decodeLatin1, encodeUtf8)
 import Data.Text.Foreign (lengthWord8)
 import Data.Word (Word16, Word32, Word8)
 import GHC.Generics (Generic)
@@ -92,13 +94,8 @@ enumFromBounded x = enumFromTo x maxBound
 enumFromThenBounded :: (Enum a, Bounded a) => a -> a -> [a]
 enumFromThenBounded x y = enumFromThenTo x y (if fromEnum y >= fromEnum x then maxBound else minBound)
 
--- | The 'Int' just above the 'Word32' range, which the unbounded-by-'Word32'
--- sentinels of 'PacketSize' and 'MessageExpiryInterval' sort at. Keeps the
--- 'Enum' range contiguous; needs a 64-bit 'Int'.
-word32Limit :: Int
-word32Limit
-  | finiteBitSize (0 :: Int) > 32 = 2 ^ (32 :: Int)
-  | otherwise = error "word32Limit: Enum for Word32-sized types needs a 64-bit Int"
+word32Limit :: Integer
+word32Limit = 0x100000000
 
 -- PropertyIdentifier ----------------------------------------------------------
 
@@ -145,7 +142,8 @@ instance ToJSON PropertyIdentifier where
 instance FromJSON PropertyIdentifier where
   parseJSON = withText "PropertyIdentifier" \name ->
     maybe (fail ("unknown property: " <> Text.unpack name)) pure
-      (find ((== name) . propertyName) [minBound .. maxBound])
+      (Map.lookup name (Map.fromList [(propertyName property, property) | property <- [minBound .. maxBound]]))
+
 
 -- PropertyIdentifier - Basic Operations ---------------------------------------
 
@@ -216,6 +214,7 @@ word8ToPropertyIdentifier 0x28 = pure PropWildcardSubscriptionAvailable
 word8ToPropertyIdentifier 0x29 = pure PropSubscriptionIdentifierAvailable
 word8ToPropertyIdentifier 0x2A = pure PropSharedSubscriptionAvailable
 word8ToPropertyIdentifier _    = empty
+{-# INLINE word8ToPropertyIdentifier #-}
 
 -- PropertyIdentifier - Query --------------------------------------------------
 
@@ -273,17 +272,18 @@ instance Default PacketSize where
 --
 -- @since 1.0.0
 instance Enum PacketSize where
-  fromEnum PacketSizeUnspecified = word32Limit
 #if WORD_SIZE_IN_BITS < 64
+  fromEnum PacketSizeUnspecified = error "fromEnum: 'PacketSizeUnspecified' out of 'Int' range"
   fromEnum (PacketSize n)
     | toInteger n <= toInteger (maxBound :: Int) = fromIntegral n
     | otherwise = error "fromEnum: 'PacketSize' out of 'Int' range"
 #else
+  fromEnum PacketSizeUnspecified = fromInteger word32Limit
   fromEnum (PacketSize n) = fromIntegral n
 #endif
 
   toEnum n
-    | n == word32Limit = PacketSizeUnspecified
+    | toInteger n == word32Limit = PacketSizeUnspecified
     | 1 <= n = fromMaybe invalid (integralToPacketSize n)
     | otherwise = invalid
     where
@@ -296,10 +296,15 @@ instance Enum PacketSize where
 
 -- | @since 1.0.0
 instance Ord PacketSize where
-  compare PacketSizeUnspecified PacketSizeUnspecified = EQ
-  compare PacketSizeUnspecified PacketSize {}         = GT
-  compare PacketSize {} PacketSizeUnspecified         = LT
-  compare (PacketSize a) (PacketSize b)               = compare a b
+  compare (PacketSize a) (PacketSize b) = compare (a - 1) (b - 1)
+
+  PacketSize a < PacketSize b = a - 1 < b - 1
+
+  PacketSize a <= PacketSize b = a - 1 <= b - 1
+
+  PacketSize a > PacketSize b = a - 1 > b - 1
+
+  PacketSize a >= PacketSize b = a - 1 >= b - 1
 
 -- | @since 1.0.0
 instance Show PacketSize where
@@ -318,6 +323,7 @@ pattern PacketSizeUnspecified = PacketSize { getPacketSize = 0 }
 packetSizeToWord32 :: Alternative m => PacketSize -> m Word32
 packetSizeToWord32 (PacketSize 0) = empty
 packetSizeToWord32 (PacketSize n) = pure n
+{-# INLINE packetSizeToWord32 #-}
 
 -- | Convert a 'Word32' to a 'PacketSize'. The inverse of 'packetSizeToWord32'.
 --
@@ -330,6 +336,7 @@ word32ToPacketSize = coerce
 -- @since 1.0.0
 integralToPacketSize :: (Alternative m, Bits a, Integral a) => a -> m PacketSize
 integralToPacketSize = maybe empty (pure . word32ToPacketSize) . toIntegralSized
+{-# INLINE integralToPacketSize #-}
 
 -- SessionExpiryInterval -------------------------------------------------------
 
@@ -422,21 +429,13 @@ pattern KeepAliveDisabled = KeepAlive { getKeepAlive = 0 }
 -- the value that never expires compares greatest.
 --
 -- @since 1.0.0
-newtype MessageExpiryInterval = MkMessageExpiryInterval
-  { getMessageExpiryInterval :: Maybe Word32 }
-  deriving newtype (Eq, FromJSON, Hashable, Read, ToJSON)
-  deriving stock (Data, Generic, Lift)
+data MessageExpiryInterval
+  = MessageExpiryInterval {-# UNPACK #-} !Word32
+    -- ^ A finite interval in seconds, encoded on the wire as a four-byte integer.
+  | NoMessageExpiryInterval
+    -- ^ The message never expires; the property is absent on the wire.
+  deriving stock (Data, Eq, Generic, Lift, Ord, Read, Show)
   deriving anyclass (NFData)
-
--- | The message never expires; the property is absent on the wire.
-pattern NoMessageExpiryInterval :: MessageExpiryInterval
-pattern NoMessageExpiryInterval = MkMessageExpiryInterval Nothing
-
--- | A finite interval in seconds, encoded on the wire as a four-byte integer.
-pattern MessageExpiryInterval :: Word32 -> MessageExpiryInterval
-pattern MessageExpiryInterval x = MkMessageExpiryInterval (Just x)
-
-{-# COMPLETE NoMessageExpiryInterval, MessageExpiryInterval #-}
 
 -- | The smallest interval, zero seconds, which expires the message at once.
 --
@@ -456,53 +455,53 @@ instance Default MessageExpiryInterval where
 --
 -- @since 1.0.0
 instance Enum MessageExpiryInterval where
-  fromEnum NoMessageExpiryInterval = word32Limit
 #if WORD_SIZE_IN_BITS < 64
+  fromEnum NoMessageExpiryInterval = error "fromEnum: 'NoMessageExpiryInterval' out of 'Int' range"
   fromEnum (MessageExpiryInterval n)
     | toInteger n <= toInteger (maxBound :: Int) = fromIntegral n
     | otherwise = error "fromEnum: 'MessageExpiryInterval' out of 'Int' range"
 #else
+  fromEnum NoMessageExpiryInterval = fromInteger word32Limit
   fromEnum (MessageExpiryInterval n) = fromIntegral n
 #endif
 
   toEnum n
-    | n == word32Limit = NoMessageExpiryInterval
-    | 0 <= n && toInteger n <= toInteger (maxBound :: Word32) = MessageExpiryInterval (fromIntegral n)
-    | otherwise = error "toEnum: not a 'MessageExpiryInterval'"
+    | toInteger n == word32Limit = NoMessageExpiryInterval
+    | otherwise = fromMaybe (error "toEnum: not a 'MessageExpiryInterval'") (integralToMessageExpiryInterval n)
 
   enumFrom = enumFromBounded
 
   enumFromThen = enumFromThenBounded
 
--- | Ordered by the interval, with 'NoMessageExpiryInterval' last.
+-- | @since 1.0.0
+instance Hashable MessageExpiryInterval
+
+-- | 'NoMessageExpiryInterval' is @null@.
 --
 -- @since 1.0.0
-instance Ord MessageExpiryInterval where
-  compare (MkMessageExpiryInterval Nothing) (MkMessageExpiryInterval Nothing) = EQ
-  compare (MkMessageExpiryInterval Nothing) (MkMessageExpiryInterval (Just _)) = GT
-  compare (MkMessageExpiryInterval (Just _)) (MkMessageExpiryInterval Nothing) = LT
-  compare (MkMessageExpiryInterval (Just a)) (MkMessageExpiryInterval (Just b)) = compare a b
+instance ToJSON MessageExpiryInterval where
+  toJSON = toJSON . getMessageExpiryInterval @Maybe
 
 -- | @since 1.0.0
-instance Show MessageExpiryInterval where
-  showsPrec _ NoMessageExpiryInterval = showString "NoMessageExpiryInterval"
-  showsPrec p (MessageExpiryInterval n) = showsConstructor "MessageExpiryInterval" p n
+instance FromJSON MessageExpiryInterval where
+  parseJSON Null = pure NoMessageExpiryInterval
+  parseJSON v = withScientific "MessageExpiryInterval" (maybe (fail "MessageExpiryInterval: out of range") (pure . MessageExpiryInterval) . toBoundedInteger) v
 
 -- MessageExpiryInterval - Basic Operations ------------------------------------
 
--- | Make a 'MessageExpiryInterval' from a number of seconds. Every 'Word32' is
--- valid, so this never fails.
+-- | The interval in seconds, or 'empty' for 'NoMessageExpiryInterval'.
 --
 -- @since 1.0.0
-mkMessageExpiryInterval :: Word32 -> MessageExpiryInterval
-mkMessageExpiryInterval = MessageExpiryInterval
-
+getMessageExpiryInterval :: Alternative m => MessageExpiryInterval -> m Word32
+getMessageExpiryInterval (MessageExpiryInterval n) = pure n
+getMessageExpiryInterval NoMessageExpiryInterval   = empty
 
 -- | Convert any 'Integral' value that fits in a 'Word32' to a 'MessageExpiryInterval'.
 --
 -- @since 1.0.0
 integralToMessageExpiryInterval :: (Alternative m, Bits a, Integral a) => a -> m MessageExpiryInterval
-integralToMessageExpiryInterval = maybe empty (pure . mkMessageExpiryInterval) . toIntegralSized
+integralToMessageExpiryInterval = maybe empty (pure . MessageExpiryInterval) . toIntegralSized
+{-# INLINE integralToMessageExpiryInterval #-}
 
 -- TopicAlias------------------------------------------------------------------
 
@@ -621,14 +620,27 @@ instance FromJSON ReceiveMaximum where
 
 -- ReceiveMaximum - Basic Operations -------------------------------------------
 
--- | @since 1.0.0
+-- |  Convert an @('Integral' a)@ in to a 'ReceiveMaximum' if within
+--
+-- @
+-- ('minBound', 'maxBound') :: ('ReceiveMaximum', 'ReceiveMaximum')
+-- @
+--
+-- Otherwise, return 'empty'.
+--
+-- @since 1.0.0
 integralToReceiveMaximum :: (Alternative m, Bits a, Integral a) => a -> m ReceiveMaximum
 integralToReceiveMaximum = maybe empty mkReceiveMaximum . toIntegralSized
+{-# INLINE integralToReceiveMaximum #-}
 
--- | @since 1.0.0
+-- |  Convert a @(x :: 'Word16')@ in to a 'ReceiveMaximum' if @x > 0@, otherwise
+-- return 'empty'.
+--
+-- @since 1.0.0
 mkReceiveMaximum :: Alternative m => Word16 -> m ReceiveMaximum
 mkReceiveMaximum 0 = empty
 mkReceiveMaximum n = pure ReceiveMaximum { getReceiveMaximum = n }
+{-# INLINE mkReceiveMaximum #-}
 
 -- ReasonString ----------------------------------------------------------------
 
@@ -672,6 +684,7 @@ textToReasonString :: Alternative m => Text -> m ReasonString
 textToReasonString txt
   | lengthWord8 txt > 65_535 = empty
   | otherwise = pure ReasonString { getReasonString = Just txt }
+{-# INLINE textToReasonString #-}
 
 -- SubscriptionIdentifier ------------------------------------------------------
 
@@ -727,12 +740,14 @@ instance FromJSON SubscriptionIdentifier where
 -- | @since 1.0.0
 integralToSubscriptionIdentifier :: (Alternative m, Bits a, Integral a) => a -> m SubscriptionIdentifier
 integralToSubscriptionIdentifier = maybe empty mkSubscriptionIdentifier . toIntegralSized
+{-# INLINE integralToSubscriptionIdentifier #-}
 
 -- | @since 1.0.0
 mkSubscriptionIdentifier :: Alternative m => Word32 -> m SubscriptionIdentifier
 mkSubscriptionIdentifier n
   | getSubscriptionIdentifier maxBound < n || n < getSubscriptionIdentifier minBound = empty
   | otherwise = pure SubscriptionIdentifier { getSubscriptionIdentifier = n }
+{-# INLINE mkSubscriptionIdentifier #-}
 
 -- Authentication --------------------------------------------------------------
 
@@ -743,13 +758,13 @@ mkSubscriptionIdentifier n
 --
 -- @since 1.0.0
 data Authentication = Authentication
-  { propAuthenticationData   :: ByteString
+  { propAuthenticationData   :: !ByteString
     -- ^ 0x16, Binary Data. An empty 'propAuthenticationData' (i.e. the bytes
     -- @16 00 00@ per the MQTT 5.0 specification) is interpreted as the absence
     -- of a 'propAuthenticationData' property.
     --
     -- Default: @ByteString.empty@.
-  , propAuthenticationMethod :: Text
+  , propAuthenticationMethod :: !Text
     -- ^ 0x15, UTF-8 string. An empty 'propAuthenticationMethod' (i.e. the bytes
     -- @15 00 00@ or the absence of a value) is interpreted as the absence of
     -- a 'propAuthenticationMethod' property.
@@ -794,7 +809,7 @@ instance FromJSON Authentication where
     Authentication <$> decodeBase64Text dat <*> pure method
 
 encodeBase64Text :: ByteString -> Text
-encodeBase64Text = decodeUtf8 . Base64.encode
+encodeBase64Text = decodeLatin1 . Base64.encode
 
 decodeBase64Text :: Text -> Parser ByteString
 decodeBase64Text txt =

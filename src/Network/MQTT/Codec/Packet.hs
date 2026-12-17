@@ -36,14 +36,14 @@ import Data.Word (Word16, Word8)
 import GHC.Generics (Generic)
 import Language.Haskell.TH.Syntax (Lift)
 
-import Network.MQTT.Codec.Encoding (Encoding (..), encodingToByteString,
-                                    byteE, bytesE, word16E)
+import Network.MQTT.Codec.Encoding (Encoding (..), byteE, bytesE,
+                                    encodingToByteString, word16E)
 import Network.MQTT.Codec.Error (DecodeError (..), EncodeError (..))
-import Network.MQTT.Codec.Primitive (Parsed (..), Parser, decodeVarInt,
-                                     parseBinary, parseString, parseVarInt,
-                                     parseWhole, parseWord16, parseWord8,
-                                     parsedWith, putBinary, putString,
-                                     putVarInt)
+import Network.MQTT.Codec.Primitive (Parsed (..), Parser, copyByteString,
+                                     decodeVarInt, parseBinary, parseString,
+                                     parseVarInt, parseWhole, parseWord16,
+                                     parseWord8, parsedWith, putBinary,
+                                     putString, putVarInt)
 import Network.MQTT.Codec.Property (Properties (..), PropertyField (..),
                                     Schema (..), encodeFields, focus,
                                     insertBefore, schemaEncode, schemaParser,
@@ -661,7 +661,7 @@ labelled :: Text -> Parser a -> Parser a
 labelled field p = ExceptT (runExceptT p AP.<?> Text.unpack field)
 
 readRest :: Parser ByteString
-readRest = lift AP.takeByteString
+readRest = copyByteString <$> lift AP.takeByteString
 
 atEnd :: Parser Bool
 atEnd = lift AP.atEnd
@@ -681,7 +681,7 @@ readString :: Text -> Parser Text
 readString field = labelled field parseString
 
 readBinary :: Text -> Parser ByteString
-readBinary field = labelled field parseBinary
+readBinary field = labelled field (copyByteString <$> parseBinary)
 
 readPacketId :: Parser PacketId
 readPacketId = do

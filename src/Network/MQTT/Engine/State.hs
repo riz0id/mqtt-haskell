@@ -60,6 +60,8 @@ module Network.MQTT.Engine.State
     resumeReading,
     checkOutbound,
     checkOutboundWith,
+    outboundSize,
+    withinSendLimit,
     forgetFlows,
     disconnectWith,
     successAck,
@@ -461,13 +463,14 @@ quotaLeft engine = limit - fromIntegral (min (fromIntegral limit) held)
     held :: Int
     held = totalsHeld (engineFlightTotals engine)
 
--- | A publish not yet sent, with the time its message expires, if it does.
-data WaitingPublish = WaitingPublish RequestId (Message Topic PublishProperties) (Maybe MonoTime)
+-- | A publish not yet sent, with the time its message expires, if it does,
+-- and the size its PUBLISH was checked at.
+data WaitingPublish = WaitingPublish RequestId (Message Topic PublishProperties) (Maybe MonoTime) Int
   deriving stock (Eq, Generic, Ord, Show)
   deriving anyclass (NFData)
 
 waitingPublishId :: WaitingPublish -> RequestId
-waitingPublishId (WaitingPublish requestId _ _) = requestId
+waitingPublishId (WaitingPublish requestId _ _ _) = requestId
 
 -- | A SUBSCRIBE or UNSUBSCRIBE not yet sent.
 data WaitingRequest
@@ -557,14 +560,22 @@ checkOutbound = checkOutboundWith CheckPayload
 
 -- | 'checkOutbound', with or without the check of a UTF-8 payload.
 checkOutboundWith :: PayloadCheck -> Engine -> Packet -> Maybe LocalError
-checkOutboundWith check engine packet =
+checkOutboundWith check engine = either Just (const Nothing) . outboundSize check engine
+
+-- | The encoded size of a packet that may be sent.
+outboundSize :: PayloadCheck -> Engine -> Packet -> Either LocalError Int
+outboundSize check engine packet =
   case encodedLengthWith check (engineVersion engine) packet of
-    Left err -> Just (InvalidRequest err)
-    -- 'PacketSizeUnspecified' is above every size.
+    Left err -> Left (InvalidRequest err)
     Right size
-      | word32ToPacketSize (fromIntegral size) > negotiatedSendMaxPacket (engineNegotiated engine) ->
-          Just PacketTooLarge
-      | otherwise -> Nothing
+      | withinSendLimit engine size -> Right size
+      | otherwise -> Left PacketTooLarge
+
+-- | Whether a packet of this size is within the server's Maximum Packet Size.
+-- 'PacketSizeUnspecified' is above every size.
+withinSendLimit :: Engine -> Int -> Bool
+withinSendLimit engine size =
+  word32ToPacketSize (fromIntegral size) <= negotiatedSendMaxPacket (engineNegotiated engine)
 
 forgetFlows :: Engine -> Engine
 forgetFlows engine = (setFlights mempty engine) {engineInboundQoS2 = mempty}
